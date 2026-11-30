@@ -4,7 +4,7 @@ import { Plus } from "lucide-react";
 import { fetchMachines } from "../../../../api/client";
 import { Machine } from "../../../../api/types";
 import Modal from "../../../../components/Modal";
-import { fmtSchedule } from "../../../../utils/date";
+import { agendaDosCampos, fmtAgenda } from "../../../../utils/agenda";
 import { useRotulos } from "../../../../contexts/AuthContext";
 
 // Seletor de máquinas sem cliente para vincular a este cliente
@@ -30,7 +30,7 @@ export default function AddMachineModal({ customerName, scheduleLabel, attaching
   return (
     <Modal title={`Adicionar máquina a ${customerName}`} onClose={onClose}>
       <p className="text-sm text-muted" style={{ marginTop: 0, marginBottom: 16 }}>
-        A máquina entra no fim da fila e passa a usar o horário do {singularMin} ({scheduleLabel}).
+        A máquina entra no fim da fila e passa a usar a agenda do {singularMin} ({scheduleLabel}).
         Se o horário dela mudar, o agente é reiniciado automaticamente.
       </p>
 
@@ -53,7 +53,7 @@ export default function AddMachineModal({ customerName, scheduleLabel, attaching
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontWeight: 600, fontSize: 13, color: "var(--text-primary)" }}>{m.name}</div>
                 <div className="text-xs text-muted">
-                  {m.nvr_count} equipamento(s) • horário atual {fmtSchedule(m.backup_hour, m.backup_minute)}
+                  {m.nvr_count} equipamento(s) • agenda atual: {fmtAgenda(agendaDosCampos(m))}
                 </div>
               </div>
               <button className="btn btn-primary btn-sm" disabled={attachingId !== null} onClick={() => onAttach(m)}

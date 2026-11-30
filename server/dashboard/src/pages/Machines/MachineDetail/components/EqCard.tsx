@@ -1,8 +1,26 @@
-import { Activity, Cable, Edit2, FolderOpen, Image, Pause, PlugZap, RadioTower, RefreshCw, Siren, Trash2, Video } from "lucide-react";
+import { Activity, Cable, CalendarClock, CloudLightning, Edit2, FolderOpen, Image, Pause, PlugZap, RadioTower, RefreshCw, Siren, Trash2, Video } from "lucide-react";
 import MenuAcoes from "../../../../components/MenuAcoes";
 import { NVR } from "../../../../api/types";
 import { fmtDate } from "../../../../utils/date";
+import { AgendaBackup, fmtAgenda, normalizarAgenda } from "../../../../utils/agenda";
 import { eqCor, eqIcone } from "./eqTipos";
+
+// Câmeras e antenas são só monitoramento: não entram no backup
+export const eqFazBackup = (tipo: string) => tipo !== "CAMERA" && tipo !== "ANTENA";
+
+// Agenda do backup do equipamento: a própria ou a da máquina/cliente (herdada)
+function SeloAgenda({ eq, agendaMaquina }: { eq: NVR; agendaMaquina?: AgendaBackup }) {
+  const propria = !!eq.agenda;
+  const agenda = propria ? normalizarAgenda(eq.agenda) : agendaMaquina;
+  if (!agenda) return null;
+  const dica = `${propria ? "Agenda própria deste equipamento" : "Segue a agenda da máquina"}.\nÚltimo backup deste equipamento: ${fmtDate(eq.ultimo_backup_em, { empty: "ainda não registrado" })}`;
+  return (
+    <span title={dica} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+      <CalendarClock size={12} /> {fmtAgenda(agenda)}
+      <span style={{ opacity: 0.75 }}>{propria ? "· própria" : "· da máquina"}</span>
+    </span>
+  );
+}
 
 // Selo do último "Testar conexão" gravado no equipamento
 function SeloConexao({ eq }: { eq: NVR }) {
@@ -27,8 +45,10 @@ Testado em ${fmtDate(st.testado_em)}`.trim()
   );
 }
 
-export default function EqCard({ eq, somenteLeitura, podeTestar = !somenteLeitura, onDelete, onViewRecording, onViewCameras, onViewTelemetry, onViewOlt, onTestConexao, onViewAlarmes, onViewAntenas, onEdit, onToggleActive }: {
+export default function EqCard({ eq, agendaMaquina, somenteLeitura, podeTestar = !somenteLeitura, onDelete, onViewRecording, onViewCameras, onViewTelemetry, onViewOlt, onTestConexao, onViewAlarmes, onViewAntenas, onEdit, onToggleActive, onBackupAgora }: {
   eq: NVR;
+  // Agenda que o equipamento herda quando não tem a própria (a da máquina ou a do Cliente)
+  agendaMaquina?: AgendaBackup;
   somenteLeitura?: boolean;
   podeTestar?: boolean;
   onDelete: () => void;
@@ -41,8 +61,11 @@ export default function EqCard({ eq, somenteLeitura, podeTestar = !somenteLeitur
   onViewAntenas?: () => void;
   onEdit: () => void;
   onToggleActive: () => void;
+  // "Fazer backup só deste": fora da agenda, no próximo contato do agente
+  onBackupAgora?: () => void;
 }) {
   const color = eqCor(eq.tipo);
+  const fazBackup = eqFazBackup(eq.tipo);
 
   return (
     <div style={{
@@ -88,6 +111,7 @@ export default function EqCard({ eq, somenteLeitura, podeTestar = !somenteLeitur
               {eq.username && <span style={{ display: "flex", alignItems: "center", gap: 3 }}>👤 {eq.username}</span>}
             </>
           )}
+          {fazBackup && <SeloAgenda eq={eq} agendaMaquina={agendaMaquina} />}
         </div>
       </div>
 
@@ -146,6 +170,11 @@ export default function EqCard({ eq, somenteLeitura, podeTestar = !somenteLeitur
             </button>
             {/* Pausar e remover no menu: a lixeira não fica colada aos botões do dia a dia */}
             <MenuAcoes compacto rotulo={`Mais ações de ${eq.name}`} acoes={[
+              ...(fazBackup && eq.active !== false && onBackupAgora ? [{
+                rotulo: "Fazer backup só deste",
+                icone: <CloudLightning size={14} />,
+                onClick: onBackupAgora,
+              }] : []),
               {
                 rotulo: eq.active === false ? "Retomar backup" : "Pausar backup",
                 icone: eq.active === false ? <RefreshCw size={14} /> : <Pause size={14} />,

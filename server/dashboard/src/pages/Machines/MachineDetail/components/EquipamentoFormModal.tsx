@@ -2,13 +2,18 @@ import { useEffect, useState } from "react";
 import { Plus } from "lucide-react";
 import { EqForm, TipoEquipamento } from "../../../../api/types";
 import Modal from "../../../../components/Modal";
+import AgendaBackupCampos from "../../../../components/AgendaBackupCampos";
+import { AgendaBackup, fmtAgenda } from "../../../../utils/agenda";
 import { TIPOS, TIPO_ICONE_EMOJI, USUARIO_SSH_PADRAO } from "../utils";
 import PlanilhaCamerasCampo from "./PlanilhaCamerasCampo";
 import { caminhoAbsoluto } from "../hooks/useCameraImport";
 
-export default function EquipamentoFormModal({ machineId, agenteTipo, eqForm, setEqForm, editingEqId, saving, onSave, onClose, onErro }: {
+export default function EquipamentoFormModal({ machineId, agenteTipo, agendaMaquina, agendaDoCliente, eqForm, setEqForm, editingEqId, saving, onSave, onClose, onErro }: {
   machineId: string;
   agenteTipo?: "WINDOWS" | "MIKROTIK";
+  // Agenda que o equipamento segue sem agenda própria (a da máquina; a do Cliente quando a máquina tem um)
+  agendaMaquina?: AgendaBackup;
+  agendaDoCliente?: boolean;
   eqForm: EqForm;
   setEqForm: React.Dispatch<React.SetStateAction<EqForm>>;
   editingEqId: string | null;
@@ -364,6 +369,10 @@ export default function EquipamentoFormModal({ machineId, agenteTipo, eqForm, se
           {agenteTipo === "MIKROTIK" && <SmbConfigSection eqForm={eqForm} setEqForm={setEqForm} />}
         </>
       )}
+      {eqForm.tipo !== "CAMERA" && eqForm.tipo !== "ANTENA" && (
+        <AgendaEquipamentoCampos eqForm={eqForm} setEqForm={setEqForm} agendaMaquina={agendaMaquina}
+          agendaDoCliente={agendaDoCliente} />
+      )}
       <div className="flex gap-3 mt-4" style={{ justifyContent: "flex-end" }}>
         <button className="btn btn-secondary" onClick={onClose}>Cancelar</button>
         <button className="btn btn-primary" onClick={onSave} disabled={saving}>
@@ -371,6 +380,51 @@ export default function EquipamentoFormModal({ machineId, agenteTipo, eqForm, se
         </button>
       </div>
     </Modal>
+  );
+}
+
+// Agenda do backup do equipamento: segue a da máquina (padrão) ou tem a própria (ex.: HikCentral mensal, OLT semanal).
+// Em cada horário o agente faz só os equipamentos agendados nele; os do mesmo horário saem no mesmo e-mail.
+function AgendaEquipamentoCampos({ eqForm, setEqForm, agendaMaquina, agendaDoCliente }: {
+  eqForm: EqForm;
+  setEqForm: React.Dispatch<React.SetStateAction<EqForm>>;
+  agendaMaquina?: AgendaBackup;
+  agendaDoCliente?: boolean;
+}) {
+  const propria = !!eqForm.agenda_propria;
+  const origem = agendaDoCliente ? "do cliente" : "da máquina";
+  return (
+    <div className="form-group" style={{
+      marginTop: 12, padding: "12px 14px", borderRadius: 8, background: "var(--surface-2)", border: "1px solid var(--border)",
+    }}>
+      <label className="form-label" style={{ marginBottom: 8, display: "block", fontWeight: 600 }}>Agenda do backup</label>
+      <div className="segmentado" role="group" aria-label="Agenda do backup do equipamento" style={{ marginBottom: 10 }}>
+        <button type="button" className={!propria ? "ativo" : ""} aria-pressed={!propria}
+          onClick={() => setEqForm(f => ({ ...f, agenda_propria: false }))}>
+          Seguir a agenda {origem}
+        </button>
+        <button type="button" className={propria ? "ativo" : ""} aria-pressed={propria}
+          onClick={() => setEqForm(f => ({
+            ...f, agenda_propria: true,
+            // Primeira vez: começa da agenda da máquina, para o usuário só ajustar
+            agenda: f.agenda_propria || !agendaMaquina ? f.agenda : agendaMaquina,
+          }))}>
+          Agenda própria
+        </button>
+      </div>
+      {propria ? (
+        <AgendaBackupCampos value={eqForm.agenda ?? agendaMaquina ?? { frequencia: "DIARIA", hora: 2, minuto: 0, dia_semana: null, dia_mes: null }}
+          onChange={agenda => setEqForm(f => ({ ...f, agenda }))} />
+      ) : (
+        <span style={{ fontSize: 12, color: "var(--text-muted)", display: "block" }}>
+          {agendaMaquina ? `${fmtAgenda(agendaMaquina)} (agenda ${origem}).` : `Usa a agenda ${origem}.`} Use "Agenda própria" para
+          equipamentos com outra rotina, como um backup semanal ou mensal.
+        </span>
+      )}
+      <span style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 8, display: "block" }}>
+        Em cada horário o agente faz o backup só dos equipamentos agendados nele; os do mesmo horário vão juntos no mesmo e-mail.
+      </span>
+    </div>
   );
 }
 

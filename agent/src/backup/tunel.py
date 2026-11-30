@@ -377,8 +377,9 @@ def preparar_equipamentos(equipamentos: list, conf: dict, trigger: str, senha_zi
     return resultados
 
 
-def executar_backup_tunel(trigger: str = "scheduled") -> None:
-    """Backup completo em túnel: prepara, reporta, envia em fluxo e corrige o que falhou no caminho."""
+def executar_backup_tunel(trigger: str = "scheduled", somente=None, agendado_para=None) -> None:
+    """Backup completo em túnel: prepara, reporta, envia em fluxo e corrige o que falhou no caminho.
+    `somente`: ids dos equipamentos (None = todos); `agendado_para`: horário da agenda atendido (vai no relatório)."""
     from src.core.config import load_conf
     from src.application.api_client import corrigir_resultado, fetch_server_config, post_report
     from src.application.backup_job import nome_seguro
@@ -394,6 +395,13 @@ def executar_backup_tunel(trigger: str = "scheduled") -> None:
 
     equipamentos = server_cfg.get("equipamentos") or server_cfg.get("nvrs") or []
     equipamentos = [eq for eq in equipamentos if str(eq.get("tipo")).upper() not in ("CAMERA", "ANTENA")]
+    if somente is not None:
+        from src.application.agenda import filtrar
+        equipamentos = filtrar(equipamentos, somente)
+        if not equipamentos:
+            logging.warning("Nenhum dos equipamentos pedidos existe mais ou esta ativo; backup nao executado.")
+            return
+        logging.info("Backup so destes equipamentos: " + ", ".join(str(eq.get("name")) for eq in equipamentos))
     senha = server_cfg.get("zip_password")
     if not senha:
         logging.warning("AVISO DE SEGURANCA: zip_password nao configurado no servidor para este cliente. O ZIP sera criado sem senha.")
@@ -405,7 +413,7 @@ def executar_backup_tunel(trigger: str = "scheduled") -> None:
     resultados = preparar_equipamentos(equipamentos, conf, trigger, senha)
     limpezas = [f for r in resultados for f in r.pop("_limpeza", [])]     # ex.: apagar arquivos do roteador-alvo
     try:
-        _enviar(conf, server_cfg, resultados, senha, client_name, started_at, trigger)
+        _enviar(conf, server_cfg, resultados, senha, client_name, started_at, trigger, agendado_para)
     finally:
         for f in limpezas:
             try:
@@ -419,7 +427,7 @@ def executar_backup_tunel(trigger: str = "scheduled") -> None:
 
 
 def _enviar(conf: dict, server_cfg: dict, resultados: List[dict], senha: Optional[str], client_name: str,
-            started_at: datetime, trigger: str) -> None:
+            started_at: datetime, trigger: str, agendado_para: Optional[datetime] = None) -> None:
     from src.application.api_client import corrigir_resultado, post_report
     from src.application.backup_job import nome_seguro
     from src.backup.archiver import data_hoje
@@ -434,7 +442,7 @@ def _enviar(conf: dict, server_cfg: dict, resultados: List[dict], senha: Optiona
     finished_at = datetime.utcnow()
     for r in resultados:
         logging.info(f"  {r['status']} [{r['tipo']}] {r['nome']}", extra={"equipamento": r["nome"]})
-    backup_id = post_report(conf, started_at, finished_at, resultados, trigger)
+    backup_id = post_report(conf, started_at, finished_at, resultados, trigger, agendado_para)
     if not backup_id:
         logging.error("Relatório não enviado: nada será transmitido.")
         return

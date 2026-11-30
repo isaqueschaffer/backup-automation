@@ -2,7 +2,8 @@ import { Archive, Building2, CalendarCheck, Clock, KeyRound, Mail, Server, Tag, 
 import { Machine } from "../../../../api/types";
 import StatusBadge from "../../../../components/StatusBadge";
 import { Link } from "react-router-dom";
-import { fmtDate, fmtSchedule } from "../../../../utils/date";
+import { fmtDate } from "../../../../utils/date";
+import { agendaDosCampos, fmtAgenda } from "../../../../utils/agenda";
 import { cardTitleStyle } from "../utils";
 import InfoPill from "./InfoPill";
 import ServerHealthCard from "./ServerHealthCard";
@@ -34,8 +35,8 @@ export default function MachineInfoCards({ machine, customerEmails, isAgentOnlin
               ? <><Link to={`/clientes/${machine.customer_id}`}>{machine.customer_name || singular}</Link>
                   <span className="text-muted" style={{ fontSize: 12 }}> (posição {(machine.queue_order ?? 0) + 1} na fila)</span></>
               : <span className="text-muted">Sem {singularMin}</span>} />
-          <InfoPill icon={<Clock size={11} />} label="Horário do Backup"
-            value={`${fmtSchedule(machine.backup_hour, machine.backup_minute)} (diário)${machine.schedule_from_customer ? ` — definido pelo ${singularMin}` : ""}`} />
+          <InfoPill icon={<Clock size={11} />} label="Agenda do Backup"
+            value={`${fmtAgenda(agendaDosCampos(machine))}${machine.schedule_from_customer ? ` — definida pelo ${singularMin}` : ""}`} />
           <InfoPill icon={<Mail size={11} />} label={machine.email_from_customer ? `E-mails do relatório (do ${singularMin})` : "E-mails de Notificação"}
             value={machine.email_from_customer
               ? <>{emails.join(", ") || "—"}

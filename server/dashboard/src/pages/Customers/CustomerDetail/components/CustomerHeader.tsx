@@ -1,6 +1,7 @@
 import { ArrowLeft, ArrowRightLeft, Clock, CloudLightning, Download, Edit2, LayoutDashboard, RotateCcw, Trash2 } from "lucide-react";
 import { Customer } from "../../../../api/types";
-import { fmtDate, fmtSchedule } from "../../../../utils/date";
+import { fmtDate } from "../../../../utils/date";
+import { agendaDosCampos, fmtAgenda } from "../../../../utils/agenda";
 import HealthBadge, { QueueBadge } from "../../components/HealthBadge";
 import { useRotulos, useSomenteLeitura, useSuperAdmin } from "../../../../contexts/AuthContext";
 
@@ -81,9 +82,9 @@ export default function CustomerHeader({ customer, busy, onBack, onAction, onDas
 
       <div className="card" style={{ padding: "14px 20px", marginBottom: 24, display: "flex", gap: 32, flexWrap: "wrap", fontSize: 13 }}>
         <div>
-          <div className="text-xs text-muted">Horário diário</div>
+          <div className="text-xs text-muted">Agenda do backup</div>
           <div style={{ fontWeight: 600, display: "flex", alignItems: "center", gap: 6 }}>
-            <Clock size={13} /> {fmtSchedule(c.backup_hour, c.backup_minute)}
+            <Clock size={13} /> {fmtAgenda(agendaDosCampos(c))}
           </div>
         </div>
         <div>

@@ -82,7 +82,10 @@ e o Windows daria timeout de 30 s num serviço de início normal.
 `_load_schedule_and_run`:
 
 1. Lê o `agent.conf` (pasta do executável). Se faltar ou estiver malformado, registra o erro e tenta de novo depois.
-2. Busca `GET /api/v1/agent/config`. Da resposta tira a hora e o minuto do backup (`backup_hour`, `backup_minute`).
+2. Busca `GET /api/v1/agent/config`. Da resposta tira a agenda de cada equipamento (1.1.75: `id` e `agenda` = diária,
+   semanal ou mensal, própria ou herdada da máquina/Cliente; `src/application/agenda.py`) e, para servidor antigo, a hora
+   e o minuto do backup (`backup_hour`, `backup_minute`). O próximo backup é o horário mais próximo entre os
+   equipamentos, só com os equipamentos agendados nele; a thread "Agenda" relê a config a cada 5 min.
 3. Se o servidor estiver fora do ar, usa 02:00 e sincroniza sozinho quando a conexão voltar.
 4. Inicia os monitores locais de Digifort e Defense, conforme os equipamentos retornados (§6).
 
@@ -98,6 +101,7 @@ Todas são daemon e terminam no evento de parada do serviço.
 | Status das OLTs | 5 min (1ª após 150 s) | Coleta ONUs, PONs, placas e sinal óptico e envia a `/agent/olt/status`. |
 | Vigia de backup | 1 min | Se um backup passa de **6 h**, reinicia o serviço à força (§5.4). |
 | Logs remotos | 20 s | Envia os logs acumulados ao servidor (§9). |
+| Agenda | 5 min | Relê `/agent/config`; se a agenda de algum equipamento mudou, o loop principal recalcula o próximo backup (1.1.75). |
 
 O **loop principal** só cuida do agendamento. Calcula o próximo horário, dorme em fatias de até 5 s esperando um destes
 eventos: parada do serviço, **backup manual** (evento `Global\TrilanAgentNVR_RunNow`, acionado pela bandeja) ou

@@ -2,14 +2,14 @@ import { useState } from "react";
 import { Plus } from "lucide-react";
 import { Customer } from "../../../api/types";
 import Modal from "../../../components/Modal";
-import { fmtSchedule } from "../../../utils/date";
+import AgendaBackupCampos from "../../../components/AgendaBackupCampos";
+import { AgendaBackup, agendaDosCampos, fmtAgenda, normalizarAgenda } from "../../../utils/agenda";
 import { useRotulos } from "../../../contexts/AuthContext";
 
 export interface NewMachineForm {
   name: string;
   customer_id: string; // "" = sem cliente
-  backup_hour: number;
-  backup_minute: number;
+  agenda: AgendaBackup;
   email_to: string;
   zip_password: string;
   agente_tipo: "WINDOWS" | "MIKROTIK";
@@ -24,7 +24,8 @@ export default function NewMachineModal({ customers, initialCustomerId, saving, 
 }) {
   const { singular, singularMin } = useRotulos();
   const [form, setForm] = useState<NewMachineForm>({
-    name: "", customer_id: initialCustomerId || "", backup_hour: 2, backup_minute: 0, email_to: "", zip_password: "", agente_tipo: "WINDOWS",
+    name: "", customer_id: initialCustomerId || "", agenda: normalizarAgenda({ hora: 2, minuto: 0 }), email_to: "",
+    zip_password: "", agente_tipo: "WINDOWS",
   });
   const customer = customers.find(c => c.id === form.customer_id);
 
@@ -58,23 +59,19 @@ export default function NewMachineModal({ customers, initialCustomerId, saving, 
       </div>
       {customer ? (
         <div className="form-group">
-          <label className="form-label">Horário do backup</label>
-          <input className="form-input" disabled value={`${fmtSchedule(customer.backup_hour, customer.backup_minute)} — definido pelo ${singularMin} ${customer.name}`} />
+          <label className="form-label">Agenda do backup</label>
+          <input className="form-input" disabled value={`${fmtAgenda(agendaDosCampos(customer))} — definida pelo ${singularMin} ${customer.name}`} />
           <div className="text-xs text-muted" style={{ marginTop: 4 }}>
-            Máquinas de um {singularMin} herdam o horário dele e entram no fim da fila de backup do {singularMin}.
+            Máquinas de um {singularMin} herdam a agenda dele e entram no fim da fila de backup do {singularMin}. Cada
+            equipamento pode ter agenda própria.
           </div>
         </div>
       ) : (
-        <div className="flex gap-3">
-          <div className="form-group" style={{ flex: 1 }}>
-            <label className="form-label">Hora do backup</label>
-            <input className="form-input" type="number" min={0} max={23} value={form.backup_hour}
-              onChange={e => setForm({ ...form, backup_hour: +e.target.value })} />
-          </div>
-          <div className="form-group" style={{ flex: 1 }}>
-            <label className="form-label">Minuto</label>
-            <input className="form-input" type="number" min={0} max={59} value={form.backup_minute}
-              onChange={e => setForm({ ...form, backup_minute: +e.target.value })} />
+        <div className="form-group">
+          <label className="form-label">Agenda do backup</label>
+          <AgendaBackupCampos value={form.agenda} onChange={agenda => setForm({ ...form, agenda })} />
+          <div className="text-xs text-muted" style={{ marginTop: 6 }}>
+            Vale para os equipamentos da máquina; cada equipamento pode ter agenda própria.
           </div>
         </div>
       )}

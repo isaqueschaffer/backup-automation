@@ -8,7 +8,8 @@ import { Customer, Machine } from "../../api/types";
 import StatusBadge from "../../components/StatusBadge";
 import { useToast } from "../../components/Toast";
 import { useConfirm } from "../../components/ConfirmDialog";
-import { fmtDate, fmtSchedule } from "../../utils/date";
+import { fmtDate } from "../../utils/date";
+import { agendaDosCampos, camposDaAgenda, fmtAgenda, fmtAgendaCurta } from "../../utils/agenda";
 import { apiErrorMessage } from "../../utils/errors";
 import { lerFiltro, useFiltrosNaUrl } from "../../utils/filtrosNaUrl";
 import { Plus, Trash2, Eye, RotateCcw, Play } from "lucide-react";
@@ -63,8 +64,7 @@ export default function MachinesPage() {
     try {
       const data = await createMachine({
         name: form.name.trim(),
-        backup_hour: customer ? customer.backup_hour : form.backup_hour,
-        backup_minute: customer ? customer.backup_minute : form.backup_minute,
+        ...camposDaAgenda(customer ? agendaDosCampos(customer) : form.agenda),
         email_to: form.email_to.split(",").map(e => e.trim()).filter(Boolean),
         zip_password: form.zip_password || undefined,
         agente_tipo: form.agente_tipo,
@@ -197,8 +197,8 @@ export default function MachinesPage() {
                     <StatusBadge status={!m.active ? "DESATIVADO" : m.is_online ? "ONLINE" : "OFFLINE"} />
                   </td>
                   <td style={{ fontWeight: 600, color: "var(--text-primary)" }}>{m.nvr_count}</td>
-                  <td className="text-secondary" title={m.schedule_from_customer ? `Definido pelo ${singularMin}` : "Horário próprio"}>
-                    {fmtSchedule(m.backup_hour, m.backup_minute)}
+                  <td className="text-secondary" title={`${fmtAgenda(agendaDosCampos(m))}${m.schedule_from_customer ? ` (definida pelo ${singularMin})` : ""}`}>
+                    {fmtAgendaCurta(agendaDosCampos(m))}
                   </td>
                   <td className="text-secondary text-sm">
                     <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>

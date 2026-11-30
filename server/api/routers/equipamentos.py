@@ -25,6 +25,7 @@ from schemas import (
     NVRPlanilhaEntrada, NVRPlanilhaResposta, ConexaoTesteResponse, ComandoAlarmeRequest, ComandoAlarmeResultado,
 )
 from services.agent_logs import registrar_alteracao
+from services.agenda import agenda_de_dict, agenda_do_equipamento, descrever_agenda, faz_backup
 from services.antenas import normalizar_config as normalizar_config_antena
 from services.camera_offline import segundos_offline
 from services.crypto_service import encrypt, decrypt
@@ -67,7 +68,14 @@ def _get_machine_or_404(machine_id: UUID, db: Session, ctx: Contexto) -> Machine
 
 _ROTULOS_CAMPOS = {
     "tipo": "tipo", "name": "nome", "ip": "IP", "username": "usuário", "password": "senha", "active": "ativo/inativo",
+    "agenda": "agenda do backup",
 }
+
+
+def _agenda_do_corpo(agenda) -> Optional[dict]:
+    """Agenda própria vinda do painel, normalizada (o dia que não se aplica à frequência é descartado); None = segue a
+    da Máquina/Cliente."""
+    return agenda_de_dict(agenda.model_dump()) if agenda is not None else None
 
 
 def _campos_alterados(antes: dict, eq: NVR) -> List[str]:
@@ -137,6 +145,7 @@ def create_equipamento(
         password=encrypt(body.password),
         config_extra=proteger_segredos(config_extra),
         active=body.active,
+        agenda=_agenda_do_corpo(body.agenda),
     )
     db.add(equipamento)
     registrar_alteracao(db, machine_id, ctx.feito_por, f"cadastrou o equipamento '{body.name}' ({tipo}).", body.name)
@@ -163,9 +172,16 @@ def update_equipamento(
         raise HTTPException(status_code=404, detail="Equipamento não encontrado")
 
     nome_antigo = eq.name
-    antes = {c: copy.deepcopy(getattr(eq, c)) for c in ("tipo", "name", "ip", "username", "password", "active", "config_extra")}
+    antes = {c: copy.deepcopy(getattr(eq, c))
+             for c in ("tipo", "name", "ip", "username", "password", "active", "config_extra", "agenda")}
+
+    # Agenda: ausente mantém; null explícito volta a seguir a da Máquina/Cliente
+    if "agenda" in body.model_fields_set:
+        eq.agenda = _agenda_do_corpo(body.agenda)
 
     for field, value in body.model_dump(exclude_none=True).items():
+        if field == "agenda":
+            continue
         if field == "password" and value:
             eq.password = encrypt(value)
         elif field == "config_extra":
@@ -226,6 +242,36 @@ def delete_equipamento(
     registrar_alteracao(db, machine_id, ctx.feito_por, f"removeu o equipamento '{eq.name}' ({eq.tipo}).", eq.name)
     db.delete(eq)
     db.commit()
+
+
+@router.post("/{equipamento_id}/trigger-backup")
+def trigger_backup_equipamento(
+    machine_id: UUID,
+    equipamento_id: UUID,
+    db: Session = Depends(get_db),
+    ctx: Contexto = Depends(get_contexto),
+):
+    """Pede o backup só deste equipamento, fora da agenda dele (vale no próximo ping do agente). Agentes anteriores à
+    1.1.75 não sabem fazer um equipamento só e fazem o backup da máquina inteira."""
+    machine = _get_machine_or_404(machine_id, db, ctx)
+    eq = db.query(NVR).filter(NVR.id == equipamento_id, NVR.machine_id == machine_id).first()
+    if not eq:
+        raise HTTPException(status_code=404, detail="Equipamento não encontrado")
+    if not faz_backup(eq):
+        raise HTTPException(status_code=400, detail="Este equipamento está inativo ou não tem backup (câmera/antena).")
+    if machine.backup_requested and machine.backup_equipamentos is None:
+        pass  # já há um backup da máquina inteira pedido: ele inclui este equipamento
+    else:
+        ids = list(machine.backup_equipamentos or []) if machine.backup_requested else []
+        if str(eq.id) not in ids:
+            ids.append(str(eq.id))
+        machine.backup_equipamentos = ids  # reatribui: o JSON só é gravado se o objeto mudar
+        machine.backup_requested = True
+    registrar_alteracao(db, machine.id, ctx.feito_por,
+                        f"solicitou o backup só do equipamento '{eq.name}' pelo painel "
+                        f"(agenda: {descrever_agenda(agenda_do_equipamento(eq, machine))}).", eq.name)
+    db.commit()
+    return {"status": "ok", "message": f"Backup do equipamento {eq.name} solicitado"}
 
 
 @router.post(

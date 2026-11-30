@@ -15,7 +15,7 @@ import site
 import sys
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 
@@ -32,7 +32,7 @@ _pasta_bibliotecas_ota()
 
 from src.core.config import load_conf
 from src.application.api_client import fetch_server_config, ping_server
-from src.application import estado, log_remoto, updater_linux
+from src.application import agenda, estado, log_remoto, updater_linux
 
 LOG = logging.getLogger("trilan.linux")
 STOP = threading.Event()
@@ -51,6 +51,8 @@ PING_INTERVALO_S = 15
 LIMITE_BACKUP_S = 6 * 3600
 # O servidor só entrega o alarme_task (leva a senha do DEFENSE) a quem declara saber executá-lo
 RECURSOS_EXTRA = ("comando_alarme",)
+# Releitura da config para a agenda por equipamento (1.1.75): mudar a agenda no painel não exige reiniciar o agente
+INTERVALO_AGENDA_S = 300
 
 def enabled(name):
     return os.getenv(name, "false").lower() in ("true", "1", "yes")
@@ -59,18 +61,15 @@ def backups_ligados():
     """Backup em túnel vem LIGADO; TRILAN_ENABLE_BACKUPS=false desliga."""
     return os.getenv("TRILAN_ENABLE_BACKUPS", "true").lower() not in ("false", "0", "no")
 
-def schedule(conf):
+def schedule(conf, anterior=None):
+    """Config do servidor com a agenda de cada equipamento. Sem servidor: mantém a anterior (ou todo dia às 02:00)."""
     try:
-        cfg = fetch_server_config(conf)
-        hour, minute = int(cfg.get("backup_hour", 2)), int(cfg.get("backup_minute", 0))
-        if not (0 <= hour < 24 and 0 <= minute < 60):
-            raise ValueError("invalid backup time")
-        return hour, minute
+        return fetch_server_config(conf)
     except Exception as exc:
-        LOG.warning("Config not available, fallback to 02:00: %s", exc)
-        return 2, 0
+        LOG.warning("Config not available, keeping the previous schedule (02:00 if none): %s", exc)
+        return anterior if anterior is not None else {"backup_hour": 2, "backup_minute": 0}
 
-def run_backup(trigger):
+def run_backup(trigger, somente=None, agendado_para=None):
     if not backups_ligados():
         LOG.warning("Backup desativado neste agente (TRILAN_ENABLE_BACKUPS=false); pedido ignorado")
         return
@@ -81,7 +80,7 @@ def run_backup(trigger):
     estado.backup_em_andamento = True
     try:
         from src.backup.tunel import executar_backup_tunel   # nunca o backup_job: ele grava em disco
-        executar_backup_tunel(trigger)
+        executar_backup_tunel(trigger, somente=somente, agendado_para=agendado_para)
     except Exception:
         LOG.exception("Backup execution failed")
     finally:
@@ -185,7 +184,7 @@ def noite_loop(conf):
             LOG.exception("Night image cycle failed")
         STOP.wait(INTERVALO_CICLO_S)
 
-def heartbeat(conf, pending):
+def heartbeat(conf, pending, pedidos=None):
     while not STOP.is_set():
         started = time.monotonic()
         try:
@@ -203,6 +202,8 @@ def heartbeat(conf, pending):
                     STOP.set()
                     return
                 if response.get("backup"):
+                    if pedidos is not None:
+                        pedidos.append(response.get("backup_equipamentos"))  # None = todos
                     pending.set()
                 if isinstance(response.get("rtsp_task"), dict):
                     threading.Thread(target=run_rtsp_task, args=(conf, response["rtsp_task"]), daemon=True).start()
@@ -242,9 +243,10 @@ def main():
         raise RuntimeError("HTTPS required (HTTP override for isolated testing only)")
     LOG.info("Agente Linux iniciando; backups=%s fuso=%s", backups_ligados(),
              time.strftime("%Z %z"))
-    hour, minute = schedule(conf)
+    cfg = schedule(conf)
     pending = threading.Event()
-    threading.Thread(target=heartbeat, args=(conf, pending), daemon=True).start()
+    pedidos = []  # pedidos de backup do painel (ids dos equipamentos ou None = todos)
+    threading.Thread(target=heartbeat, args=(conf, pending, pedidos), daemon=True).start()
     # O Mikrotik é ponte leve: a imagem da noite só sai quando pedida na Galeria. O ciclo automático da madrugada
     # (decodifica um frame de cada câmera a cada 10 min) liga só com TRILAN_NOITE_AUTOMATICA=true.
     if enabled("TRILAN_NOITE_AUTOMATICA"):
@@ -252,16 +254,29 @@ def main():
     threading.Thread(target=vigia_backup_loop, args=(conf,), daemon=True).start()
     iniciar_coletas(conf)
     started_at = time.monotonic()
-    sync_at = started_at + 3600
+    sync_at = started_at + INTERVALO_AGENDA_S
     ota_at = started_at + OTA_PRIMEIRA_S
-    last_scheduled_date = None
+    # Último horário executado: o próximo é calculado depois dele (um horário que passou durante um backup demorado
+    # não é pulado)
+    ultimo_disparo = None
+    proximo = None
     last_backup_end = 0.0
     exit_code = 0
     while not STOP.is_set():
         now = datetime.now()
         if time.monotonic() >= sync_at:
-            hour, minute = schedule(conf)
-            sync_at = time.monotonic() + 3600
+            novo = schedule(conf, cfg)
+            if agenda.assinatura(novo) != agenda.assinatura(cfg):
+                LOG.info("Agenda de backup alterada no painel; recalculando o proximo backup")
+                proximo = None
+            cfg = novo
+            sync_at = time.monotonic() + INTERVALO_AGENDA_S
+        if proximo is None:
+            base = ultimo_disparo if ultimo_disparo is not None and now - ultimo_disparo < timedelta(hours=12) else now
+            proximo, somente_agenda, nomes = agenda.proximo_disparo(cfg, base)
+            if proximo is not None:
+                LOG.info("Proximo backup: %s (%s)", proximo.strftime("%d/%m/%Y %H:%M"),
+                         "todos os equipamentos" if somente_agenda is None else ", ".join(nomes))
         if (updater_linux.aguardando_confirmacao() and ULTIMO_PING_OK[0] == 0.0
                 and time.monotonic() - started_at > PRAZO_CONFIRMACAO_S):
             LOG.error("[OTA] New version did not reach the server in %ss; exiting so the launcher can roll back",
@@ -272,17 +287,21 @@ def main():
             ota_at = time.monotonic() + OTA_INTERVALO_S
             if updater_linux.verificar_e_instalar(conf):
                 break
-        scheduled = backups_ligados() and (
-            (now.hour, now.minute) == (hour, minute) and last_scheduled_date != now.date()
-        )
+        scheduled = backups_ligados() and proximo is not None and now >= proximo
         manual = pending.is_set()
+        somente_manual = None
         if manual:
             pending.clear()
-        if scheduled or manual:
-            if scheduled:
-                last_scheduled_date = now.date()
-            if time.monotonic() - last_backup_end >= 60:
-                run_backup("scheduled" if scheduled else "manual_dashboard")
+            lote, pedidos[:] = list(pedidos), []
+            somente_manual = agenda.juntar_pedidos(lote) if lote else None
+        if scheduled:
+            ultimo_disparo, alvo = proximo, somente_agenda
+            proximo = None
+            run_backup("scheduled", somente=alvo, agendado_para=ultimo_disparo)
+            last_backup_end = time.monotonic()
+        if manual:
+            if time.monotonic() - last_backup_end >= 60 or somente_manual is not None:
+                run_backup("manual_dashboard", somente=somente_manual)
                 last_backup_end = time.monotonic()
             else:
                 LOG.info("Duplicate backup command ignored (60s cooldown)")

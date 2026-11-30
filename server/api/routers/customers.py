@@ -49,6 +49,7 @@ from services.backup_runs import (
     send_run_email,
 )
 from services.crypto_service import encrypt as crypto_encrypt, decrypt as crypto_decrypt
+from services.agenda import agenda_do_registro, aplicar_agenda, montar_agenda
 
 logger = logging.getLogger(__name__)
 
@@ -134,6 +135,9 @@ def _to_response(customer: Customer, db: Session, commit: bool = True, ctx: Opti
         active=customer.active,
         backup_hour=customer.backup_hour,
         backup_minute=customer.backup_minute,
+        agenda_frequencia=customer.agenda_frequencia or "DIARIA",
+        agenda_dia_semana=customer.agenda_dia_semana,
+        agenda_dia_mes=customer.agenda_dia_mes,
         created_at=customer.created_at,
         email_to=list(customer.email_to or []),
         machines_total=len(maquinas),
@@ -167,11 +171,11 @@ def create_customer(body: CustomerCreate, db: Session = Depends(get_db), ctx: Co
         name=body.name,
         description=body.description or None,
         active=body.active,
-        backup_hour=body.backup_hour,
-        backup_minute=body.backup_minute,
         email_to=body.email_to,
         zip_password=encrypted_pw,
     )
+    aplicar_agenda(customer, montar_agenda(body.agenda_frequencia, body.backup_hour, body.backup_minute,
+                                           body.agenda_dia_semana, body.agenda_dia_mes))
     db.add(customer)
     db.commit()
     db.refresh(customer)
@@ -190,13 +194,20 @@ def update_customer(customer_id: UUID, body: CustomerUpdate, db: Session = Depen
 
     name_changed = body.name is not None and body.name.strip() != customer.name
 
-    schedule_changed = (
-        (body.backup_hour is not None and body.backup_hour != customer.backup_hour) or
-        (body.backup_minute is not None and body.backup_minute != customer.backup_minute)
+    # Agenda: o que não veio no corpo mantém o atual (o dia que não se aplica à frequência é descartado)
+    atual = agenda_do_registro(customer) or montar_agenda("DIARIA", 2, 0)
+    nova_agenda = montar_agenda(
+        body.agenda_frequencia or atual["frequencia"],
+        atual["hora"] if body.backup_hour is None else body.backup_hour,
+        atual["minuto"] if body.backup_minute is None else body.backup_minute,
+        body.agenda_dia_semana if body.agenda_dia_semana is not None else atual["dia_semana"],
+        body.agenda_dia_mes if body.agenda_dia_mes is not None else atual["dia_mes"],
     )
+    schedule_changed = aplicar_agenda(customer, nova_agenda)
 
+    campos_agenda = ("backup_hour", "backup_minute", "agenda_frequencia", "agenda_dia_semana", "agenda_dia_mes")
     for field, value in body.model_dump(exclude_none=True).items():
-        if field in ("description", "zip_password"):
+        if field in ("description", "zip_password") or field in campos_agenda:
             continue
         setattr(customer, field, value)
 
@@ -209,11 +220,10 @@ def update_customer(customer_id: UUID, body: CustomerUpdate, db: Session = Depen
         raw_pw = (body.zip_password or "").strip()
         customer.zip_password = crypto_encrypt(raw_pw) if raw_pw else None
 
-    # Propaga horário para todas as máquinas do cliente e solicita restart
+    # Propaga a agenda para todas as máquinas do cliente e solicita restart (agentes antigos só releem ao reiniciar)
     if schedule_changed:
         for machine in customer.machines:
-            machine.backup_hour = customer.backup_hour
-            machine.backup_minute = customer.backup_minute
+            aplicar_agenda(machine, nova_agenda)
             machine.restart_requested = True
 
     db.commit()
@@ -288,10 +298,9 @@ def link_machine(customer_id: UUID, machine_id: UUID, db: Session = Depends(get_
     machine.customer_id = customer.id
     machine.queue_order = next_queue_order(db, customer.id, exclude_machine_id=machine.id)
 
-    # Máquina vinculada usa o horário do cliente
-    if machine.backup_hour != customer.backup_hour or machine.backup_minute != customer.backup_minute:
-        machine.backup_hour = customer.backup_hour
-        machine.backup_minute = customer.backup_minute
+    # Máquina vinculada usa a agenda do cliente
+    agenda_cliente = agenda_do_registro(customer)
+    if agenda_cliente is not None and aplicar_agenda(machine, agenda_cliente):
         machine.restart_requested = True
 
     db.commit()
@@ -402,6 +411,7 @@ def trigger_customer_backup(customer_id: UUID, db: Session = Depends(get_db), ct
     customer.queue_active = True
     customer.queue_current_index = first_idx
     first_online.backup_requested = True
+    first_online.backup_equipamentos = None  # a fila do Cliente faz todos os equipamentos
 
     # Rodada `queue`: esperadas = máquinas ativas da fila (1 e-mail ao fechar)
     open_queue_run(db, customer, [str(m.id) for m in queue])

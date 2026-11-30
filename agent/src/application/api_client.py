@@ -447,7 +447,7 @@ def send_resultado_comando_alarme(conf: dict, sucesso: bool, mensagem: str) -> b
 
 
 def post_report(conf: dict, started_at: datetime, finished_at: datetime,
-                resultados: list, trigger: str) -> str | None:
+                resultados: list, trigger: str, agendado_para: datetime | None = None) -> str | None:
     payload = {
         "started_at": started_at.isoformat(),
         "finished_at": finished_at.isoformat(),
@@ -470,6 +470,9 @@ def post_report(conf: dict, started_at: datetime, finished_at: datetime,
         ],
         "trigger": trigger,
     }
+    if agendado_para is not None:
+        # Horário da agenda (hora local): o servidor separa a rodada/e-mail do Cliente por horário (1.1.75)
+        payload["agendado_para"] = agendado_para.replace(second=0, microsecond=0).isoformat()
     try:
         r = _com_novas_tentativas_servidor(
             lambda: _post(conf, "/api/v1/agent/backup/report", json=payload, timeout=30),

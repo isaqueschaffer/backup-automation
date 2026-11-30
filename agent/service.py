@@ -44,6 +44,8 @@ DIRETORIO = Path(sys.executable).parent if getattr(sys, "frozen", False) else Pa
 EVENTO_BACKUP_MANUAL = r"Global\TrilanAgentNVR_RunNow"
 # O dashboard estima o "Próximo contato" como last_seen + este intervalo (AGENT_PING_INTERVAL_MS)
 PING_INTERVAL_S = 15
+# Releitura da config para a agenda por equipamento (1.1.75): mudar a agenda no painel não exige reiniciar o agente
+INTERVALO_AGENDA_S = 300
 # Backup que passa disto está travado (nenhum backup normal leva tanto): o vigia reinicia o serviço
 LIMITE_BACKUP_S = 6 * 3600
 
@@ -236,6 +238,8 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
         self.last_backup_finished_at = 0.0
         self.schedule_hour = 2
         self.schedule_minute = 0
+        # Última config do servidor: a agenda de cada equipamento (1.1.75) sai dela
+        self.server_cfg = {}
         self.config_loaded = False
         self.schedule_updated = False
         self.threads_iniciadas = False
@@ -359,6 +363,7 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
             server_cfg = fetch_server_config(conf)
             self.schedule_hour = int(server_cfg.get("backup_hour", 2))
             self.schedule_minute = int(server_cfg.get("backup_minute", 0))
+            self.server_cfg = server_cfg
             self.config_loaded = True
             log("COMUNICACAO BEM SUCEDIDA! Configuracoes do servidor recebidas.")
             self._init_webhooks(server_cfg)
@@ -693,15 +698,10 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
                 try:
                     from src.application.api_client import fetch_server_config
                     server_cfg = fetch_server_config(conf)
-                    nova_hora = int(server_cfg.get("backup_hour", 2))
-                    novo_minuto = int(server_cfg.get("backup_minute", 0))
                     self._init_webhooks(server_cfg)
                     self.config_loaded = True
-                    if (nova_hora, novo_minuto) != (self.schedule_hour, self.schedule_minute):
-                        self.schedule_hour = nova_hora
-                        self.schedule_minute = novo_minuto
-                        self.schedule_updated = True
-                        log(f"Horario de backup atualizado com sucesso: {self.schedule_hour:02d}:{self.schedule_minute:02d}")
+                    if self._atualizar_agenda(server_cfg):
+                        log("Agenda de backup atualizada com a configuracao do servidor.")
                     else:
                         log("Configuracoes e agendamento sincronizados com sucesso.")
                 except Exception as e:
@@ -715,23 +715,43 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
                 return True
 
             if ping_resp.get("backup"):
-                log("Geracao de backup manual solicitada pelo dashboard!")
-                self._executar_backup(agent_mod, "manual_dashboard")
-                # Drena quaisquer pings repetidos com comando de backup que acumularam na fila durante a execução
-                backup_drained = 0
-                while not self.ping_responses.empty():
-                    try:
-                        discarded = self.ping_responses.get_nowait()
-                        self._disparar_rtsp(discarded, conf)
-                        if discarded.get("restart"):
-                            self._restart_service()
-                            return True
-                        if discarded.get("backup"):
-                            backup_drained += 1
-                    except queue.Empty:
-                        break
-                if backup_drained > 0:
-                    log(f"Descartadas {backup_drained} instrucoes repetidas de backup acumuladas durante a execucao.")
+                from src.application.agenda import juntar_pedidos
+                somente = juntar_pedidos([ping_resp.get("backup_equipamentos")])
+                seguinte = False
+                while True:
+                    if somente is None:
+                        log("Geracao de backup manual solicitada pelo dashboard!")
+                    else:
+                        log(f"Backup manual de {len(somente)} equipamento(s) solicitado pelo dashboard!")
+                    # O pedido que chegou durante o backup anterior não é repetição: passa pela trava de 60 s
+                    self._executar_backup(agent_mod, "manual_dashboard", somente=somente, forcar=seguinte)
+                    seguinte = True
+                    # Pedidos de backup que chegaram durante a execução: os já atendidos por este backup são
+                    # descartados; um equipamento ainda não feito (ou "todos", depois de um backup parcial) roda em seguida
+                    pendentes = []
+                    while not self.ping_responses.empty():
+                        try:
+                            discarded = self.ping_responses.get_nowait()
+                            self._disparar_rtsp(discarded, conf)
+                            if discarded.get("restart"):
+                                self._restart_service()
+                                return True
+                            if discarded.get("backup"):
+                                pendentes.append(discarded.get("backup_equipamentos"))
+                        except queue.Empty:
+                            break
+                    proximo = juntar_pedidos(pendentes) if pendentes else []
+                    if somente is None:
+                        proximo = []  # o backup que terminou fez todos: nada do que chegou fica de fora
+                    elif proximo is not None:
+                        proximo = [i for i in proximo if i not in somente]
+                    if pendentes and (proximo is None or proximo):
+                        log(f"{len(pendentes)} pedido(s) de backup chegaram durante a execucao; executando o que falta.")
+                        somente = proximo
+                        continue
+                    if pendentes:
+                        log(f"Descartadas {len(pendentes)} instrucoes repetidas de backup acumuladas durante a execucao.")
+                    break
 
             try:
                 atualizou = check_and_apply_update(conf)
@@ -758,13 +778,22 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
             threading.Thread(target=self._antena_loop, args=(conf,), daemon=True).start()
             threading.Thread(target=self._vigia_backup_loop, daemon=True).start()
             threading.Thread(target=self._logs_loop, args=(conf,), daemon=True).start()
+            threading.Thread(target=self._agenda_loop, args=(conf,), daemon=True).start()
 
+        from src.application import agenda as agenda_mod
+        # Último horário executado: o próximo é calculado depois dele, para não pular um horário que passou
+        # enquanto um backup demorado rodava (ex.: 02:00 terminou às 02:40 e havia outro equipamento às 02:30)
+        ultimo_disparo = None
         while not self.stop_requested:
             agora = datetime.now()
-            proximo = agora.replace(hour=self.schedule_hour, minute=self.schedule_minute, second=0, microsecond=0)
-            if proximo <= agora:
-                proximo += timedelta(days=1)
-            log(f"Proximo backup: {proximo.strftime('%d/%m/%Y %H:%M')}")
+            base = ultimo_disparo if ultimo_disparo is not None and agora - ultimo_disparo < timedelta(hours=12) else agora
+            proximo, somente, nomes = agenda_mod.proximo_disparo(self.server_cfg, base)
+            if proximo is None:
+                proximo = agora.replace(hour=self.schedule_hour, minute=self.schedule_minute, second=0, microsecond=0)
+                if proximo <= agora:
+                    proximo += timedelta(days=1)
+            quais = "todos os equipamentos" if somente is None else ", ".join(nomes)
+            log(f"Proximo backup: {proximo.strftime('%d/%m/%Y %H:%M')} ({quais})")
 
             while not self.stop_requested:
                 # Se as configurações foram atualizadas dinamicamente, recalcula o próximo backup
@@ -774,7 +803,8 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
 
                 segundos = (proximo - datetime.now()).total_seconds()
                 if segundos <= 0:
-                    self._executar_backup(agent_mod, "scheduled")
+                    ultimo_disparo = proximo
+                    self._executar_backup(agent_mod, "scheduled", somente=somente, agendado_para=proximo)
                     break
 
                 # Reduzido de 60s para 5s para que o Agente consiga capturar os pings e comandos RTSP a tempo
@@ -790,11 +820,36 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
                     if self._process_ping_responses(agent_mod, conf):
                         return
 
-    def _executar_backup(self, agent_mod, trigger: str):
+    def _atualizar_agenda(self, server_cfg: dict) -> bool:
+        """Guarda a config nova; se a agenda mudou, o loop principal recalcula o próximo backup. Retorna se mudou."""
+        from src.application import agenda as agenda_mod
+        mudou = agenda_mod.assinatura(server_cfg) != agenda_mod.assinatura(self.server_cfg)
+        self.server_cfg = server_cfg
+        self.schedule_hour = int(server_cfg.get("backup_hour", self.schedule_hour))
+        self.schedule_minute = int(server_cfg.get("backup_minute", self.schedule_minute))
+        if mudou:
+            self.schedule_updated = True
+        return mudou
+
+    def _agenda_loop(self, conf: dict):
+        """Relê a config a cada 5 min (1.1.75): a agenda de um equipamento muda sem reiniciar o agente."""
+        from src.application.api_client import fetch_server_config
+        while win32event.WaitForSingleObject(self.hWaitStop, INTERVALO_AGENDA_S * 1000) != win32event.WAIT_OBJECT_0:
+            if not self.config_loaded:
+                continue  # a reconexão em _process_ping_responses carrega a config
+            try:
+                if self._atualizar_agenda(fetch_server_config(conf)):
+                    log("Agenda de backup alterada no painel; recalculando o proximo backup.")
+            except Exception as e:
+                log(f"Falha ao reler a agenda de backup (tentara de novo em {INTERVALO_AGENDA_S // 60} min): {e}",
+                    remoto=False)
+
+    def _executar_backup(self, agent_mod, trigger: str, somente=None, agendado_para=None, forcar=False):
         if self.stop_requested:
             return
         agora = time.monotonic()
-        if agora - getattr(self, "last_backup_finished_at", 0.0) < 60:
+        # O agendado não se repete (o loop avança de horário); a trava de 60 s é para pedidos repetidos do painel
+        if not forcar and trigger != "scheduled" and agora - getattr(self, "last_backup_finished_at", 0.0) < 60:
             log(f"IGNORANDO BACKUP DUPLICADO ({trigger}) — Ultimo backup finalizou ha menos de 60 segundos.")
             return
 
@@ -803,7 +858,7 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
         estado.backup_inicio = time.monotonic()
         estado.backup_em_andamento = True
         try:
-            agent_mod.run_backup(trigger)
+            agent_mod.run_backup(trigger, somente=somente, agendado_para=agendado_para)
             self.last_backup_finished_at = time.monotonic()
             log("BACKUP FINALIZADO.", enviar=True)
         except Exception:

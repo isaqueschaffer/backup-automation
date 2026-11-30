@@ -12,6 +12,7 @@ from database import get_db
 from models import Machine, Customer, Backup, AgentLog
 from schemas import MachineCreate, MachineUpdate, MachineResponse, MachineWithKey, AgentLogResponse
 from services.agent_logs import EVENTO_DETALHE, registrar_alteracao
+from services.agenda import agenda_do_registro, aplicar_agenda, montar_agenda
 from services.crypto_service import encrypt
 from services.escopo import (
     filtrar_maquinas,
@@ -99,13 +100,14 @@ def create_machine(
     db: Session = Depends(get_db),
     ctx: Contexto = Depends(get_contexto),
 ):
-    backup_hour, backup_minute = body.backup_hour, body.backup_minute
+    agenda = montar_agenda(body.agenda_frequencia, body.backup_hour, body.backup_minute,
+                           body.agenda_dia_semana, body.agenda_dia_mes)
     queue_order = 0
     customer = None
     if body.customer_id is not None:
         customer = obter_cliente(db, ctx, body.customer_id)
-        # Vinculada: herda o horário do Cliente e entra no fim da fila
-        backup_hour, backup_minute = customer.backup_hour, customer.backup_minute
+        # Vinculada: herda a agenda do Cliente e entra no fim da fila
+        agenda = agenda_do_registro(customer) or agenda
         queue_order = next_queue_order(db, customer.id)
         conta_id = customer.conta_id
     else:
@@ -117,8 +119,6 @@ def create_machine(
         name=body.name,
         api_key_hash=key_hash,
         api_key_prefix=raw_key[:16],
-        backup_hour=backup_hour,
-        backup_minute=backup_minute,
         zip_password=encrypt(body.zip_password) if body.zip_password else None,
         email_to=body.email_to,
         active=body.active,
@@ -126,6 +126,7 @@ def create_machine(
         customer_id=customer.id if customer else None,
         queue_order=queue_order,
     )
+    aplicar_agenda(machine, agenda)
     db.add(machine)
     db.flush()  # gera o id da máquina para o evento
     registrar_alteracao(db, machine.id, ctx.feito_por, f"cadastrou a máquina '{body.name}'.")
@@ -149,6 +150,7 @@ def get_machine(
 # Campos da máquina que entram no evento de alteração (só o nome do campo, nunca o valor: a senha do ZIP é segredo)
 _ROTULOS_MAQUINA = {
     "name": "nome", "backup_hour": "horário do backup", "backup_minute": "horário do backup",
+    "agenda_frequencia": "agenda do backup", "agenda_dia_semana": "agenda do backup", "agenda_dia_mes": "agenda do backup",
     "email_to": "e-mails do relatório", "active": "ativa/inativa", "zip_password": "senha do ZIP",
     "agente_tipo": "onde o agente roda",
 }
@@ -164,14 +166,21 @@ def update_machine(
     machine = _get_machine_or_404(machine_id, db, ctx)
     changes = body.model_dump(exclude_none=True)
 
-    # Máquina vinculada: o horário é definido pelo Cliente
-    if machine.customer is not None and (
-        ("backup_hour" in changes and changes["backup_hour"] != machine.backup_hour) or
-        ("backup_minute" in changes and changes["backup_minute"] != machine.backup_minute)
-    ):
+    # Agenda: o que não veio no corpo mantém o atual (o dia que não se aplica à frequência é descartado)
+    campos_agenda = ("backup_hour", "backup_minute", "agenda_frequencia", "agenda_dia_semana", "agenda_dia_mes")
+    atual = agenda_do_registro(machine) or montar_agenda("DIARIA", 2, 0)
+    nova_agenda = montar_agenda(
+        changes.get("agenda_frequencia", atual["frequencia"]), changes.get("backup_hour", atual["hora"]),
+        changes.get("backup_minute", atual["minuto"]), changes.get("agenda_dia_semana", atual["dia_semana"]),
+        changes.get("agenda_dia_mes", atual["dia_mes"]),
+    )
+    changes = {k: v for k, v in changes.items() if k not in campos_agenda}
+
+    # Máquina vinculada: a agenda é definida pelo Cliente
+    if machine.customer is not None and nova_agenda != atual:
         raise HTTPException(
             status_code=400,
-            detail=f"Horário definido pelo cliente {machine.customer.name}. Altere no cliente.",
+            detail=f"Agenda do backup definida pelo cliente {machine.customer.name}. Altere no cliente.",
         )
 
     # Máquina vinculada: os e-mails do relatório são definidos pelo Cliente
@@ -183,11 +192,8 @@ def update_machine(
 
     nome_antigo = machine.name
     antes = {c: getattr(machine, c) for c in _ROTULOS_MAQUINA}
-    time_changed = False
+    time_changed = machine.customer is None and aplicar_agenda(machine, nova_agenda)
     for field, value in changes.items():
-        if field in ("backup_hour", "backup_minute") and getattr(machine, field) != value:
-            time_changed = True
-
         if field == "zip_password":
             setattr(machine, field, encrypt(value.strip()) if (value and value.strip()) else None)
         else:
@@ -275,6 +281,8 @@ def _flag_all_online(db: Session, flag: str, ctx: Contexto, descricao: str) -> d
     for m in machines:
         if check_machine_online(m):
             setattr(m, flag, True)
+            if flag == "backup_requested":
+                m.backup_equipamentos = None  # todos os equipamentos
             registrar_alteracao(db, m.id, ctx.feito_por, f"{descricao} (em todas as máquinas online).")
             queued += 1
         else:
@@ -309,6 +317,7 @@ def trigger_backup(
 ):
     machine = _get_machine_or_404(machine_id, db, ctx)
     machine.backup_requested = True
+    machine.backup_equipamentos = None  # botão da máquina: todos os equipamentos, qualquer que seja a agenda
     registrar_alteracao(db, machine.id, ctx.feito_por, "solicitou o backup da máquina pelo painel.")
     db.commit()
     return {"status": "ok", "message": "Backup da máquina solicitado via dashboard"}

@@ -121,6 +121,8 @@ def equipamento_para_agente(machine: Machine, nvr: NVR) -> AgentEquipamento:
         password=decrypt(nvr.password),
         config_extra=config_extra_para_agente(nvr.config_extra),
         cameras_config=_build_cameras_config(machine, nvr),
+        id=str(nvr.id),
+        agenda=agenda_do_equipamento(nvr, machine),
     )
 
 
@@ -242,6 +244,10 @@ BACKUP_TRAVADO_MIN = 120  # backup em andamento há mais que isso: o painel pode
 from services.agenda import (  # noqa: E402
     OFFSET_UTC_PADRAO_MIN,
     RECUPERACAO_TOLERANCIA_MIN,
+    agenda_do_equipamento,
+    descrever_agenda,
+    equipamentos_atrasados,
+    faz_backup,
     offset_utc_min as _offset_utc_min,
     ultimo_horario_agendado as _ultimo_horario_agendado,
 )
@@ -340,69 +346,63 @@ def _concluir_ping(db: Session, machine_id, body: PingRequest | None, em_backup:
     bloqueada = maquina_bloqueada(machine)
     should_restart = bool(machine.restart_requested) and not em_backup
     should_backup = bool(machine.backup_requested)
+    # Backup pedido só de alguns equipamentos ("Fazer backup só deste"); None = todos
+    backup_equipamentos = list(machine.backup_equipamentos) if should_backup and machine.backup_equipamentos else None
     if bloqueada:
         should_backup = False
+        backup_equipamentos = None
         machine.backup_requested = False
 
-    # ── Auto-recovery de backup perdido ──
-    # Não aciona se should_backup já for True
-    # Não aciona se a máquina pertence a um Cliente com fila ativa (a fila comanda o sequenciamento)
+    # ── Recuperação de backup perdido, por equipamento (cada um com a sua agenda) ──
+    # Não aciona se should_backup já for True, se a máquina pertence a um Cliente com fila ativa (a fila comanda o
+    # sequenciamento) nem com backup em andamento (o relatório dele ainda vai chegar).
     is_in_active_queue = bool(machine.customer is not None and machine.customer.queue_active)
-    if not bloqueada and not should_backup and not is_in_active_queue and machine.backup_hour is not None and machine.backup_minute is not None:
+    if (not bloqueada and not should_backup and not is_in_active_queue and not em_backup
+            and machine.backup_hour is not None and machine.backup_minute is not None):
         # Tudo naive (REGRA-001): UTC do servidor + fuso local da máquina (o agente agenda pela hora local)
         offset_min = _offset_utc_min(body.telemetry if body else None, machine.telemetry)
-        agora_local = datetime.utcnow() + timedelta(minutes=offset_min)
-        ultimo_agendado = _ultimo_horario_agendado(agora_local, machine.backup_hour, machine.backup_minute)
-
-        if ultimo_agendado is not None:
-            # 1. Verifica se já houve backup depois do último horário agendado (hora local da máquina).
-            # Antes comparava só com o horário de "hoje": com agendamento à noite (ex.: 23:00) e o
-            # servidor fora do ar até depois da meia-noite, a recuperação nunca disparava.
-            made_backup_today = False
-            if machine.last_backup_at:
-                # Em produção a coluna volta com fuso (aware); converte para UTC naive antes de comparar
-                last_backup_utc = machine.last_backup_at
-                if last_backup_utc.tzinfo is not None:
-                    last_backup_utc = last_backup_utc.replace(tzinfo=None) - (last_backup_utc.utcoffset() or timedelta(0))
-                last_backup_local = last_backup_utc + timedelta(minutes=offset_min)
-                if last_backup_local >= ultimo_agendado:
-                    made_backup_today = True
-
-            # 2. Verifica se houve backup recente (últimas 2 horas) para evitar disparos duplicados
-            recent_backup = db.query(Backup).filter(
-                Backup.machine_id == machine.id,
-                Backup.created_at >= (datetime.utcnow() - timedelta(hours=2))
-            ).first()
-            if recent_backup:
-                made_backup_today = True
-
-            # 3. Verifica se já disparou ping_recovery desde o último horário agendado
-            ultimo_agendado_utc = ultimo_agendado - timedelta(minutes=offset_min)
-            already_recovered_today = db.query(AgentLog).filter(
+        # Equipamento sem backup desde o último horário da agenda dele (passado há mais de 30 min). Com agendamento
+        # à noite (ex.: 23:00) e o servidor fora do ar até depois da meia-noite, vale o horário de ontem.
+        atrasados = equipamentos_atrasados(machine, datetime.utcnow(), offset_min, RECUPERACAO_TOLERANCIA_MIN)
+        if atrasados:
+            perdido_utc = min(p for _, p in atrasados)
+            # Uma recuperação por horário perdido: não repete se já disparou depois dele
+            already_recovered = db.query(AgentLog).filter(
                 AgentLog.machine_id == machine.id,
                 AgentLog.event_type == "ping_recovery",
-                AgentLog.created_at >= ultimo_agendado_utc
+                AgentLog.created_at >= perdido_utc
             ).first() is not None
 
-            if not made_backup_today and not already_recovered_today:
+            if not already_recovered:
                 should_backup = True
-                machine.backup_requested = False 
-                log_msg = f"Ping recebido. Disparando BACKUP DE RECUPERACAO. Agente falhou em executar no horario agendado ({machine.backup_hour:02d}:{machine.backup_minute:02d})."
+                machine.backup_requested = False
+                todos = [e for e in machine.equipamentos if faz_backup(e)]
+                if len(atrasados) < len(todos):
+                    backup_equipamentos = [str(e.id) for e, _ in atrasados]
+                detalhes = "; ".join(f"{e.name} ({descrever_agenda(agenda_do_equipamento(e, machine))})"
+                                     for e, _ in atrasados)
+                log_msg = ("Ping recebido. Disparando BACKUP DE RECUPERACAO. Agente falhou em executar no horario "
+                           f"agendado: {detalhes}.")
                 db.add(AgentLog(machine_id=machine.id, event_type="ping_recovery", message=log_msg))
 
     if should_restart:
         machine.restart_requested = False
     if should_backup and machine.backup_requested:
         machine.backup_requested = False
+    if should_backup:
+        machine.backup_equipamentos = None
 
     log_msg = f"Ping recebido. Instruções pendentes: restart={should_restart}, backup={should_backup}"
+    if should_backup and backup_equipamentos:
+        log_msg += f" (só {len(backup_equipamentos)} equipamento(s))"
     db.add(AgentLog(machine_id=machine.id, event_type="ping", message=log_msg))
     
     # Poda dos logs: política de retenção (pings e eventos da máquina)
     podar_logs(db, machine.id, datetime.utcnow())
 
     db.commit()
-    return PingResponse(status="ok", restart=should_restart, backup=should_backup)
+    return PingResponse(status="ok", restart=should_restart, backup=should_backup,
+                        backup_equipamentos=backup_equipamentos if should_backup else None)
 
 @router.post("/rtsp-result")
 async def receive_rtsp_result(
@@ -681,6 +681,8 @@ def receive_backup_report(
         nvr = db.query(NVR).filter(NVR.machine_id == machine.id, NVR.name == r.nome).first()
         if nvr:
             r_dict["tipo"] = nvr.tipo
+            # Base do "backup perdido" por equipamento (cada um com a sua agenda)
+            nvr.ultimo_backup_em = server_finished_at
             anteriores_validas = isinstance(nvr.last_recording_status, list) and bool(nvr.last_recording_status)
             if r.status == "ERRO" and not r.cameras and anteriores_validas:
                 # Equipamento com ERRO sem câmeras (inacessível/senha errada; agentes < 1.1.34 mandam []):
@@ -730,7 +732,7 @@ def receive_backup_report(
     # Falha aqui nunca pode derrubar o relatório do agente (o Backup já foi gravado).
     if machine.customer_id is not None:
         try:
-            attach_report_to_run(db, machine, backup, body.trigger)
+            attach_report_to_run(db, machine, backup, body.trigger, body.agendado_para)
         except Exception:
             db.rollback()
             logger.exception("Falha ao associar o backup %s à rodada do cliente", backup.id)
@@ -766,6 +768,7 @@ def receive_backup_report(
         if next_online_machine is not None:
             customer.queue_current_index = next_idx
             next_online_machine.backup_requested = True
+            next_online_machine.backup_equipamentos = None  # a fila do Cliente faz todos os equipamentos
             db.add(AgentLog(
                 machine_id=next_online_machine.id,
                 event_type="queue_backup",

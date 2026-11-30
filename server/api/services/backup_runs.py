@@ -1,7 +1,9 @@
 """Rodadas de backup do Cliente: agrupam os backups das máquinas e geram 1 e-mail por rodada.
 
 Tipos (`CustomerBackupRun.trigger`):
-- scheduled: aberta no 1º relatório agendado de uma máquina do Cliente; esperadas = máquinas ativas.
+- scheduled: aberta no 1º relatório agendado de uma máquina do Cliente, uma por horário da agenda (`agendado_para`,
+  30/11/2026); esperadas = máquinas ativas com algum equipamento agendado nesse horário (os semanais/mensais em outro
+  horário têm rodada e e-mail próprios).
 - queue: aberta em POST /clients/{id}/trigger-backup; esperadas = máquinas ativas da fila.
 - manual_machine: backup avulso de uma máquina do Cliente; esperada = só ela (1 rodada por relatório).
 
@@ -24,6 +26,13 @@ from sqlalchemy.orm import Session
 from config import settings
 from database import encerrar_transacao
 from models import AgentLog, Backup, Customer, CustomerBackupRun, Machine
+from services.agenda import (
+    agenda_da_maquina,
+    maquinas_do_horario,
+    montar_agenda,
+    offset_utc_min,
+    ultima_ocorrencia,
+)
 from services.datas import para_utc_naive
 from services.email_service import send_customer_report
 from services.storage_service import get_zip_path, _sanitize_name
@@ -62,11 +71,12 @@ def _active_machine_ids(customer: Customer) -> List[str]:
 
 
 def _new_run(db: Session, customer_id: UUID, trigger: str, expected_ids: List[str],
-             now: Optional[datetime] = None) -> CustomerBackupRun:
+             now: Optional[datetime] = None, agendado_para: Optional[datetime] = None) -> CustomerBackupRun:
     now = now or _utcnow()
     run = CustomerBackupRun(
         customer_id=customer_id,
         trigger=trigger,
+        agendado_para=agendado_para,
         started_at=now,
         deadline_at=now + timedelta(hours=settings.RUN_DEADLINE_HOURS),
         closed_at=None,
@@ -80,13 +90,21 @@ def _new_run(db: Session, customer_id: UUID, trigger: str, expected_ids: List[st
     return run
 
 
-def _open_runs(db: Session, customer_id: UUID, trigger: str, now: Optional[datetime] = None) -> List[CustomerBackupRun]:
-    """Rodadas abertas (e ainda no prazo) do Cliente, mais antigas primeiro."""
+_SEM_FILTRO = object()
+
+
+def _open_runs(db: Session, customer_id: UUID, trigger: str, now: Optional[datetime] = None,
+               agendado_para=_SEM_FILTRO) -> List[CustomerBackupRun]:
+    """Rodadas abertas (e ainda no prazo) do Cliente, mais antigas primeiro. Com `agendado_para`, só as daquele
+    horário da agenda."""
     q = db.query(CustomerBackupRun).filter(
         CustomerBackupRun.customer_id == customer_id,
         CustomerBackupRun.trigger == trigger,
         CustomerBackupRun.closed_at.is_(None),
     )
+    if agendado_para is not _SEM_FILTRO:
+        q = q.filter(CustomerBackupRun.agendado_para.is_(None) if agendado_para is None
+                     else CustomerBackupRun.agendado_para == agendado_para)
     if now is not None:
         q = q.filter(CustomerBackupRun.deadline_at > now)
     return q.order_by(CustomerBackupRun.started_at, CustomerBackupRun.created_at, CustomerBackupRun.id).all()
@@ -123,28 +141,52 @@ def finish_queue_run(db: Session, customer: Customer) -> None:
 
 def merge_duplicate_open_runs(db: Session, customer_id: UUID, trigger: str = TRIGGER_SCHEDULED,
                               now: Optional[datetime] = None) -> int:
-    """Une rodadas abertas duplicadas (condição de corrida) na mais antiga. Dá commit.
+    """Une rodadas abertas duplicadas (condição de corrida) na mais antiga do mesmo horário da agenda. Dá commit.
 
     Retorna quantas rodadas foram removidas.
     """
-    runs = _open_runs(db, customer_id, trigger, now or _utcnow())
-    if len(runs) <= 1:
-        return 0
-    keep, dups = runs[0], runs[1:]
-    for dup in dups:
-        for mid in (dup.expected_machine_ids or []):
-            _ensure_expected(keep, mid)
-        # Move pelo ORM (o backref tira o backup da coleção da duplicada antes do delete)
-        for b in list(dup.backups):
-            b.run = keep
-        db.delete(dup)
-    db.commit()
-    logger.warning("Rodadas '%s' duplicadas do cliente %s unidas em %s (%d removida(s))",
-                   trigger, customer_id, keep.id, len(dups))
-    return len(dups)
+    grupos: dict = {}
+    for run in _open_runs(db, customer_id, trigger, now or _utcnow()):
+        grupos.setdefault(para_utc_naive(run.agendado_para), []).append(run)
+    removidas = 0
+    for runs in grupos.values():
+        if len(runs) <= 1:
+            continue
+        keep, dups = runs[0], runs[1:]
+        for dup in dups:
+            for mid in (dup.expected_machine_ids or []):
+                _ensure_expected(keep, mid)
+            # Move pelo ORM (o backref tira o backup da coleção da duplicada antes do delete)
+            for b in list(dup.backups):
+                b.run = keep
+            db.delete(dup)
+        removidas += len(dups)
+        logger.warning("Rodadas '%s' duplicadas do cliente %s unidas em %s (%d removida(s))",
+                       trigger, customer_id, keep.id, len(dups))
+    if removidas:
+        db.commit()
+    return removidas
 
 
-def attach_report_to_run(db: Session, machine: Machine, backup: Backup, report_trigger: Optional[str]) -> Optional[CustomerBackupRun]:
+def horario_do_relatorio(machine: Machine, agendado_para_local: Optional[datetime],
+                         now: Optional[datetime] = None) -> Optional[datetime]:
+    """Horário da agenda (UTC naive) que um relatório agendado atende. O agente >= 1.1.75 informa (hora local da
+    máquina); o antigo não, e faz todo dia no horário da máquina/Cliente: vale o último desses horários."""
+    offset = offset_utc_min(None, machine.telemetry)
+    if agendado_para_local is not None:
+        local = agendado_para_local.replace(tzinfo=None, second=0, microsecond=0)
+        return local - timedelta(minutes=offset)
+    agenda = agenda_da_maquina(machine)
+    if agenda is None:
+        return None
+    diaria = montar_agenda("DIARIA", agenda["hora"], agenda["minuto"])
+    now = para_utc_naive(now) or _utcnow()
+    local = ultima_ocorrencia(diaria, now + timedelta(minutes=offset), 0)
+    return local - timedelta(minutes=offset) if local is not None else None
+
+
+def attach_report_to_run(db: Session, machine: Machine, backup: Backup, report_trigger: Optional[str],
+                         agendado_para_local: Optional[datetime] = None) -> Optional[CustomerBackupRun]:
     """Associa o backup recém-criado à rodada do Cliente da máquina (criando-a se preciso). Dá commit.
 
     Deve ser chamada ANTES de avançar a fila (usa `customer.queue_active` do momento do relatório).
@@ -157,8 +199,15 @@ def attach_report_to_run(db: Session, machine: Machine, backup: Backup, report_t
     now = _utcnow()
     run = None
     if report_trigger == AGENT_TRIGGER_SCHEDULED:
-        opened = _open_runs(db, customer.id, TRIGGER_SCHEDULED, now)
-        run = opened[0] if opened else _new_run(db, customer.id, TRIGGER_SCHEDULED, _active_machine_ids(customer), now)
+        # Uma rodada por horário da agenda: os equipamentos semanais/mensais em outro horário têm e-mail próprio
+        horario = horario_do_relatorio(machine, agendado_para_local, now)
+        opened = _open_runs(db, customer.id, TRIGGER_SCHEDULED, now, horario)
+        if opened:
+            run = opened[0]
+        else:
+            esperadas = (maquinas_do_horario(customer.machines, horario) if horario is not None
+                         else _active_machine_ids(customer))
+            run = _new_run(db, customer.id, TRIGGER_SCHEDULED, esperadas or [str(machine.id)], now, horario)
     elif customer.queue_active:
         opened = _open_runs(db, customer.id, TRIGGER_QUEUE, now)
         run = opened[0] if opened else None

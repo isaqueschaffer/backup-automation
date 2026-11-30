@@ -16,6 +16,20 @@ from services.senhas import validar_senha_nova
 # ─────────────────────────────────────────────
 TIPOS_EQUIPAMENTO = ["NVR", "OLT", "ONU", "PABX", "MIKROTIK", "DIGIFORT", "MIXED", "DEFENSE", "CAMERA", "ANTENA", "HIKCENTRAL"]
 
+# ─── Agenda do backup (services/agenda.py) ───
+FrequenciaBackup = Literal["DIARIA", "SEMANAL", "MENSAL"]
+
+
+class AgendaEquipamento(BaseModel):
+    """Agenda própria de um equipamento. SEMANAL usa `dia_semana` (0=segunda .. 6=domingo); MENSAL usa `dia_mes`
+    (1 a 28, existe em todo mês)."""
+    frequencia: FrequenciaBackup = "DIARIA"
+    hora: int = Field(..., ge=0, le=23)
+    minuto: int = Field(0, ge=0, le=59)
+    dia_semana: Optional[int] = Field(None, ge=0, le=6)
+    dia_mes: Optional[int] = Field(None, ge=1, le=28)
+
+
 class NVRBase(BaseModel):
     tipo: str = "NVR"  # NVR, OLT, ONU, PABX
     name: str
@@ -23,6 +37,8 @@ class NVRBase(BaseModel):
     username: str
     config_extra: Optional[Dict[str, Any]] = None
     active: bool = True
+    # Agenda própria do backup; null = segue a da Máquina/Cliente
+    agenda: Optional[AgendaEquipamento] = None
 
 
 class NVRCreate(NVRBase):
@@ -37,11 +53,15 @@ class NVRUpdate(BaseModel):
     password: Optional[str] = None
     config_extra: Optional[Dict[str, Any]] = None
     active: Optional[bool] = None
+    # Ausente = mantém; null explícito = volta a seguir a agenda da Máquina/Cliente
+    agenda: Optional[AgendaEquipamento] = None
 
 
 class NVRResponse(NVRBase):
     id: UUID
     machine_id: UUID
+    # Último relatório de backup que trouxe o equipamento (UTC)
+    ultimo_backup_em: Optional[datetime] = None
     last_recording_status: Optional[Any] = None
     last_telemetry_status: Optional[Any] = None
     conexao_status: Optional[Any] = None
@@ -191,6 +211,10 @@ class MachineBase(BaseModel):
     name: str
     backup_hour: int = Field(2, ge=0, le=23)
     backup_minute: int = Field(0, ge=0, le=59)
+    # Agenda: DIARIA | SEMANAL (agenda_dia_semana 0=segunda..6=domingo) | MENSAL (agenda_dia_mes 1-28), no horário acima
+    agenda_frequencia: FrequenciaBackup = "DIARIA"
+    agenda_dia_semana: Optional[int] = Field(None, ge=0, le=6)
+    agenda_dia_mes: Optional[int] = Field(None, ge=1, le=28)
     email_to: List[str] = []
     active: bool = True
     # Onde o agente roda: na própria máquina (WINDOWS) ou no MikroTik (acessa cada equipamento pelo IP)
@@ -208,6 +232,9 @@ class MachineUpdate(BaseModel):
     name: Optional[str] = None
     backup_hour: Optional[int] = Field(None, ge=0, le=23)
     backup_minute: Optional[int] = Field(None, ge=0, le=59)
+    agenda_frequencia: Optional[FrequenciaBackup] = None
+    agenda_dia_semana: Optional[int] = Field(None, ge=0, le=6)
+    agenda_dia_mes: Optional[int] = Field(None, ge=1, le=28)
     email_to: Optional[List[str]] = None
     active: Optional[bool] = None
     zip_password: Optional[str] = None
@@ -218,6 +245,9 @@ class MachineResponse(MachineBase):
     # Sem limites na saída: registros antigos fora da faixa não podem derrubar a listagem (500)
     backup_hour: int
     backup_minute: int
+    agenda_frequencia: str = "DIARIA"
+    agenda_dia_semana: Optional[int] = None
+    agenda_dia_mes: Optional[int] = None
     id: UUID
     api_key_prefix: str
     last_seen: Optional[datetime] = None
@@ -269,6 +299,9 @@ class BackupReportCreate(BaseModel):
     status: str  # OK, PARTIAL, ERROR
     nvr_results: List[NVRResult]
     trigger: str = "scheduled"
+    # Backup agendado (agente >= 1.1.75): o horário da agenda que ele atende, na hora local da máquina. O servidor
+    # separa as rodadas do Cliente por horário (os semanais/mensais em outro horário têm e-mail próprio).
+    agendado_para: Optional[datetime] = None
 
 
 class BackupReportResponse(BaseModel):
@@ -317,6 +350,9 @@ class AgentEquipamento(BaseModel):
     config_extra: Optional[Dict[str, Any]] = None
     # Câmeras RTSP da Galeria (DIGIFORT/DEFENSE), decriptadas — usadas na captura da imagem da noite
     cameras_config: Optional[List[Dict[str, Any]]] = None
+    # Agente >= 1.1.75: id do equipamento (backup só de alguns) e a agenda que vale para ele (própria ou herdada)
+    id: Optional[str] = None
+    agenda: Optional[Dict[str, Any]] = None
 
 
 # Mantido para compatibilidade com agentes mais antigos
@@ -338,6 +374,8 @@ class PingResponse(BaseModel):
     status: str
     restart: bool = False
     backup: bool = False
+    # Com backup=True: só estes equipamentos (ids). None = todos. Agentes < 1.1.75 ignoram e fazem todos.
+    backup_equipamentos: Optional[List[str]] = None
     rtsp_task: Optional[dict] = None
     # "Testar conexão" do painel (agente >= 1.1.44; os antigos ignoram o campo)
     conexao_task: Optional[dict] = None
@@ -618,6 +656,8 @@ class MaquinaSemBackup(BaseModel):
     last_backup_status: Optional[str] = None
     online: bool = False
     last_seen: Optional[datetime] = None
+    # Equipamentos atrasados (cada um com a sua agenda)
+    equipamentos: List[str] = []
 
 
 class StatsResponse(BaseModel):
@@ -838,6 +878,10 @@ class CustomerBase(BaseModel):
     active: bool = True
     backup_hour: int = Field(2, ge=0, le=23)
     backup_minute: int = Field(0, ge=0, le=59)
+    # Agenda herdada pelas máquinas vinculadas (e pelos equipamentos delas sem agenda própria)
+    agenda_frequencia: FrequenciaBackup = "DIARIA"
+    agenda_dia_semana: Optional[int] = Field(None, ge=0, le=6)
+    agenda_dia_mes: Optional[int] = Field(None, ge=1, le=28)
 
 
 _EMAIL_RE = re.compile(r"^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$")
@@ -878,6 +922,9 @@ class CustomerUpdate(BaseModel):
     active: Optional[bool] = None
     backup_hour: Optional[int] = Field(None, ge=0, le=23)
     backup_minute: Optional[int] = Field(None, ge=0, le=59)
+    agenda_frequencia: Optional[FrequenciaBackup] = None
+    agenda_dia_semana: Optional[int] = Field(None, ge=0, le=6)
+    agenda_dia_mes: Optional[int] = Field(None, ge=1, le=28)
     email_to: Optional[List[str]] = None
     # Senha do ZIP do cliente (plaintext); "" ou null remove a senha
     zip_password: Optional[str] = None
@@ -892,6 +939,9 @@ class CustomerResponse(CustomerBase):
     # Sem limites na saída: registros antigos fora da faixa não podem derrubar a listagem (500)
     backup_hour: int
     backup_minute: int
+    agenda_frequencia: str = "DIARIA"
+    agenda_dia_semana: Optional[int] = None
+    agenda_dia_mes: Optional[int] = None
     id: UUID
     created_at: datetime
     email_to: List[str] = []

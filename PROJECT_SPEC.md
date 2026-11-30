@@ -216,7 +216,7 @@ No ambiente local (`docker-compose.local.yml`) o layout é outro: Nginx na porta
 
 1. Ao iniciar: lê `agent.conf`, chama `GET /api/v1/agent/config` para obter configuração
 2. A cada 15 segundos: `POST /api/v1/agent/ping` — heartbeat + recebe flags de controle (long-polling de ate 5s no servidor; `last_seen` e commitado no inicio do ping). Agente considerado online se `last_seen` < 180s. A tarefa RTSP do painel (`rtsp_task`) e disparada na propria thread de ping (agente >= 1.1.34), para responder mesmo durante um backup. O `servico.log` so registra pings com instrucao, a volta do servidor e as falhas (a primeira e depois no maximo uma linha a cada 10 min)
-3. No horário agendado (ou quando flag `backup=true` no ping): executa backup completo
+3. Agenda do backup (30/11/2026, agente >= 1.1.75): cada equipamento tem uma agenda **diária** (hora), **semanal** (um dia da semana + hora) ou **mensal** (dia 1 a 28 + hora); herança Cliente -> Máquina -> Equipamento (equipamento sem agenda própria segue a da máquina, e a máquina de um Cliente segue a do Cliente). O `/agent/config` manda, por equipamento, `id` e a `agenda` que vale (própria ou herdada). Em cada horário o agente faz o backup **só dos equipamentos agendados nele** (os do mesmo horário vão juntos: mesmo ZIP, mesmo relatório) e informa `agendado_para` (hora local) no relatório; o servidor abre uma rodada/e-mail do Cliente por horário. O agente relê a config a cada 5 min (mudar a agenda de um equipamento não exige reinício). Com `backup=true` no ping faz todos, ou só os ids de `backup_equipamentos` (botão "Fazer backup só deste" e recuperação de um horário perdido). Agentes < 1.1.75: todos os equipamentos, todo dia em `backup_hour:backup_minute`, como antes
 4. Após backup: `POST /api/v1/agent/backup/report` + `POST /api/v1/agent/backup/upload/{id}`
 5. A cada hora (dentro do ciclo de ping): `GET /api/v1/agent/update-check` — verifica OTA. O servidor oferece a atualização à mesma máquina no máximo 1 vez por hora (em memória). Depois de baixar, o serviço avisa "parado" ao Windows e sai com `os._exit(0)` (agente >= 1.1.35); o `apply_update.bat` espera até ~45 s o processo antigo sair e, se não sair, encerra `TrilanAgentService.exe` à força (sem `/T`) antes de copiar
 
@@ -241,6 +241,9 @@ No ambiente local (`docker-compose.local.yml`) o layout é outro: Nginx na porta
 | api_key_prefix | VARCHAR(20) | str | NOT NULL | — |
 | backup_hour | INTEGER | int | NOT NULL | 2 |
 | backup_minute | INTEGER | int | NOT NULL | 0 |
+| agenda_frequencia | VARCHAR(10) | str | NOT NULL | 'DIARIA' (DIARIA / SEMANAL / MENSAL; com Cliente, cópia da do Cliente) |
+| agenda_dia_semana | INTEGER | int | NULL | — (SEMANAL: 0 = segunda ... 6 = domingo) |
+| agenda_dia_mes | INTEGER | int | NULL | — (MENSAL: 1 a 28) |
 | zip_password | TEXT | str | NULL | — |
 | email_to | ARRAY(VARCHAR) | List[str] | NOT NULL | [] |
 | active | BOOLEAN | bool | NOT NULL | TRUE |
@@ -250,6 +253,7 @@ No ambiente local (`docker-compose.local.yml`) o layout é outro: Nginx na porta
 | created_at | TIMESTAMP WITHOUT TIME ZONE | datetime naive | NOT NULL | utcnow() |
 | restart_requested | BOOLEAN | bool | NOT NULL | FALSE |
 | backup_requested | BOOLEAN | bool | NOT NULL | FALSE |
+| backup_equipamentos | JSON | list | NULL | — (ids dos equipamentos do backup pedido; NULL = todos; vai no ping como `backup_equipamentos`) |
 | telemetry | JSON | dict | NULL | — (CPU/RAM/disco/rede/GPU enviados no ping) |
 | group_id | UUID | uuid.UUID (ORM: `customer_id`) | NULL | — (FK `client_groups.id` ON DELETE SET NULL; Cliente da máquina) |
 | queue_order | INTEGER | int | NOT NULL | 0 (posição na fila de backup do Cliente) |
@@ -264,6 +268,7 @@ No ambiente local (`docker-compose.local.yml`) o layout é outro: Nginx na porta
 | description | TEXT | str | NULL | — |
 | active | BOOLEAN | bool | NOT NULL | TRUE |
 | backup_hour / backup_minute | INTEGER | int | NULL | 2 / 0 (horário herdado pelas máquinas vinculadas) |
+| agenda_frequencia / agenda_dia_semana / agenda_dia_mes | VARCHAR(10) / INTEGER / INTEGER | str / int / int | NOT NULL / NULL / NULL | 'DIARIA' (agenda herdada pelas máquinas e pelos equipamentos sem agenda própria) |
 | queue_active | BOOLEAN | bool | NOT NULL | FALSE (fila sequencial de backup em andamento) |
 | queue_current_index | INTEGER | int | NULL | — (posição atual na fila) |
 | email_to | ARRAY(VARCHAR) | List[str] | NOT NULL | [] (destinatários do e-mail único por rodada) |
@@ -290,6 +295,8 @@ No ambiente local (`docker-compose.local.yml`) o layout é outro: Nginx na porta
 | olt_alertas | JSON | dict | NULL | OLT: estado dos alertas `{"onu": {chave: desde}, "sinal": {chave: desde}, "avisadas": {categoria: {olt: [chaves]}}}` (chave = `<OLT>|<índice ou slot/pon/onu>`, datas naive em UTC) |
 | antena_status | JSON | dict | NULL | ANTENA: `{"atualizado_em", "erro", "mikrotik": {identidade, ip, dispositivos}, "antenas": [...], "descobertas": [...]}` enviado pelo agente a cada 3 min (SSH no MikroTik + ping) |
 | conexao_status | JSON | dict | NULL | Último "Testar conexão": `{"ok", "mensagem", "etapas": [{"id", "rotulo", "estado", "detalhe"}], "segundos", "testado_em"}` (`testado_em` naive em UTC) |
+| agenda | JSON | dict | NULL | Agenda própria `{"frequencia", "hora", "minuto", "dia_semana", "dia_mes"}`; NULL = segue a da Máquina/Cliente |
+| ultimo_backup_em | TIMESTAMP WITHOUT TIME ZONE | datetime naive | NULL | Último relatório que trouxe o equipamento (UTC); base do "backup perdido" por equipamento (sem ele, vale `clients.last_backup_at`) |
 | active | BOOLEAN | bool | NOT NULL | TRUE |
 | updated_at | TIMESTAMP WITHOUT TIME ZONE | datetime naive | NULL | NOW() |
 
@@ -353,7 +360,8 @@ A tabela nasce por `Base.metadata.create_all` (`main.py`), sem migração inline
 | started_at / deadline_at | TIMESTAMP WITHOUT TIME ZONE | datetime naive | NOT NULL | Início e prazo (`RUN_DEADLINE_HOURS`) |
 | closed_at | TIMESTAMP WITHOUT TIME ZONE | datetime naive | NULL | Preenchido ao fechar a rodada (fechamento por UPDATE condicional) |
 | status | VARCHAR(20) | str | NOT NULL | EM_ANDAMENTO / OK / PARCIAL / ERRO |
-| expected_machine_ids | JSON | list | NOT NULL | Ids (UUID em texto) das máquinas esperadas |
+| expected_machine_ids | JSON | list | NOT NULL | Ids (UUID em texto) das máquinas esperadas (rodada agendada: só as que têm equipamento agendado no horário) |
+| agendado_para | TIMESTAMP WITHOUT TIME ZONE | datetime naive | NULL | Rodada `scheduled`: horário da agenda que ela atende (UTC); uma rodada por horário |
 | email_sent | BOOLEAN | bool | NOT NULL | FALSE |
 | created_at | TIMESTAMP WITHOUT TIME ZONE | datetime naive | NOT NULL | utcnow() |
 
@@ -673,7 +681,7 @@ X-Dashboard-Token: dsh_<token>      (somente nas rotas /api/v1/public/dashboard/
 | Metodo | Path | Descricao |
 |---|---|---|
 | GET | `/api/v1/agent/config` | Retorna configuracao completa do cliente (`client_name` = nome da máquina; `customer_name` = nome do Cliente da máquina, opcional) |
-| POST | `/api/v1/agent/ping` | Heartbeat; body opcional `{"telemetry": {...}}`; retorna flags `restart` e `backup`. A telemetria do agente >= 1.1.34 traz `utc_offset_min` (fuso local em minutos, ex.: -180), usado na recuperação de backup perdido (inteiro de -720 a 840; ausente ou inválido = -180). O agente >= 1.1.49 manda `versao` (ex.: `"1.1.49"`), gravada em `clients.agent_version` (cortada em 20 caracteres; ausente = mantém a anterior) e devolvida como `agent_version` nas respostas de máquina |
+| POST | `/api/v1/agent/ping` | Heartbeat; body opcional `{"telemetry": {...}}`; retorna flags `restart` e `backup` (com `backup=true`, `backup_equipamentos` = ids dos equipamentos a fazer, ou null = todos; agente >= 1.1.75. A recuperação de backup perdido é por equipamento, pela agenda de cada um, e não dispara com backup em andamento). A telemetria do agente >= 1.1.34 traz `utc_offset_min` (fuso local em minutos, ex.: -180), usado na recuperação de backup perdido (inteiro de -720 a 840; ausente ou inválido = -180). O agente >= 1.1.49 manda `versao` (ex.: `"1.1.49"`), gravada em `clients.agent_version` (cortada em 20 caracteres; ausente = mantém a anterior) e devolvida como `agent_version` nas respostas de máquina |
 | POST | `/api/v1/agent/logs` | Agente envia lote (até 100) do seu log: `{"logs": [{"nivel": "INFO\|WARNING\|ERROR", "mensagem", "equipamento", "segundos_atras", "detalhe"}]}`; avisos, erros e marcos viram `agent_log`; linhas INFO comuns (`detalhe: true`) viram `agent_log_detalhe` (7 dias, até 20.000 por máquina); o servidor calcula `created_at` (REGRA-005); aceita também conta bloqueada |
 | POST | `/api/v1/agent/backup/report` | Agente reporta resultado do backup. Equipamento com `status` ERRO e `cameras` nulo ou vazio (agente >= 1.1.34 manda `null` quando o equipamento não informou câmeras; os antigos mandam `[]`) não apaga `last_recording_status`: as câmeras conhecidas ficam com `status_comunicacao`/`status_gravacao` = `NAO_VERIFICADO` e `online` nulo |
 | POST | `/api/v1/agent/backup/upload/{backup_id}` | Agente faz upload do ZIP (limite `MAX_UPLOAD_MB`, 413 acima) |
@@ -707,12 +715,13 @@ Todas as rotas de dados abaixo (máquinas, equipamentos, Clientes/Setores, dashb
 | GET/POST | `/api/v1/machines` | Listar (filtros `customer_id`, `unassigned`) / criar máquina (`customer_id` opcional) |
 | GET/PUT/DELETE | `/api/v1/machines/{id}` | Detalhar/atualizar/deletar máquina |
 | POST | `/api/v1/machines/{id}/rotate-key` | Rotacionar API key |
-| POST | `/api/v1/machines/{id}/trigger-backup` | Solicitar backup manual |
+| POST | `/api/v1/machines/{id}/trigger-backup` | Solicitar backup manual (todos os equipamentos, qualquer que seja a agenda) |
 | POST | `/api/v1/machines/{id}/restart-agent` | Solicitar reinicio do agente |
 | POST | `/api/v1/machines/trigger-backup-all` · `/restart-agent-all` | Ação em massa nas máquinas online (`{queued, skipped_offline}`) |
 | GET | `/api/v1/machines/{id}/logs` | Listar logs do agente (`incluir_pings=false` oculta os eventos `ping`; `nivel` = lista de `INFO,WARNING,ERROR`; `q` = busca no texto; `equipamento` = nome exato; `limit` 1 a 500, padrão 50) |
 | GET/POST | `/api/v1/machines/{id}/equipamentos` | Listar/criar equipamentos da máquina |
-| GET/PUT/DELETE | `/api/v1/machines/{id}/equipamentos/{eq_id}` | Gerenciar equipamento |
+| GET/PUT/DELETE | `/api/v1/machines/{id}/equipamentos/{eq_id}` | Gerenciar equipamento (`agenda`: objeto = agenda própria; `null` explícito = volta a seguir a da máquina; ausente = mantém) |
+| POST | `/api/v1/machines/{id}/equipamentos/{eq_id}/trigger-backup` | Backup só deste equipamento, fora da agenda (400 para câmera/antena/inativo; agente < 1.1.75 faz a máquina inteira) |
 | POST | `/api/v1/machines/{id}/equipamentos/{eq_id}/test-rtsp` | Tarefa RTSP via agente (409 se já houver uma pendente) |
 | POST | `/api/v1/machines/{id}/equipamentos/{eq_id}/testar-conexao` | "Testar conexão": volta na hora com `{task_id, etapas, concluido, ok, mensagem, segundos}`; máquina offline = `concluido` com erro e `task_id` nulo; teste em andamento do mesmo equipamento é reaproveitado |
 | GET | `/api/v1/machines/{id}/equipamentos/{eq_id}/testar-conexao/{task_id}` | Andamento do teste (o painel consulta a cada 1 s); 404 se expirou (10 min) ou a API reiniciou. Prazos: 45 s para o agente buscar o pedido, 25 s para a primeira resposta, 5 min no total |
@@ -727,7 +736,7 @@ Todas as rotas de dados abaixo (máquinas, equipamentos, Clientes/Setores, dashb
 | GET/POST | `/api/v1/clients` | Listar/criar Clientes (customers.py) |
 | GET/PUT/DELETE | `/api/v1/clients/{id}` | Gerenciar Cliente |
 | POST | `/api/v1/clients/{id}/trigger-backup` · `/cancel-queue` | Fila sequencial de backup do Cliente |
-| POST/DELETE | `/api/v1/clients/{id}/machines/{machine_id}` | Vincular (herda horário) / remover máquina do Cliente (409 com fila ativa) |
+| POST/DELETE | `/api/v1/clients/{id}/machines/{machine_id}` | Vincular (herda a agenda) / remover máquina do Cliente (409 com fila ativa) |
 | PUT | `/api/v1/clients/{id}/queue-order` | Ordem da fila `{machine_ids:[...]}` (arrastar e soltar; 409 com fila ativa) |
 | GET | `/api/v1/clients/{id}/runs` | Rodadas de backup do Cliente (1 e-mail por rodada) |
 | GET | `/api/v1/clients/{id}/runs/{run_id}/download` | ZIP unificado da rodada (uma pasta por máquina) |

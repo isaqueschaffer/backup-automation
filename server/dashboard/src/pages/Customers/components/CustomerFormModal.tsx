@@ -1,13 +1,18 @@
 import { useState } from "react";
 import { Save, Eye, EyeOff } from "lucide-react";
 import Modal from "../../../components/Modal";
+import AgendaBackupCampos from "../../../components/AgendaBackupCampos";
 import { useRotulos } from "../../../contexts/AuthContext";
+import { agendaDosCampos, camposDaAgenda, FrequenciaBackup } from "../../../utils/agenda";
 
 export interface CustomerForm {
   name: string;
   description: string;
   backup_hour: number;
   backup_minute: number;
+  agenda_frequencia: FrequenciaBackup;
+  agenda_dia_semana: number | null;
+  agenda_dia_mes: number | null;
   // E-mails do relatório como texto separado por vírgula (vira lista ao salvar)
   email_to: string;
   password_mode: "default" | "custom";
@@ -16,7 +21,8 @@ export interface CustomerForm {
 }
 
 export const emptyCustomerForm = (): CustomerForm => ({
-  name: "", description: "", backup_hour: 2, backup_minute: 0, email_to: "", password_mode: "default", zip_password: "",
+  name: "", description: "", backup_hour: 2, backup_minute: 0, agenda_frequencia: "DIARIA", agenda_dia_semana: null,
+  agenda_dia_mes: null, email_to: "", password_mode: "default", zip_password: "",
 });
 
 // "a@x.com, , b@y.com" → ["a@x.com", "b@y.com"] (trim, sem vazios, sem repetidos)
@@ -123,25 +129,18 @@ export default function CustomerFormModal({ title, initial, isEdit, saving, onSa
           </div>
         )}
       </div>
-      <div className="flex gap-3">
-        <div className="form-group" style={{ flex: 1 }}>
-          <label className="form-label">Hora do backup diário (BRT)</label>
-          <input className="form-input" type="number" min={0} max={23} value={form.backup_hour}
-            onChange={e => setForm({ ...form, backup_hour: +e.target.value })} />
-        </div>
-        <div className="form-group" style={{ flex: 1 }}>
-          <label className="form-label">Minuto</label>
-          <input className="form-input" type="number" min={0} max={59} value={form.backup_minute}
-            onChange={e => setForm({ ...form, backup_minute: +e.target.value })} />
-        </div>
+      <div className="form-group">
+        <label className="form-label">Agenda do backup</label>
+        <AgendaBackupCampos value={agendaDosCampos(form)}
+          onChange={a => setForm({ ...form, ...camposDaAgenda(a) })} />
       </div>
       <div style={{
         background: "var(--warn-bg)", border: "1px solid rgba(245,158,11,0.3)", borderRadius: "var(--radius-sm)",
         padding: "10px 14px", color: "var(--warn)", fontSize: 12,
       }}>
         {isEdit
-          ? `O horário vale para todas as máquinas deste ${singularMin}. Ao alterá-lo, o agente de cada máquina é reiniciado para aplicar o novo horário.`
-          : `O horário vale para todas as máquinas que forem adicionadas a este ${singularMin}.`}
+          ? `A agenda vale para todas as máquinas deste ${singularMin} e para os equipamentos que seguem a agenda da máquina (cada equipamento pode ter agenda própria). Ao alterá-la, o agente de cada máquina é reiniciado para aplicar.`
+          : `A agenda vale para todas as máquinas que forem adicionadas a este ${singularMin} (cada equipamento pode ter agenda própria).`}
       </div>
       <div className="flex gap-3 mt-4" style={{ justifyContent: "flex-end" }}>
         <button className="btn btn-secondary" onClick={onClose}>Cancelar</button>

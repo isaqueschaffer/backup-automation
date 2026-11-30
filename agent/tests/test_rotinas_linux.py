@@ -33,7 +33,7 @@ class TestRotinasLinux(unittest.TestCase):
 
     def test_backup_marca_o_estado_compartilhado(self):
         visto = []
-        with mock.patch("src.backup.tunel.executar_backup_tunel", side_effect=lambda t: visto.append(
+        with mock.patch("src.backup.tunel.executar_backup_tunel", side_effect=lambda t, **kw: visto.append(
                     estado.backup_em_andamento)), \
                 mock.patch("src.application.backup_job.run_backup") as em_disco:
             service_linux.run_backup("manual_dashboard")

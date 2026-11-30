@@ -2,12 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import {
   fetchCustomer, fetchMachine, fetchMachineLogs, fetchEquipamentos, createEquipamento, updateEquipamento,
-  deleteEquipamento, updateMachine, rotateMachineKey, fetchBackups, restartMachineAgent, triggerMachineBackup
+  deleteEquipamento, updateMachine, rotateMachineKey, fetchBackups, restartMachineAgent, triggerMachineBackup,
+  triggerEquipamentoBackup,
 } from "../../../api/client";
 import { AgentLog, Backup, CameraRecStatus, Machine, EqForm, NVR, NVRTelemetry, TipoEquipamento } from "../../../api/types";
 import { useToast } from "../../../components/Toast";
 import { useConfirm } from "../../../components/ConfirmDialog";
 import { apiErrorMessage } from "../../../utils/errors";
+import { agendaDosCampos, camposDaAgenda, normalizarAgenda } from "../../../utils/agenda";
 import { ChevronDown, ChevronRight, Plus, Server } from "lucide-react";
 import {
   AGENT_PING_INTERVAL_MS, OVERDUE_FAST_POLL_MS, serverUtcMs,
@@ -90,7 +92,7 @@ export default function MachineDetail() {
   const [testeConexao, setTesteConexao] = useState<{ eqId: string; eqNome: string; eqTipo: string; origem: "salvar" | "card" } | null>(null);
   const [editingEqId, setEditingEqId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<EditMachineForm>({
-    name: "", backup_hour: 2, backup_minute: 0, email_to: "", zip_password: "", agente_tipo: "WINDOWS",
+    name: "", agenda: normalizarAgenda({ hora: 2, minuto: 0 }), email_to: "", zip_password: "", agente_tipo: "WINDOWS",
   });
   const [saving, setSaving] = useState(false);
   // E-mails efetivos quando vêm do cliente (null = ainda não carregados ou máquina sem cliente)
@@ -314,8 +316,7 @@ export default function MachineDetail() {
     if (!machine) return;
     setEditForm({
       name: machine.name,
-      backup_hour: machine.backup_hour,
-      backup_minute: machine.backup_minute,
+      agenda: agendaDosCampos(machine),
       email_to: ((machine.email_from_customer && customerEmails) || machine.email_to || []).join(", "),
       zip_password: "",
       agente_tipo: machine.agente_tipo || "WINDOWS",
@@ -335,10 +336,7 @@ export default function MachineDetail() {
         agente_tipo: editForm.agente_tipo,
       };
       if (!machine?.email_from_customer) payload.email_to = parseEmails(editForm.email_to);
-      if (!machine?.schedule_from_customer) {
-        payload.backup_hour = editForm.backup_hour;
-        payload.backup_minute = editForm.backup_minute;
-      }
+      if (!machine?.schedule_from_customer) Object.assign(payload, camposDaAgenda(editForm.agenda));
       await updateMachine(id!, payload);
       toast("Máquina atualizada!", "success");
       setShowEditModal(false);
@@ -385,6 +383,19 @@ export default function MachineDetail() {
       await triggerMachineBackup(id!);
       toast("Backup pedido! Começa no próximo contato do agente com o servidor.", "success");
     } catch { toast("Erro ao solicitar backup.", "error"); }
+  };
+
+  const handleBackupEquipamento = async (eq: NVR) => {
+    if (!(await confirmar({
+      title: "Backup só deste equipamento",
+      message: `Fazer agora o backup só de "${eq.name}", fora da agenda dele? Começa no próximo contato do agente com o servidor. (Agentes anteriores à 1.1.75 fazem a máquina inteira.)`,
+      confirmLabel: "Iniciar backup",
+      variant: "info",
+    }))) return;
+    try {
+      await triggerEquipamentoBackup(id!, eq.id);
+      toast(`Backup de ${eq.name} pedido! Começa no próximo contato do agente com o servidor.`, "success");
+    } catch (e) { toast(apiErrorMessage(e, "Erro ao solicitar o backup do equipamento."), "error"); }
   };
 
   // is_online calculado no servidor — elimina bugs de fuso horário no navegador
@@ -489,6 +500,8 @@ export default function MachineDetail() {
                     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                       {g.itens.map(eq => (
                         <EqCard key={eq.id} eq={eq}
+                          agendaMaquina={machine ? agendaDosCampos(machine) : undefined}
+                          onBackupAgora={() => handleBackupEquipamento(eq)}
                           somenteLeitura={somenteLeitura}
                           podeTestar={podeTestar}
                           onDelete={() => handleDeleteEquipamento(eq.id, eq.name)}

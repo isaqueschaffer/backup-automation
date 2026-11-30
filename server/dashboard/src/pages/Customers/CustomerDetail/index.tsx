@@ -9,7 +9,7 @@ import { Conta, Customer, CustomerRun, Machine } from "../../../api/types";
 import Modal from "../../../components/Modal";
 import { useToast } from "../../../components/Toast";
 import { useConfirm } from "../../../components/ConfirmDialog";
-import { fmtSchedule } from "../../../utils/date";
+import { agendaDosCampos, camposDaAgenda, fmtAgenda } from "../../../utils/agenda";
 import { apiErrorMessage } from "../../../utils/errors";
 import CustomerFormModal, { CustomerForm, parseEmailList } from "../components/CustomerFormModal";
 import CustomerHeader, { CustomerAction } from "./components/CustomerHeader";
@@ -149,7 +149,7 @@ export default function CustomerDetail() {
   }
 
   const c = customer;
-  const schedule = fmtSchedule(c.backup_hour, c.backup_minute);
+  const schedule = fmtAgenda(agendaDosCampos(c));
 
   const handleAction = async (action: CustomerAction) => {
     if (action === "edit") { setShowEdit(true); return; }
@@ -197,14 +197,13 @@ export default function CustomerDetail() {
 
   const handleEditSave = async (form: CustomerForm) => {
     if (!form.name.trim()) { toast("Nome obrigatório.", "error"); return; }
-    const scheduleChanged = form.backup_hour !== c.backup_hour || form.backup_minute !== c.backup_minute;
+    const scheduleChanged = fmtAgenda(agendaDosCampos(form)) !== fmtAgenda(agendaDosCampos(c));
     setEditSaving(true);
     try {
       const updatePayload: Parameters<typeof updateCustomer>[1] = {
         name: form.name.trim(),
         description: form.description.trim() || null,
-        backup_hour: form.backup_hour,
-        backup_minute: form.backup_minute,
+        ...camposDaAgenda(agendaDosCampos(form)),
         email_to: parseEmailList(form.email_to),
       };
       if (form.password_mode === "default") {
@@ -216,7 +215,7 @@ export default function CustomerDetail() {
       applyCustomer(updated);
       setShowEdit(false);
       toast(scheduleChanged
-        ? `${singular} atualizado. O novo horário foi aplicado a todas as máquinas (agentes reiniciados).`
+        ? `${singular} atualizado. A nova agenda foi aplicada a todas as máquinas (agentes reiniciados).`
         : `${singular} atualizado.`, "success");
     } catch (e) { toast(apiErrorMessage(e, `Erro ao salvar o ${singularMin}.`), "error"); }
     finally { setEditSaving(false); }
@@ -321,7 +320,7 @@ export default function CustomerDetail() {
           title={`Editar ${singular}`}
           isEdit
           initial={{
-            name: c.name, description: c.description || "", backup_hour: c.backup_hour, backup_minute: c.backup_minute,
+            name: c.name, description: c.description || "", ...camposDaAgenda(agendaDosCampos(c)),
             email_to: (c.email_to || []).join(", "),
             password_mode: c.has_zip_password ? "custom" : "default",
             zip_password: "",

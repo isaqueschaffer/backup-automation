@@ -378,7 +378,9 @@ def _guardar_planilha(origem: Path, pasta_final: Path, cliente: str, maquina: st
 # EXECUÇÃO PRINCIPAL
 # ─────────────────────────────────────────────────────────────
 
-def run_backup(trigger: str = "scheduled"):
+def run_backup(trigger: str = "scheduled", somente=None, agendado_para=None):
+    """Backup dos equipamentos da máquina. `somente`: ids dos equipamentos (agenda por equipamento ou "Fazer backup
+    só deste"); None = todos. `agendado_para`: horário da agenda atendido (backup agendado), vai no relatório."""
     setup_logging()
     logging.info(f"\n{'='*60}\nINICIANDO BACKUP — {trigger.upper()}\n{'='*60}")
 
@@ -405,6 +407,13 @@ def run_backup(trigger: str = "scheduled"):
 
     # Ignora as câmeras (elas não fazem parte do backup principal automático) e as antenas (só monitoramento pelo MikroTik)
     equipamentos = [eq for eq in equipamentos if str(eq.get("tipo")).upper() not in ("CAMERA", "ANTENA")]
+    if somente is not None:
+        from src.application.agenda import filtrar
+        equipamentos = filtrar(equipamentos, somente)
+        if not equipamentos:
+            logging.warning("Nenhum dos equipamentos pedidos existe mais ou esta ativo; backup nao executado.")
+            return
+        logging.info("Backup so destes equipamentos: " + ", ".join(str(eq.get("name")) for eq in equipamentos))
 
     # Resumo por tipo
     por_tipo: dict = {}
@@ -490,7 +499,7 @@ def run_backup(trigger: str = "scheduled"):
         else:
             logging.warning(msg_resumo, extra={"equipamento": r["nome"]})
 
-    backup_id = post_report(conf, started_at, finished_at, resultados, trigger)
+    backup_id = post_report(conf, started_at, finished_at, resultados, trigger, agendado_para)
     if backup_id:
         todos_arquivos = [f for f in TEMP_DIR_FINAL.rglob("*") if f.is_file()]
         if todos_arquivos:

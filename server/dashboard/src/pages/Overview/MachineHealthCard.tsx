@@ -9,7 +9,8 @@ import {
 } from "lucide-react";
 import { Machine, MaquinaSemBackup } from "../../api/types";
 import StatusBadge from "../../components/StatusBadge";
-import { fmtDate, fmtSchedule } from "../../utils/date";
+import { fmtDate } from "../../utils/date";
+import { agendaDosCampos, fmtAgendaCurta } from "../../utils/agenda";
 import {
   fmtAgo,
   fmtGb,
@@ -170,7 +171,8 @@ export default function MachineHealthCard({
         <div
           className="badge err"
           style={{ display: "flex", width: "100%", fontSize: 11, padding: "4px 8px", marginBottom: 8, whiteSpace: "normal" }}
-          title={`Horário do backup: ${fmtDate(semBackup.agendado_em, { short: true })}`}
+          title={`Horário do backup: ${fmtDate(semBackup.agendado_em, { short: true })}${semBackup.equipamentos?.length ? `
+Equipamentos: ${semBackup.equipamentos.join(", ")}` : ""}`}
         >
           {`Sem backup desde ${fmtDate(semBackup.agendado_em, { short: true })} (há ${fmtAtraso(semBackup.minutos_de_atraso)})`}
         </div>
@@ -370,9 +372,9 @@ export default function MachineHealthCard({
           textOverflow: "ellipsis",
           whiteSpace: "nowrap",
         }}
-        title={`${machine.nvr_count} equip. · backup ${fmtSchedule(machine.backup_hour, machine.backup_minute)} · último ${fmtDate(machine.last_backup_at, { short: true, empty: "nunca" })}`}
+        title={`${machine.nvr_count} equip. · backup ${fmtAgendaCurta(agendaDosCampos(machine))} · último ${fmtDate(machine.last_backup_at, { short: true, empty: "nunca" })}`}
       >
-        {`${machine.nvr_count} equip. · backup ${fmtSchedule(machine.backup_hour, machine.backup_minute)} · último ${fmtDate(machine.last_backup_at, { short: true, empty: "nunca" })}`}
+        {`${machine.nvr_count} equip. · backup ${fmtAgendaCurta(agendaDosCampos(machine))} · último ${fmtDate(machine.last_backup_at, { short: true, empty: "nunca" })}`}
       </div>
     </div>
   );

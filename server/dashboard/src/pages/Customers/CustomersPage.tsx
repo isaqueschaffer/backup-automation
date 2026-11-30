@@ -4,7 +4,8 @@ import { fetchCustomers, createCustomer, deleteCustomer } from "../../api/client
 import { Customer } from "../../api/types";
 import { useToast } from "../../components/Toast";
 import { useConfirm } from "../../components/ConfirmDialog";
-import { fmtDate, fmtSchedule } from "../../utils/date";
+import { fmtDate } from "../../utils/date";
+import { agendaDosCampos, camposDaAgenda, fmtAgendaCurta } from "../../utils/agenda";
 import { apiErrorMessage } from "../../utils/errors";
 import { Plus, Trash2, Eye } from "lucide-react";
 import HealthBadge, { QueueBadge } from "./components/HealthBadge";
@@ -47,8 +48,7 @@ export default function CustomersPage() {
       const c = await createCustomer({
         name: form.name.trim(),
         description: form.description.trim() || undefined,
-        backup_hour: form.backup_hour,
-        backup_minute: form.backup_minute,
+        ...camposDaAgenda(agendaDosCampos(form)),
         email_to: parseEmailList(form.email_to),
         active: true,
         zip_password: form.password_mode === "custom" && form.zip_password?.trim() ? form.zip_password.trim() : undefined,
@@ -136,7 +136,7 @@ export default function CustomersPage() {
                       {c.machines_online}/{c.machines_total}
                     </span>
                   </td>
-                  <td className="text-secondary">{fmtSchedule(c.backup_hour, c.backup_minute)}</td>
+                  <td className="text-secondary">{fmtAgendaCurta(agendaDosCampos(c))}</td>
                   <td className="text-secondary text-sm">{fmtDate(c.last_backup_at)}</td>
                   <td onClick={e => e.stopPropagation()}>
                     <div className="flex gap-2">

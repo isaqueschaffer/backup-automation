@@ -119,6 +119,11 @@ class Customer(Base):
     active = Column(Boolean, default=True, nullable=False)
     backup_hour = Column(Integer, default=2)
     backup_minute = Column(Integer, default=0)
+    # Agenda do backup (services/agenda.py): DIARIA | SEMANAL (dia_semana 0=segunda..6=domingo) | MENSAL (dia_mes 1-28),
+    # sempre no horário backup_hour:backup_minute. Herdada pelas máquinas vinculadas e pelos equipamentos sem agenda própria.
+    agenda_frequencia = Column(String(10), nullable=False, default="DIARIA", server_default="DIARIA")
+    agenda_dia_semana = Column(Integer, nullable=True)
+    agenda_dia_mes = Column(Integer, nullable=True)
     # Estado da fila de backup sequencial
     queue_active = Column(Boolean, default=False, nullable=False)
     queue_current_index = Column(Integer, nullable=True)
@@ -150,6 +155,9 @@ class CustomerBackupRun(Base):
     closed_at = Column(DateTime, nullable=True)
     status = Column(String(20), nullable=False, default="EM_ANDAMENTO")  # EM_ANDAMENTO | OK | PARCIAL | ERRO
     expected_machine_ids = Column(JSON, nullable=False, default=list)  # lista de str (UUID)
+    # Rodada agendada: o horário da agenda que ela atende (UTC naive). Cada horário tem a sua rodada e o seu e-mail
+    # (equipamentos semanais/mensais em outro horário não entram na rodada diária). NULL em rodadas antigas/não agendadas.
+    agendado_para = Column(DateTime, nullable=True)
     email_sent = Column(Boolean, default=False, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
@@ -189,6 +197,10 @@ class Machine(Base):
     api_key_prefix = Column(String(20), nullable=False)  # first chars shown in UI
     backup_hour = Column(Integer, default=2)
     backup_minute = Column(Integer, default=0)
+    # Agenda do backup (igual à do Cliente; a máquina vinculada copia a do Cliente)
+    agenda_frequencia = Column(String(10), nullable=False, default="DIARIA", server_default="DIARIA")
+    agenda_dia_semana = Column(Integer, nullable=True)
+    agenda_dia_mes = Column(Integer, nullable=True)
     zip_password = Column(Text, nullable=True)  # Fernet-encrypted
     email_to = Column(ARRAY(String).with_variant(JSON, "sqlite"), default=[], nullable=False)
     active = Column(Boolean, default=True, nullable=False)
@@ -198,6 +210,9 @@ class Machine(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     restart_requested = Column(Boolean, default=False, nullable=False)
     backup_requested = Column(Boolean, default=False, nullable=False)
+    # Backup pedido só de alguns equipamentos (ids em texto): botão "Fazer backup só deste" e recuperação de um horário
+    # perdido. NULL = todos. Vai no ping junto com backup=True; agentes antigos ignoram e fazem todos.
+    backup_equipamentos = Column(JSON, nullable=True)
     telemetry = Column(JSON, nullable=True)  # Hardware stats (CPU, RAM, Disk, GPU)
     agent_version = Column(String(20), nullable=True)  # Versão informada pelo agente no ping (>= 1.1.49)
     # Onde o agente roda: WINDOWS (na própria máquina) ou MIKROTIK (container; acessa cada equipamento pelo IP)
@@ -245,6 +260,10 @@ class NVR(Base):
     # notificação, desde quando cada ONU está no problema e quais já foram avisadas por e-mail
     olt_notificar = Column(JSON, nullable=True)
     olt_alertas = Column(JSON, nullable=True)
+    # Agenda própria do backup ({frequencia, hora, minuto, dia_semana, dia_mes}); NULL = segue a da Máquina/Cliente
+    agenda = Column(JSON, nullable=True)
+    # Último relatório de backup que trouxe este equipamento (UTC naive): base do "backup perdido" por equipamento
+    ultimo_backup_em = Column(DateTime, nullable=True)
     active = Column(Boolean, default=True, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 

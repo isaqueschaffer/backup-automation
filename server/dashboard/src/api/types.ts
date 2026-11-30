@@ -1,3 +1,5 @@
+import type { AgendaBackup, FrequenciaBackup } from "../utils/agenda";
+
 export type TipoEquipamento = "NVR" | "OLT" | "ONU" | "PABX" | "MIKROTIK" | "DIGIFORT" | "DEFENSE" | "HIKCENTRAL" | "CAMERA" | "ANTENA" | "MIXED";
 
 // Status de gravação de uma câmera (NVR.last_recording_status)
@@ -143,6 +145,9 @@ export interface EqForm {
   planilhaNova?: PlanilhaPendente | null;
   // Digifort já cadastrado: o que a Galeria do equipamento já tem (exigência satisfeita sem nova planilha)
   planilhaSalva?: PlanilhaSalvaInfo | null;
+  // Agenda do backup: própria (agenda_propria) ou a da Máquina/Cliente
+  agenda_propria?: boolean;
+  agenda?: AgendaBackup;
 }
 
 export interface CameraLidaPlanilha {
@@ -249,6 +254,9 @@ export interface NVR {
   last_recording_status?: CameraRecStatus[] | null;
   last_telemetry_status?: NVRTelemetry | null;
   conexao_status?: ConexaoStatus | null;
+  // Agenda própria do backup; null = segue a da Máquina/Cliente
+  agenda?: AgendaBackup | null;
+  ultimo_backup_em?: string | null; // UTC sem fuso
   active: boolean;
 }
 
@@ -290,6 +298,10 @@ export interface Machine {
   api_key_prefix: string;
   backup_hour: number;
   backup_minute: number;
+  // Agenda do backup (a da máquina vinculada vem do Cliente): DIARIA | SEMANAL | MENSAL
+  agenda_frequencia?: FrequenciaBackup;
+  agenda_dia_semana?: number | null;
+  agenda_dia_mes?: number | null;
   email_to: string[];
   zip_password?: string;
   active: boolean;
@@ -388,6 +400,7 @@ export interface MaquinaSemBackup {
   last_backup_status: string | null;
   online: boolean;
   last_seen: string | null;
+  equipamentos?: string[]; // equipamentos atrasados (cada um com a sua agenda)
 }
 
 // "Hoje" = dia de Brasília (servidor)
@@ -419,6 +432,10 @@ export interface Customer {
   active: boolean;
   backup_hour: number;
   backup_minute: number;
+  // Agenda herdada pelas máquinas (e pelos equipamentos sem agenda própria)
+  agenda_frequencia?: FrequenciaBackup;
+  agenda_dia_semana?: number | null;
+  agenda_dia_mes?: number | null;
   // Destinatários do e-mail único por rodada (relatório de todas as máquinas)
   email_to: string[];
   created_at: string;

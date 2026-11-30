@@ -1,12 +1,13 @@
 import Modal from "../../../../components/Modal";
+import AgendaBackupCampos from "../../../../components/AgendaBackupCampos";
 import { useRotulos } from "../../../../contexts/AuthContext";
+import { AgendaBackup } from "../../../../utils/agenda";
 
 // Campos editáveis da máquina (email_to como texto separado por vírgula).
 // Cliente e posição na fila são alterados na tela do Cliente.
 export interface EditMachineForm {
   name: string;
-  backup_hour: number;
-  backup_minute: number;
+  agenda: AgendaBackup;
   email_to: string;
   zip_password: string;
   // Onde o agente roda; o cliente pode trocar (ex.: tirou o Windows e passou a usar o MikroTik)
@@ -57,24 +58,13 @@ export default function EditMachineModal({ form, setForm, agenteTipoAtual, custo
         )}
       </div>
       <div className="form-group">
-        <label className="form-label">Horário do Backup Automático</label>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-          <div>
-            <label className="form-label" style={{ fontSize: 11 }}>Hora (0-23)</label>
-            <input className="form-input" type="number" min={0} max={23} value={form.backup_hour} disabled={locked}
-              onChange={e => setForm({ ...form, backup_hour: +e.target.value })} />
-          </div>
-          <div>
-            <label className="form-label" style={{ fontSize: 11 }}>Minuto (0-59)</label>
-            <input className="form-input" type="number" min={0} max={59} value={form.backup_minute} disabled={locked}
-              onChange={e => setForm({ ...form, backup_minute: +e.target.value })} />
-          </div>
+        <label className="form-label">Agenda do backup automático</label>
+        <AgendaBackupCampos value={form.agenda} disabled={locked} onChange={agenda => setForm({ ...form, agenda })} />
+        <div className="text-xs text-muted" style={{ marginTop: 6 }}>
+          {locked
+            ? `Definida pelo ${singularMin} ${customerName}. Para mudar, edite a agenda na tela do ${singularMin}.`
+            : "Vale para os equipamentos da máquina que não têm agenda própria (definida no cadastro de cada equipamento)."}
         </div>
-        {locked && (
-          <div className="text-xs text-muted" style={{ marginTop: 6 }}>
-            Definido pelo {singularMin} {customerName}. Para mudar, edite o horário na tela do {singularMin}.
-          </div>
-        )}
       </div>
       <div className="form-group">
         <label className="form-label">E-mails de Notificação (separados por vírgula)</label>

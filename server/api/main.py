@@ -242,6 +242,17 @@ _MIGRACOES_COLUNAS = [
     # Notificações por e-mail escolhidas por usuário (admins atuais começam ligados, ver abaixo)
     ("usuarios", "notif_email", "ALTER TABLE usuarios ADD COLUMN notif_email BOOLEAN NOT NULL DEFAULT FALSE;"),
     ("usuarios", "notif_tipos", "ALTER TABLE usuarios ADD COLUMN notif_tipos JSON;"),
+    # Agenda do backup diária/semanal/mensal no Cliente, na Máquina e no Equipamento (30/11/2026)
+    ("client_groups", "agenda_frequencia", "ALTER TABLE client_groups ADD COLUMN agenda_frequencia VARCHAR(10) NOT NULL DEFAULT 'DIARIA';"),
+    ("client_groups", "agenda_dia_semana", "ALTER TABLE client_groups ADD COLUMN agenda_dia_semana INTEGER;"),
+    ("client_groups", "agenda_dia_mes", "ALTER TABLE client_groups ADD COLUMN agenda_dia_mes INTEGER;"),
+    ("clients", "agenda_frequencia", "ALTER TABLE clients ADD COLUMN agenda_frequencia VARCHAR(10) NOT NULL DEFAULT 'DIARIA';"),
+    ("clients", "agenda_dia_semana", "ALTER TABLE clients ADD COLUMN agenda_dia_semana INTEGER;"),
+    ("clients", "agenda_dia_mes", "ALTER TABLE clients ADD COLUMN agenda_dia_mes INTEGER;"),
+    ("clients", "backup_equipamentos", "ALTER TABLE clients ADD COLUMN backup_equipamentos JSON;"),
+    ("nvrs", "agenda", "ALTER TABLE nvrs ADD COLUMN agenda JSON;"),
+    ("nvrs", "ultimo_backup_em", "ALTER TABLE nvrs ADD COLUMN ultimo_backup_em TIMESTAMP WITHOUT TIME ZONE;"),
+    ("customer_backup_runs", "agendado_para", "ALTER TABLE customer_backup_runs ADD COLUMN agendado_para TIMESTAMP WITHOUT TIME ZONE;"),
 ]
 
 _colunas_cache: dict = {}

@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 import axios from "axios";
 import { AgentLog, CameraNotificacao, CentralAlarmeNotificacao, ConexaoTeste, ConfiguracaoNotificacao, Customer, CustomerRun, EquipamentoAlarmesNotificacao, EquipamentoCamerasNotificacao, EquipamentoOltNotificacao, Machine, Notificacao, NotificacaoPersonalizada, NotificacaoPersonalizadaPayload, PaginatedAuditoria, PaginatedBackups, Stats, TipoNotificacao, UsuarioAuditoriaOpcao } from "./types";
+import type { FrequenciaBackup } from "../utils/agenda";
 import { saveBlob } from "../utils/download";
 import { marcarConexao } from "../utils/conexao";
 
@@ -79,6 +80,9 @@ export const restartMachineAgent = (id: string) =>
   api.post(`/machines/${id}/restart-agent`).then((r) => r.data);
 export const triggerMachineBackup = (id: string) =>
   api.post(`/machines/${id}/trigger-backup`).then((r) => r.data);
+// Backup só de um equipamento, fora da agenda dele (agentes < 1.1.75 fazem a máquina inteira)
+export const triggerEquipamentoBackup = (machineId: string, eqId: string) =>
+  api.post(`/machines/${machineId}/equipamentos/${eqId}/trigger-backup`).then((r) => r.data);
 export const triggerBackupAll = () =>
   api.post("/machines/trigger-backup-all").then((r) => r.data);
 export const restartAgentAll = () =>
@@ -190,6 +194,9 @@ export const createCustomer = (data: {
   description?: string;
   backup_hour: number;
   backup_minute: number;
+  agenda_frequencia?: FrequenciaBackup;
+  agenda_dia_semana?: number | null;
+  agenda_dia_mes?: number | null;
   email_to: string[];
   active: boolean;
   zip_password?: string;
@@ -202,6 +209,9 @@ export const updateCustomer = (
     description: string | null;
     backup_hour: number;
     backup_minute: number;
+    agenda_frequencia: FrequenciaBackup;
+    agenda_dia_semana: number | null;
+    agenda_dia_mes: number | null;
     email_to: string[];
     active: boolean;
     zip_password: string | null;

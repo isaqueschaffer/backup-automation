@@ -286,6 +286,11 @@ export default function Overview() {
                       >
                         {item.machine_name}
                       </button>
+                      {item.equipamentos && item.equipamentos.length > 0 && (
+                        <div className="text-xs text-muted" title="Equipamentos sem o backup da agenda deles">
+                          {item.equipamentos.join(", ")}
+                        </div>
+                      )}
                     </td>
                     <td data-label={singular}>{item.customer_name || `Sem ${singularMin}`}</td>
                     <td data-label="Horário perdido">{fmtDate(item.agendado_em, { short: true })}</td>
