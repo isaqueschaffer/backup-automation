@@ -9,6 +9,16 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-11-30] — Agente 1.1.74: sufixo alfanumérico do HikCentral era ignorado (backup ficava "antigo")
+
+- **Relato do usuário**: cliente Gramado Termas Resort (`HIKC-GTR`) fez backup manual no HikCentral às 10:52 de hoje e também disparou pelo painel, mas o resultado veio `BACKUP_ANTIGO`. Log do agente: `Data do backup mais recente: 27/11/2026` (três dias antes), mesmo com a pasta `VSM_V2.6.0.0_BACKUP_20261130105241_0EADE` já em `D:\BACKUP HIKCENTRAL` (confirmado por print do Explorer).
+- **Causa**: `PADRAO_HIKCENTRAL` (`agent/src/backup/file_manager/parsers.py`) só aceitava sufixo **numérico** depois da data (`_\d+`, ex.: `_42904`), herdado do único exemplo visto até então. O backup manual de hoje veio com sufixo hexadecimal (`_0EADE`), não bateu no regex (ancorado com `$`) e foi ignorado silenciosamente — o agente então comparava com a pasta de 27/11, que batia, e reportava `BACKUP_ANTIGO`.
+- **Correção**: troca de `(?:_\d+)?` por `(?:_\w+)?`, aceitando qualquer sufixo alfanumérico depois da data.
+- **Testes**: `agent/tests/test_hikcentral.py::test_sufixo_alfanumerico_tambem_vale` reproduz o caso (`..._20261130105241_0EADE`). Suíte do agente OK (único erro é `ModuleNotFoundError: requests`, ambiente sem a dependência, não relacionado).
+- **Versão**: 1.1.74 (muda `agent/`); precisa de release, cadastro no painel e reinício dos agentes para o Gramado Termas Resort receber a correção.
+
+---
+
 ### [2026-11-27] — Merge do ramo `helena` + agente 1.1.73
 
 - **Entrou**: tipo novo **HIKCENTRAL** (backup do HikCentral Professional/VSM pela pasta `VSM_V<versão>_BACKUP_<AAAAMMDDHHMMSS>_<n>`, local, SMB ou SFTP, com teste de conexão e formulário no painel) e **novas tentativas do relatório e do ZIP** no fim do backup quando o pedido com certeza não chegou ao servidor (DNS, conexão recusada, tempo de conexão, 502/503), detalhados nas duas entradas abaixo.

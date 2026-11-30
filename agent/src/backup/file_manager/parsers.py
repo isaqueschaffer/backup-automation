@@ -172,9 +172,11 @@ class UNM2000Parser(BaseParser):
 
 
 # Pasta de backup do HikCentral Professional (VSM): VSM_V2.6.0.0_BACKUP_20261127123703_42904
-# (versão, data e hora AAAAMMDDHHMMSS, número sequencial). Cada backup é uma pasta com vários arquivos;
-# um arquivo compactado com o mesmo nome também vale.
-PADRAO_HIKCENTRAL = re.compile(r'^VSM_V[\w.\-]*?_BACKUP_(\d{14})(?:_\d+)?(?:\.(?:zip|tar|gz|7z))?$', re.IGNORECASE)
+# (versão, data e hora AAAAMMDDHHMMSS, sufixo final). O sufixo final nem sempre é numérico: um backup manual
+# disparado pelo próprio HikCentral veio com sufixo hexadecimal (ex.: 20261130105241_0EADE, 30/11/2026); por isso
+# aceita qualquer sufixo alfanumérico, não só dígitos. Cada backup é uma pasta com vários arquivos; um arquivo
+# compactado com o mesmo nome também vale.
+PADRAO_HIKCENTRAL = re.compile(r'^VSM_V[\w.\-]*?_BACKUP_(\d{14})(?:_\w+)?(?:\.(?:zip|tar|gz|7z))?$', re.IGNORECASE)
 EXTENSOES_COMPACTADAS = {".zip", ".tar", ".gz", ".7z"}
 
 

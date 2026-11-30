@@ -57,6 +57,15 @@ class TestHikCentral(unittest.TestCase):
         self.assertEqual(grupos[0].date, datetime(2026, 11, 27, 12, 37, 3))
         self.assertEqual(grupos[0].files[0].file_type, "DIGIFORT_DIR")
 
+    def test_sufixo_alfanumerico_tambem_vale(self):
+        """Backup manual disparado pelo próprio HikCentral: sufixo hexadecimal, não numérico (Gramado Termas
+        Resort, 30/11/2026, VSM_V2.6.0.0_BACKUP_20261130105241_0EADE)."""
+        nome = "VSM_V2.6.0.0_BACKUP_20261130105241_0EADE"
+        _criar_backup(self.origem, nome)
+        grupos = HikCentralParser().find_backups(self.origem)
+        self.assertEqual([g.group_id for g in grupos], [nome])
+        self.assertEqual(grupos[0].date, datetime(2026, 11, 30, 10, 52, 41))
+
     def test_arquivo_compactado_com_o_mesmo_nome_tambem_vale(self):
         (self.origem / (NOME + ".zip")).write_bytes(b"PK")
         grupos = HikCentralParser().find_backups(self.origem)
