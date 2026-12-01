@@ -9,6 +9,16 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-01] — Pesquisa nas listas de equipamento e ONUs lidas na hora pelo MCP
+
+- **Pedido do usuário**: barra de pesquisa onde há listas grandes (galeria do Digifort, gravações, ONUs das OLTs) com "um leque diversificado" de campos; e, no MCP, o status das ONUs lido na hora pelo agente, não a lista que chega a cada 5 min. Decisões dele: pesquisa em Galeria, Gravações, OLT, Antenas e Alarmes; ONU sem IP por enquanto (o agente não lê o IP das ONUs; fica para outra rodada); no MCP, esperar até 90 s e, sem leitura nova, devolver a guardada com aviso.
+- **Painel**: `components/CampoBusca.tsx` (lupa, limpar, Esc, "N de M") e `utils/busca.ts` (`casaBusca`: sem acento/maiúscula, todas as palavras em qualquer campo, MAC/serial também sem separadores). Galeria: nome, canal, IP, modelo, pasta, online/offline, com/sem referência/noite, IP compartilhado. Gravações: nome, canal, pasta, "sem pasta", rede e gravação ("offline", "sem gravação"). OLT: nome, serial, MAC, índice/slot/PON/ONU, modelo, estado ("sem energia", "fibra desconectada"), qualidade ("sinal ruim"), "sem nome". Antenas: nome, hostname, marca, IP, MAC, interface, situação (também nas descobertas). Alarmes: central (mostra todas as partições) ou partição (armada/desarmada/em disparo), centrais de incêndio.
+- **Servidor/MCP**: `GET /api/v1/consultas/onus` (`services/consultas_onus.py`), que vira a ferramenta `consultar_onus`: cria o pedido do "Testar conexão" de cada OLT do escopo (máquina online e perfil que pode testar), espera até 90 s, relê o banco e devolve totais e a lista filtrada (`situacao`, `busca`), com `lido_agora`, `dados_de` e `aviso`. Instruções do MCP: para ONUs, sempre `consultar_onus`; `get_olt_status` aponta para ela.
+- **Deploy**: `server/deploy_producao.ps1` parava depois do push para `producao` porque o PowerShell 5.1 tratava como erro o aviso do GitHub no stderr ("Bypassed rule violations"); agora vale o código de saída do git.
+- **Testes**: `server/api/tests/test_consultas_onus.py` (leitura na hora com agente simulado, máquina offline, prazo esgotado, perfil LEITURA, filtros, busca sem acento/separador); API 231 OK, 2 pulados; `tsc` do painel OK.
+
+---
+
 ### [2026-12-01] — Agente 1.1.77: vida útil dos discos e partições agrupadas por disco físico na Saúde do Servidor
 
 - **Pedido do usuário**: (1) ver a vida útil dos discos; (2) a Saúde do Servidor mostrava as partições (C:, D:) e os discos do SMART em listas separadas, sem dizer qual partição fica em qual disco. Decisões dele: agrupar por disco; para HD, idade + setores ruins (HD não tem % de vida); SSD com % de vida restante quando o fabricante informa.

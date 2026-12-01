@@ -3,6 +3,8 @@ import { Bell, BellOff, Plus, RefreshCw, Trash2 } from "lucide-react";
 import api from "../../../../api/client";
 import { AntenaCadastro, AntenaDescoberta, AntenaStatus, AntenaStatusResponse, NVR, SituacaoAntena } from "../../../../api/types";
 import Modal from "../../../../components/Modal";
+import CampoBusca from "../../../../components/CampoBusca";
+import { casaBusca } from "../../../../utils/busca";
 import { useToast } from "../../../../components/Toast";
 import { useConfirm } from "../../../../components/ConfirmDialog";
 import { useSomenteLeitura } from "../../../../contexts/AuthContext";
@@ -83,6 +85,7 @@ export default function AntenasModal({ machineId, eq, onAlterado, onClose }: {
   const [nome, setNome] = useState("");
   const [mac, setMac] = useState("");
   const [marca, setMarca] = useState("");
+  const [busca, setBusca] = useState("");
 
   const carregar = useCallback(async () => {
     setCarregando(true);
@@ -157,6 +160,12 @@ export default function AntenasModal({ machineId, eq, onAlterado, onClose }: {
   const linhas = cadastradas.map(c => ({ cad: c, st: statusPorMac.get(c.mac) as AntenaStatus | undefined }));
   const descobertas: AntenaDescoberta[] = (dados?.descobertas || []).filter(d => !cadastradas.some(c => macProximos(normalizarMac(c.mac), d.mac)));
   const online = linhas.filter(l => l.st?.status === "ONLINE").length;
+  // Pesquisa: nome, hostname, marca, IP, MAC (com ou sem separador), interface e situação
+  const linhasVisiveis = linhas.filter(({ cad, st }) => casaBusca(busca, [
+    cad.nome, cad.mac, cad.marca, st?.hostname, st?.ip, st?.mac_visto, st?.interface, st?.marca, st?.status,
+    st?.status === "ONLINE" ? "online" : st ? "offline" : "sem leitura",
+  ]));
+  const descobertasVisiveis = descobertas.filter(d => casaBusca(busca, [d.hostname, d.ip, d.mac, d.marca, d.interface, d.motivo, ...(d.macs || [])]));
 
   return (
     <Modal wide={true} title={`Antenas — ${eq.name}`} onClose={onClose}>
@@ -186,8 +195,16 @@ export default function AntenasModal({ machineId, eq, onAlterado, onClose }: {
         </div>
       )}
 
+      {(linhas.length > 0 || descobertas.length > 0) && (
+        <div style={{ marginBottom: 12 }}>
+          <CampoBusca valor={busca} onChange={setBusca} largura={320} achados={linhasVisiveis.length + descobertasVisiveis.length}
+            total={linhas.length + descobertas.length} placeholder="Pesquisar antena, IP, MAC, marca, offline..." />
+        </div>
+      )}
       <div style={{ fontWeight: 600, marginBottom: 6 }}>Antenas cadastradas</div>
-      {linhas.length === 0 ? (
+      {linhas.length > 0 && linhasVisiveis.length === 0 ? (
+        <div style={{ fontSize: 13, color: "var(--text-muted)", marginBottom: 16 }}>Nenhuma antena cadastrada encontrada nesta pesquisa.</div>
+      ) : linhas.length === 0 ? (
         <div className="empty-state" style={{ marginBottom: 16 }}>
           Nenhuma antena cadastrada. Adicione pela busca automática ou pelo MAC, abaixo.
         </div>
@@ -198,7 +215,7 @@ export default function AntenasModal({ machineId, eq, onAlterado, onClose }: {
               <tr><th>Antena</th><th>Marca</th><th>Status</th><th>IP</th><th>MAC</th><th>Latência</th><th>Online / offline</th>{!somenteLeitura && <th></th>}</tr>
             </thead>
             <tbody>
-              {linhas.map(({ cad, st }) => (
+              {linhasVisiveis.map(({ cad, st }) => (
                 <tr key={cad.mac}>
                   <td>
                     <div style={{ fontWeight: 600 }}>{cad.nome}</div>
@@ -253,7 +270,9 @@ export default function AntenasModal({ machineId, eq, onAlterado, onClose }: {
       )}
 
       <div style={{ fontWeight: 600, marginBottom: 6 }}>Busca automática no MikroTik</div>
-      {descobertas.length === 0 ? (
+      {descobertas.length > 0 && descobertasVisiveis.length === 0 ? (
+        <div style={{ fontSize: 13, color: "var(--text-muted)", marginBottom: 16 }}>Nenhuma antena encontrada nesta pesquisa.</div>
+      ) : descobertas.length === 0 ? (
         <div style={{ fontSize: 13, color: "var(--text-muted)", marginBottom: 16 }}>
           {dados?.atualizado_em
             ? "Nenhuma antena nova encontrada (pontos de acesso vizinhos ou MACs com os prefixos do equipamento). Se a sua não apareceu, adicione pelo MAC."
@@ -264,7 +283,7 @@ export default function AntenasModal({ machineId, eq, onAlterado, onClose }: {
           <table className="tabela-cartoes">
             <thead><tr><th>Encontrada</th><th>Marca</th><th>IP</th><th>MAC</th><th>Motivo</th>{!somenteLeitura && <th></th>}</tr></thead>
             <tbody>
-              {descobertas.map(d => (
+              {descobertasVisiveis.map(d => (
                 <tr key={d.mac}>
                   <td>{d.hostname || "Sem nome"}{d.interface && <div style={{ fontSize: 11, color: "var(--text-muted)" }}>em {d.interface}</div>}</td>
                   <td style={{ fontSize: 12 }}>{d.marca || <span style={{ color: "var(--text-muted)" }}>não identificada</span>}</td>

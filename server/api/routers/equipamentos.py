@@ -612,7 +612,8 @@ def get_olt_status(
     db: Session = Depends(get_db),
     ctx: Contexto = Depends(get_contexto),
 ):
-    """Último status das OLTs/ONUs de uma UNM2000, enviado pelo agente (SNMP). Vazio se ainda não chegou."""
+    """Último status GUARDADO das OLTs/ONUs (o agente manda a cada 5 min). Para o status de agora, use
+    GET /api/v1/consultas/onus (consultar_onus), que pede a leitura da OLT na hora. Vazio se ainda não chegou."""
     _get_machine_or_404(machine_id, db, ctx)
     nvr = db.query(NVR).filter(NVR.id == id, NVR.machine_id == machine_id).first()
     if not nvr:

@@ -24,8 +24,13 @@ if (-not $SemPush) {
     if ($ramo -ne "isaque") { throw "Rode a partir do ramo isaque (atual: $ramo)." }
     git fetch -q origin isaque
     if ((git rev-parse HEAD) -ne (git rev-parse origin/isaque)) { throw "O isaque local difere de origin/isaque: faca o push para origin isaque antes." }
-    git push isaque_repo isaque:producao
-    if ($LASTEXITCODE -ne 0) { throw "Falha no push para producao." }
+    # O GitHub escreve no stderr ("Bypassed rule violations" do ruleset de producao) mesmo quando o push da certo; com
+    # $ErrorActionPreference = "Stop" o PowerShell 5.1 tratava isso como erro e parava antes do deploy. Vale o codigo de saida.
+    $ErrorActionPreference = "Continue"
+    git push isaque_repo isaque:producao 2>&1 | ForEach-Object { "$_" }
+    $codigoPush = $LASTEXITCODE
+    $ErrorActionPreference = "Stop"
+    if ($codigoPush -ne 0) { throw "Falha no push para producao." }
 }
 $commit = (git rev-parse --short isaque).Trim()
 

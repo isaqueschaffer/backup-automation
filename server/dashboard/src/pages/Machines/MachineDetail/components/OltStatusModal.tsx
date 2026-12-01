@@ -3,6 +3,8 @@ import { RefreshCw } from "lucide-react";
 import api from "../../../../api/client";
 import { ConexaoTeste, OltStatus, OltStatusResponse } from "../../../../api/types";
 import Modal from "../../../../components/Modal";
+import CampoBusca from "../../../../components/CampoBusca";
+import { casaBusca } from "../../../../utils/busca";
 import { usePodeTestar } from "../../../../contexts/AuthContext";
 import StatusBadge from "../../../../components/StatusBadge";
 import { useToast } from "../../../../components/Toast";
@@ -45,11 +47,14 @@ function OltPainel({ olt, licenca }: { olt: OltStatus; licenca?: OltStatusRespon
   }
   const t = olt.totais;
   const quente = olt.temperatura != null && olt.temperatura >= TEMPERATURA_ALERTA;
-  const termo = busca.trim().toLowerCase();
-  const onus = (olt.onus || []).filter(o =>
-    (!filtro || o.estado === filtro) &&
-    (!termo || `${o.slot}/${o.pon}`.includes(termo) || o.indice.includes(termo) || (o.nome || "").toLowerCase().includes(termo) ||
-      (o.serial || "").toLowerCase().includes(termo) || (o.mac || "").toLowerCase().includes(termo)));
+  const doEstado = (olt.onus || []).filter(o => !filtro || o.estado === filtro);
+  // Pesquisa: nome, serial, MAC, índice/slot/PON, modelo, estado e qualidade do sinal
+  const onus = doEstado.filter(o => casaBusca(busca, [
+    o.nome, o.serial, o.mac, o.indice, `${o.slot}/${o.pon}`, o.slot != null ? `slot ${o.slot}` : null,
+    o.pon != null ? `pon ${o.pon}` : null, o.onu != null ? `onu ${o.onu}` : null, o.tipo, o.estado,
+    ROTULO_ESTADO[o.estado as (typeof ESTADOS)[number]], o.qualidade, o.qualidade === "RUIM" ? "sinal ruim" : null,
+    o.qualidade === "ATENCAO" ? "sinal atencao" : null, o.nome ? null : "sem nome",
+  ]));
   const temSerial = (olt.onus || []).some(o => o.tipo || o.serial);
   const temMac = (olt.onus || []).some(o => o.mac);
   const temOptico = (olt.onus || []).some(o => o.sinal_olt_dbm != null || o.sinal_onu_dbm != null);
@@ -136,9 +141,11 @@ function OltPainel({ olt, licenca }: { olt: OltStatus; licenca?: OltStatusRespon
             <option value="">Todos os estados</option>
             {ESTADOS.map(e => <option key={e} value={e}>{ROTULO_ESTADO[e]}</option>)}
           </select>
-          <input className="form-input" style={{ width: 200 }} placeholder={temMac ? "Buscar nome ou MAC" : "Buscar nome, slot/PON ou serial"}
-            value={busca} onChange={e => setBusca(e.target.value)} />
-          <span style={{ fontSize: 12, color: "var(--text-muted)", alignSelf: "center" }}>{onus.length} ONU(s)</span>
+          <CampoBusca valor={busca} onChange={setBusca} largura={300}
+            placeholder={temMac ? "Pesquisar nome, MAC, slot/PON, modelo, estado..." : "Pesquisar nome, serial, slot/PON, modelo, sinal ruim..."} />
+          <span style={{ fontSize: 12, color: "var(--text-muted)", alignSelf: "center" }}>
+            {onus.length === doEstado.length ? `${onus.length} ONU(s)` : `${onus.length} de ${doEstado.length} ONU(s)`}
+          </span>
         </div>
         <div className="table-wrap">
           <table className="tabela-cartoes">

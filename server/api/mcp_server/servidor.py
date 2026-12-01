@@ -57,6 +57,9 @@ REGRAS PARA NÃO ERRAR:
    Use visao_geral_cliente (aceita o nome, ex.: cliente="Navarro"): uma chamada já percorre tudo e traz totais e
    problemas. Para câmeras (quantas/quais offline, sem gravação, onde está a câmera X) use consultar_cameras.
    Para a conta inteira ("como estão os clientes?") use panorama_da_conta. Para achar ids por nome, buscar_no_sistema.
+   Para ONUs/OLTs (status, sem energia, sinal, "a ONU X está online?") use SEMPRE consultar_onus: ela manda o agente
+   ler a OLT na hora (pode levar até 90 s) e diz se os dados são de agora; não use get_olt_status (lista guardada,
+   atualizada só a cada 5 min).
 2. Prefira essas consultas (categoria Consultas) às rotas de listagem crua: list_equipamentos e get_nvr_cameras
    trazem o histórico de cada câmera e podem passar do limite e chegar CORTADAS.
 3. Se uma resposta vier com "[RESPOSTA CORTADA" ou com erro, os dados estão INCOMPLETOS: não conte nem conclua a

@@ -763,6 +763,7 @@ Todas as rotas de dados abaixo (máquinas, equipamentos, Clientes/Setores, dashb
 | PUT | `/api/v1/admin/agent-version/{id}` | Editar versao |
 | DELETE | `/api/v1/admin/agent-version/{id}` | Deletar versao |
 | GET | `/api/v1/stats` | Estatisticas da Visão Geral: dia de Brasília (OK, parciais, erros), máquinas online e `sem_backup` (sem backup desde o último horário agendado, 2 h de folga; `services/agenda.py`) |
+| GET | `/api/v1/consultas/onus` | ONUs das OLTs do escopo (`cliente`, `machine_id`, `equipamento_id`, `situacao` TODAS/PROBLEMAS/ONLINE/OFFLINE/SEM_ENERGIA/FALHA/SINAL_RUIM, `busca`, `limite`). Com `atualizar=true` (padrão) cria o pedido do "Testar conexão" para cada OLT de máquina online e espera até 90 s a leitura nova (`services/consultas_onus.py`); sem leitura a tempo (offline, perfil LEITURA, OLT sem resposta) devolve a lista guardada com `aviso` e `dados_de`. Feita para o MCP (`consultar_onus`) |
 | GET | `/api/v1/notificacoes` | Notificações da conta (licença UNM2000 vencendo, backup com falha, agente offline, disco do servidor `DISCO_SERVIDOR`: um alerta por disco físico com SMART em atenção/crítico, `referencia` = nº de série, e-mail ao abrir e um por dia, não muda com máquina sem ping ou leitura com mais de 90 min); `apenas_abertas=false` traz também as resolvidas; isolada por conta (REGRA-010) |
 | GET | `/api/v1/notificacoes/config` | Preferência (ativo/inativo) da conta para cada tipo (ausente = ativo) |
 | PUT | `/api/v1/notificacoes/config/{tipo}` | Liga/desliga um tipo para a conta (ADMIN da conta ou super admin) |

@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from auth import Contexto, get_contexto
 from database import get_db
-from services import consultas
+from services import consultas, consultas_onus
 
 router = APIRouter(prefix="/api/v1/consultas", tags=["Consultas"])
 
@@ -46,6 +46,29 @@ def consultar_cameras(
     (total, online, offline, gravando, sem_gravacao, nao_verificado) contam todas as câmeras do escopo, com ou sem
     filtro, e vêm também por máquina e por equipamento. Sem 'cliente' = a conta inteira."""
     return consultas.consultar_cameras(db, ctx, cliente, machine_id, equipamento_id, situacao, busca, limite)
+
+
+@router.get("/onus")
+def consultar_onus(
+    cliente: Optional[str] = Query(None, description="Id ou nome do Cliente (vazio = todas as OLTs da conta)"),
+    machine_id: Optional[UUID] = Query(None, description="Só as OLTs desta máquina"),
+    equipamento_id: Optional[UUID] = Query(None, description="Só esta OLT (equipamento tipo OLT)"),
+    situacao: str = Query("TODAS", description=(
+        "TODAS (padrão), PROBLEMAS (fora do ar + sinal ruim), ONLINE, OFFLINE, SEM_ENERGIA, FALHA (fibra "
+        "desconectada) ou SINAL_RUIM")),
+    busca: Optional[str] = Query(None, description="Nome, serial, MAC, índice slot/PON/ONU (ex.: 1/2/14) ou modelo"),
+    atualizar: bool = Query(True, description="true (padrão): o agente lê a OLT AGORA antes de responder (até 90 s)"),
+    limite: int = Query(consultas_onus.LIMITE_PADRAO_ONUS, ge=1, le=5000, description="Máximo de ONUs na lista"),
+    db: Session = Depends(get_db),
+    ctx: Contexto = Depends(get_contexto),
+):
+    """USE PARA QUALQUER PERGUNTA SOBRE ONUs/OLTs ("como estão as ONUs do X?", "a ONU do quarto 229 está online?",
+    "quais ONUs sem energia?"). Por padrão pede ao agente da máquina a leitura da OLT NA HORA e espera até 90 s
+    (uma OLT com ~200 ONUs leva ~30 s); se não der (máquina offline, OLT sem resposta, agente antigo), devolve a
+    última lista guardada com 'aviso' e 'dados_de'. Traz totais por OLT (online, fora do ar, sinal ruim) e a lista
+    filtrada (nome, serial/MAC, índice, modelo, estado, sinal em dBm). Sempre diga ao usuário se os dados são de
+    agora ('lido_agora') ou de quando ('dados_de')."""
+    return consultas_onus.consultar_onus(db, ctx, cliente, machine_id, equipamento_id, situacao, busca, atualizar, limite)
 
 
 @router.get("/panorama")

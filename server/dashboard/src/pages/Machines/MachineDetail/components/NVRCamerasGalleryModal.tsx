@@ -3,6 +3,8 @@ import { AlertTriangle, ArrowLeft, Camera, Edit2, FileSpreadsheet, Image, Moon, 
 import api from "../../../../api/client";
 import { NvrCamera, PlanilhaVms, TipoEquipamento } from "../../../../api/types";
 import Modal from "../../../../components/Modal";
+import CampoBusca from "../../../../components/CampoBusca";
+import { casaBusca } from "../../../../utils/busca";
 import { useToast } from "../../../../components/Toast";
 import { useConfirm } from "../../../../components/ConfirmDialog";
 import { usePodeTestar, useSomenteLeitura } from "../../../../contexts/AuthContext";
@@ -96,6 +98,7 @@ export default function NVRCamerasGalleryModal({ machineId, nvrId, nvrName, eqTi
   const [zoomImage, setZoomImage] = useState<{ src: string, title: string } | null>(null);
   const [selectedCanal, setSelectedCanal] = useState<number | null>(null);
   const [filtro, setFiltro] = useState<Filtro>("todas");
+  const [busca, setBusca] = useState("");
   // Celular: lista e detalhe não cabem lado a lado; mostra a lista e, ao tocar numa câmera, o detalhe (com "Voltar")
   const celular = useCelular();
   const [detalheCelular, setDetalheCelular] = useState(false);
@@ -549,7 +552,14 @@ ${AVISO_FORA_DA_NOITE}` : ""}`
   const selectedCam = cameras.find(c => c.canal === selectedCanal);
   const faltaRef = cameras.filter(c => !temImagem(c, "ref")).length;
   const faltaNoite = cameras.filter(c => !temImagem(c, "noite")).length;
-  const visiveis = cameras.filter(c => filtro === "todas" || (filtro === "sem_ref" ? !temImagem(c, "ref") : !temImagem(c, "noite")));
+  const doFiltro = cameras.filter(c => filtro === "todas" || (filtro === "sem_ref" ? !temImagem(c, "ref") : !temImagem(c, "noite")));
+  // Pesquisa: nome, canal, IP, modelo, pasta de gravação e estado (online/offline, com/sem imagem)
+  const visiveis = doFiltro.filter(c => casaBusca(busca, [
+    nomeCam(c), `canal ${c.canal}`, c.canal_rtsp ? `canal ${c.canal_rtsp}` : null, c.ip, c.modelo, c.pasta_gravacao,
+    c.status_comunicacao, c.status_comunicacao === "OFFLINE" ? "offline" : c.status_comunicacao === "ONLINE" ? "online" : null,
+    c.ip_compartilhado ? "ip compartilhado" : null, temImagem(c, "ref") ? "com referencia" : "sem referencia",
+    temImagem(c, "noite") ? "com noite" : "sem noite", c.captura_status === "FALHA" ? "falha captura" : null,
+  ]));
   const travado = ocupado !== null || (lote !== null && !lote.fim);
 
   // Função (não componente): manter o <details> aberto entre as renderizações do lote
@@ -677,7 +687,11 @@ ${AVISO_FORA_DA_NOITE}` : ""}`
               {/* Lateral: canais */}
               {mostrarLista && (
               <div style={{ width: celular ? "100%" : 270, borderRight: celular ? "none" : "1px solid var(--border)", display: "flex", flexDirection: "column", background: "var(--surface-50)" }}>
-                <div style={{ display: "flex", gap: 4, padding: "10px 10px 8px", flexWrap: "wrap" }}>
+                <div style={{ padding: "10px 10px 0" }}>
+                  <CampoBusca valor={busca} onChange={setBusca} largura="100%" achados={visiveis.length} total={doFiltro.length}
+                    placeholder="Pesquisar nome, canal, IP, modelo, pasta, offline..." />
+                </div>
+                <div style={{ display: "flex", gap: 4, padding: "8px 10px 8px", flexWrap: "wrap" }}>
                   {filtros.map(f => (
                     <button key={f.id} onClick={() => setFiltro(f.id)} style={{
                       fontSize: 11, fontWeight: 600, padding: "4px 8px", borderRadius: 999, cursor: "pointer",
@@ -689,7 +703,7 @@ ${AVISO_FORA_DA_NOITE}` : ""}`
                 </div>
                 <div style={{ overflowY: "auto", flex: 1 }}>
                   {visiveis.length === 0 && (
-                    <div style={{ padding: 16, fontSize: 12, color: "var(--text-muted)" }}>Nenhuma câmera neste filtro.</div>
+                    <div style={{ padding: 16, fontSize: 12, color: "var(--text-muted)" }}>{busca ? "Nenhuma câmera encontrada nesta pesquisa." : "Nenhuma câmera neste filtro."}</div>
                   )}
                   {visiveis.map(cam => {
                     const isSelected = selectedCanal === cam.canal;

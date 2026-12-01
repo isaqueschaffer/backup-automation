@@ -3,6 +3,8 @@ import { Lock, LockOpen, RefreshCw } from "lucide-react";
 import api, { comandarCentralAlarme } from "../../../../api/client";
 import { AlarmCentral, AlarmeStatusResponse } from "../../../../api/types";
 import Modal from "../../../../components/Modal";
+import CampoBusca from "../../../../components/CampoBusca";
+import { casaBusca } from "../../../../utils/busca";
 import { useToast } from "../../../../components/Toast";
 import { useConfirm } from "../../../../components/ConfirmDialog";
 import { useSomenteLeitura } from "../../../../contexts/AuthContext";
@@ -43,6 +45,7 @@ export default function AlarmesModal({ machineId, nvrId, nvrName, onClose }: {
   const confirmar = useConfirm();
   const somenteLeitura = useSomenteLeitura();
   const [enviando, setEnviando] = useState<string | null>(null);
+  const [busca, setBusca] = useState("");
 
   const comandar = async (central: AlarmCentral, acao: "ARMAR" | "DESARMAR") => {
     const verbo = acao === "ARMAR" ? "Armar" : "Desarmar";
@@ -72,6 +75,18 @@ export default function AlarmesModal({ machineId, nvrId, nvrName, onClose }: {
 
   const centrais = dados?.alarmes || [];
   const incendio = dados?.incendio || [];
+  // Pesquisa: central (nome/situação) mostra todas as partições; senão, só as partições que casam (nome, armada, disparo)
+  const centraisVisiveis = centrais
+    .map(c => {
+      if (casaBusca(busca, [c.nome, c.status])) return c;
+      const particoes = c.particoes.filter(p => casaBusca(busca, [
+        p.nome, p.armada ? "armada" : "desarmada", p.disparada ? "em disparo disparada" : "normal",
+      ]));
+      return particoes.length ? { ...c, particoes } : null;
+    })
+    .filter((c): c is AlarmCentral => c !== null);
+  const incendioVisivel = incendio.filter(c => casaBusca(busca, [c.nome, c.modelo, c.status]));
+  const totalItens = centrais.length + incendio.length;
 
   const seloStatus = (status?: number | null) => (
     <span style={{
@@ -106,7 +121,12 @@ export default function AlarmesModal({ machineId, nvrId, nvrName, onClose }: {
         <div className="empty-state">Nenhuma central de alarme ou de incêndio encontrada neste equipamento.</div>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          {centrais.map((central, i) => (
+          <CampoBusca valor={busca} onChange={setBusca} largura={320} achados={centraisVisiveis.length + incendioVisivel.length}
+            total={totalItens} placeholder="Pesquisar central, partição, desarmada, em disparo..." />
+          {busca && centraisVisiveis.length === 0 && incendioVisivel.length === 0 && (
+            <div className="empty-state">Nada encontrado nesta pesquisa.</div>
+          )}
+          {centraisVisiveis.map((central, i) => (
             <div key={`${central.nome}-${i}`} className="table-wrap">
               <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", fontWeight: 600, flexWrap: "wrap" }}>
                 {central.nome}
@@ -150,13 +170,13 @@ export default function AlarmesModal({ machineId, nvrId, nvrName, onClose }: {
               </table>
             </div>
           ))}
-          {incendio.length > 0 && (
+          {incendioVisivel.length > 0 && (
             <div className="table-wrap">
               <div style={{ padding: "8px 10px", fontWeight: 600 }}>Centrais de incêndio</div>
               <table className="tabela-cartoes">
                 <thead><tr><th>Central</th><th>Modelo</th><th>Status</th></tr></thead>
                 <tbody>
-                  {incendio.map((c, i) => (
+                  {incendioVisivel.map((c, i) => (
                     <tr key={`${c.nome}-${i}`}>
                       <td>{c.nome}</td>
                       <td>{c.modelo || "—"}</td>
