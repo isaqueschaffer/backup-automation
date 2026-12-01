@@ -10,13 +10,14 @@ import {
 import Modal from "../../../../components/Modal";
 import { cardTitleStyle } from "../utils";
 import TelemetryBar, { PctBar } from "./TelemetryBar";
-import { PhysicalDisksTable } from "./PhysicalDisks";
+import { DiskGroups, PhysicalDisksTable, SmartRodape } from "./PhysicalDisks";
 import {
   CRIT_PCT,
   fmtGb,
   fmtMb,
   fmtMbps,
   fmtPct,
+  groupDisks,
   LEVEL_COLOR,
   levelOf,
   Telemetry,
@@ -68,6 +69,50 @@ export default function ServerHealthModal({
   freshness,
   onClose,
 }: Props) {
+  const grupos = groupDisks(t);
+  const tabelaParticoes = (parts: Telemetry["disks"]) => (
+    <div className="table-wrap">
+      <div style={{ overflowX: "auto" }}>
+        <table>
+          <thead>
+            <tr>
+              <th>Unidade</th>
+              <th>Sistema</th>
+              <th>Usado</th>
+              <th>Livre</th>
+              <th>Total</th>
+              <th>Uso</th>
+            </tr>
+          </thead>
+          <tbody>
+            {parts.map((d, idx) => {
+              const level = levelOf(d.percent);
+              const color = level ? LEVEL_COLOR[level] : "var(--text-primary)";
+              return (
+                <tr key={d.device + idx}>
+                  <td style={{ fontWeight: 600 }}>{d.device}</td>
+                  <td>{d.fstype ?? "—"}</td>
+                  <td>{fmtGb(d.usedGb)}</td>
+                  <td>{fmtGb(d.freeGb)}</td>
+                  <td>{fmtGb(d.totalGb)}</td>
+                  <td style={{ minWidth: 140 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      <div style={{ flex: 1 }}>
+                        <PctBar percent={d.percent} />
+                      </div>
+                      <span style={{ fontSize: 12, fontWeight: 600, color, minWidth: 38, textAlign: "right" }}>
+                        {fmtPct(d.percent)}
+                      </span>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
   const ramFreeGb =
     t.ramTotalGb !== null && t.ramUsedGb !== null ? t.ramTotalGb - t.ramUsedGb : null;
 
@@ -122,7 +167,17 @@ export default function ServerHealthModal({
           </div>
         </div>
 
-        {t.disks.length > 0 && (
+        {grupos && t.physical && (
+          <div>
+            <div style={{ ...cardTitleStyle, marginBottom: 10 }}>
+              <HardDrive size={13} /> Discos ({grupos.filter((g) => g.fisico).length} físicos, {t.disks.length} unidades)
+            </div>
+            <DiskGroups groups={grupos} renderParticoes={tabelaParticoes} />
+            <SmartRodape p={t.physical} />
+          </div>
+        )}
+
+        {!grupos && t.disks.length > 0 && (
           <div>
             <div style={{ ...cardTitleStyle, marginBottom: 10 }}>
               <HardDrive size={13} /> Discos ({t.disks.length})
@@ -179,7 +234,7 @@ export default function ServerHealthModal({
           </div>
         )}
 
-        {t.physical && (
+        {!grupos && t.physical && (
           <div>
             <div style={{ ...cardTitleStyle, marginBottom: 10 }}>
               <HardDrive size={13} /> Discos físicos — SMART ({t.physical.discos.filter((d) => d.nivel !== "indisponivel").length})

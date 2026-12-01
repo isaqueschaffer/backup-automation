@@ -40,9 +40,15 @@ export interface PhysicalDisk {
   saude: string | null;
   temperatura: number | null;
   horasLigado: number | null;
-  desgaste: number | null;
+  vidaRestante: number | null; // % de vida útil restante do SSD (atributo do fabricante ou NVMe); null em HD
+  setoresRealocados: number | null;
+  setoresPendentes: number | null;
+  setoresIncorrigiveis: number | null;
   errosLeitura: number | null;
   errosEscrita: number | null;
+  raid: boolean;
+  virtual: boolean;
+  unidades: string[]; // letras das partições neste disco ("C:", "D:"), agente >= 1.1.77
 }
 
 export interface PhysicalDisks {
@@ -104,7 +110,15 @@ export function parsePhysicalDisks(raw: unknown): PhysicalDisks | null {
       saude: str(d.saude),
       temperatura: num(d.temperatura),
       horasLigado: num(d.horas_ligado),
-      desgaste: num(d.desgaste),
+      vidaRestante: num(d.vida_restante),
+      setoresRealocados: num(d.setores_realocados),
+      setoresPendentes: num(d.setores_pendentes),
+      setoresIncorrigiveis: num(d.setores_incorrigiveis),
+      raid: d.raid === true || String(d.barramento ?? "").toUpperCase() === "RAID",
+      virtual: d.virtual === true,
+      unidades: Array.isArray(d.unidades)
+        ? d.unidades.filter((u: unknown) => typeof u === "string").map((u: string) => u.toUpperCase())
+        : [],
       errosLeitura: num(d.erros_leitura),
       errosEscrita: num(d.erros_escrita),
     });
@@ -133,6 +147,37 @@ export const PHYSICAL_LABEL: Record<PhysicalDiskLevel, string> = {
   err: "Crítico",
   indisponivel: "Sem SMART",
 };
+
+// Soma dos setores ruins (realocados + pendentes + incorrigíveis); null quando o disco não informa nenhum deles
+export function setoresRuins(d: PhysicalDisk): number | null {
+  const v = [d.setoresRealocados, d.setoresPendentes, d.setoresIncorrigiveis].filter((x): x is number => x !== null);
+  return v.length ? v.reduce((a, b) => a + b, 0) : null;
+}
+
+export interface DiskGroup {
+  fisico: PhysicalDisk | null; // null = partições que não casaram com nenhum disco físico
+  particoes: TelemetryDisk[];
+}
+
+// Junta cada partição (C:, D:) ao disco físico onde ela está. null quando o agente não informa as unidades
+// (agente < 1.1.77, Linux ou sem SMART): aí o painel mostra partições e discos físicos separados, como antes.
+export function groupDisks(t: Telemetry): DiskGroup[] | null {
+  const p = t.physical;
+  if (!p || !p.discos.some((d) => d.unidades.length > 0)) return null;
+  const letra = (dev: string) => dev.trim().toUpperCase().slice(0, 2);
+  const usadas = new Set<number>();
+  const grupos: DiskGroup[] = p.discos.map((d) => {
+    const particoes = t.disks.filter((part, i) => {
+      if (usadas.has(i) || !d.unidades.includes(letra(part.device))) return false;
+      usadas.add(i);
+      return true;
+    });
+    return { fisico: d, particoes };
+  });
+  const soltas = t.disks.filter((_, i) => !usadas.has(i));
+  if (soltas.length) grupos.push({ fisico: null, particoes: soltas });
+  return grupos;
+}
 
 export function fmtHoras(h: number | null): string {
   if (h === null || !Number.isFinite(h)) return "—";

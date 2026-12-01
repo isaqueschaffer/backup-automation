@@ -1,5 +1,7 @@
+import { ReactNode } from "react";
 import { HardDrive } from "lucide-react";
 import {
+  DiskGroup,
   fmtBytes,
   fmtHoras,
   LEVEL_COLOR,
@@ -7,6 +9,8 @@ import {
   PhysicalDisk,
   PhysicalDisks,
   physicalLevel,
+  setoresRuins,
+  TelemetryDisk,
 } from "../telemetry";
 
 // SMART dos discos físicos do servidor (agente >= 1.1.76). Sem SMART (máquina virtual, RAID): a linha compacta some
@@ -59,7 +63,101 @@ export function PhysicalDisksLine({ p, fontSize = 11 }: { p: PhysicalDisks | nul
   );
 }
 
-// Tabela do modal "Saúde do Servidor"
+// Fatos curtos de um disco: temperatura, tempo ligado, vida útil (SSD) e setores ruins
+export function diskFacts(d: PhysicalDisk): string[] {
+  const fatos: string[] = [];
+  if (d.temperatura !== null) fatos.push(`${Math.round(d.temperatura)} °C`);
+  if (d.horasLigado !== null) fatos.push(`${fmtHoras(d.horasLigado)} ligado`);
+  if (d.vidaRestante !== null) fatos.push(`vida útil restante ${Math.round(d.vidaRestante)}%`);
+  const ruins = setoresRuins(d);
+  if (ruins !== null) fatos.push(ruins === 0 ? "nenhum setor ruim" : `${ruins.toLocaleString("pt-BR")} setor(es) ruim(ns)`);
+  return fatos;
+}
+
+export const LEGENDA_SMART =
+  "Atenção: aviso do Windows, setores realocados/pendentes, erros não corrigidos, temperatura alta, SSD com 20% ou menos de vida útil ou HD com mais de 5 anos ligado (vida útil típica). Crítico: falha prevista pelo SMART, disco não íntegro, muitos setores ruins, temperatura muito alta ou SSD com 10% ou menos de vida útil. HD não tem medida de vida útil em %: o que indica desgaste é a idade e os setores ruins.";
+
+// Cabeçalho de um disco físico dentro do agrupamento (modelo, tipo, tamanho, estado e fatos)
+function DiskGroupHeader({ g, compact }: { g: DiskGroup; compact: boolean }) {
+  const d = g.fisico;
+  if (!d) {
+    return (
+      <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: compact ? 11 : 12, color: "var(--text-muted)" }}>
+        <HardDrive size={compact ? 12 : 13} /> Outras unidades
+      </div>
+    );
+  }
+  const fatos = d.nivel === "indisponivel" ? [] : diskFacts(d);
+  const sub = [d.tipo, fmtBytes(d.tamanhoBytes) !== "—" ? fmtBytes(d.tamanhoBytes) : null, compact ? null : d.serial ? `série ${d.serial}` : null]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 3, minWidth: 0 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+        <HardDrive size={compact ? 12 : 14} color={corNivel(d)} style={{ flexShrink: 0 }} />
+        <span
+          style={{ fontWeight: 700, fontSize: compact ? 12 : 13, color: "var(--text-primary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+          title={d.modelo}
+        >
+          {d.modelo}
+        </span>
+        {sub && <span style={{ fontSize: 11, color: "var(--text-muted)", whiteSpace: "nowrap" }}>{sub}</span>}
+        <span className={"badge " + badgeNivel(d)} style={{ marginLeft: "auto", padding: "1px 7px", fontSize: 9, flexShrink: 0 }}>
+          {d.nivel !== "indisponivel" && <span className={"dot " + badgeNivel(d)} />}
+          {d.nivel === "indisponivel" ? (d.raid ? "Sem SMART (RAID)" : d.virtual ? "Disco virtual" : "Sem SMART") : PHYSICAL_LABEL[d.nivel]}
+        </span>
+      </div>
+      {fatos.length > 0 && (
+        <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>{fatos.join(" · ")}</div>
+      )}
+      {d.motivos.length > 0 && (
+        <div style={{ fontSize: 11, color: corNivel(d), fontWeight: 600 }}>{d.motivos.join("; ")}</div>
+      )}
+    </div>
+  );
+}
+
+// Discos agrupados: cada disco físico com as suas partições logo abaixo (a forma de desenhar a partição varia:
+// barra no cartão, tabela no modal)
+export function DiskGroups({
+  groups,
+  compact = false,
+  renderParticoes,
+}: {
+  groups: DiskGroup[];
+  compact?: boolean;
+  renderParticoes: (parts: TelemetryDisk[]) => ReactNode;
+}) {
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: compact ? 10 : 14 }}>
+      {groups.map((g, i) => (
+        <div
+          key={(g.fisico?.modelo ?? "outras") + i}
+          style={{
+            border: "1px solid var(--border)",
+            borderLeft: g.fisico && g.fisico.nivel !== "indisponivel" && g.fisico.nivel !== "ok"
+              ? `3px solid ${LEVEL_COLOR[g.fisico.nivel]}`
+              : "1px solid var(--border)",
+            borderRadius: "var(--radius-sm)",
+            padding: compact ? "8px 10px" : "12px 14px",
+            display: "flex",
+            flexDirection: "column",
+            gap: 8,
+          }}
+        >
+          <DiskGroupHeader g={g} compact={compact} />
+          {g.particoes.length > 0 ? (
+            renderParticoes(g.particoes)
+          ) : (
+            <div style={{ fontSize: 11, color: "var(--text-muted)", fontStyle: "italic" }}>Sem unidade com letra neste disco.</div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// Tabela do modal quando o agente não informa as unidades de cada disco (agente 1.1.76): discos físicos à parte
 export function PhysicalDisksTable({ p }: { p: PhysicalDisks }) {
   const comSmart = p.discos.filter((d) => d.nivel !== "indisponivel");
   return (
@@ -75,14 +173,13 @@ export function PhysicalDisksTable({ p }: { p: PhysicalDisks }) {
                   <th>Estado</th>
                   <th>Temperatura</th>
                   <th>Tempo ligado</th>
-                  <th>Desgaste</th>
-                  <th>Erros</th>
+                  <th>Vida útil</th>
+                  <th>Setores ruins</th>
                 </tr>
               </thead>
               <tbody>
                 {comSmart.map((d, i) => {
-                  const erros = (d.errosLeitura ?? 0) + (d.errosEscrita ?? 0);
-                  const temErros = d.errosLeitura !== null || d.errosEscrita !== null;
+                  const ruins = setoresRuins(d);
                   return (
                     <tr key={d.modelo + i}>
                       <td>
@@ -100,16 +197,14 @@ export function PhysicalDisksTable({ p }: { p: PhysicalDisks }) {
                           {PHYSICAL_LABEL[d.nivel]}
                         </span>
                         {d.motivos.length > 0 && (
-                          <div style={{ fontSize: 11, color: corNivel(d), marginTop: 4 }}>
-                            {d.motivos.join("; ")}
-                          </div>
+                          <div style={{ fontSize: 11, color: corNivel(d), marginTop: 4 }}>{d.motivos.join("; ")}</div>
                         )}
                       </td>
                       <td>{d.temperatura !== null ? `${Math.round(d.temperatura)} °C` : "—"}</td>
                       <td>{fmtHoras(d.horasLigado)}</td>
-                      <td>{d.desgaste !== null ? `${Math.round(d.desgaste)}%` : "—"}</td>
-                      <td style={erros > 0 ? { color: "var(--warn)", fontWeight: 600 } : {}}>
-                        {temErros ? erros.toLocaleString("pt-BR") : "—"}
+                      <td>{d.vidaRestante !== null ? `${Math.round(d.vidaRestante)}% restante` : "—"}</td>
+                      <td style={ruins ? { color: "var(--warn)", fontWeight: 600 } : {}}>
+                        {ruins !== null ? ruins.toLocaleString("pt-BR") : "—"}
                       </td>
                     </tr>
                   );
@@ -119,16 +214,24 @@ export function PhysicalDisksTable({ p }: { p: PhysicalDisks }) {
           </div>
         </div>
       )}
+      <SmartRodape p={p} />
+    </div>
+  );
+}
+
+export function SmartRodape({ p }: { p: PhysicalDisks }) {
+  return (
+    <>
       {!p.disponivel && (
-        <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
+        <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 6 }}>
           {"SMART indisponível" + (p.motivo ? ` (${p.motivo})` : "") + "."}
         </div>
       )}
       <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 6 }}>
-        {"Lido pelo Windows a cada 30 min" +
+        {"SMART lido pelo Windows a cada 30 min" +
           (p.lidoHaMin !== null ? ` (última leitura há ${Math.round(p.lidoHaMin)} min)` : "") +
-          ". Atenção: aviso do Windows, erros não corrigidos, temperatura alta ou SSD com 80% de desgaste; crítico: falha prevista pelo SMART, disco não íntegro, temperatura muito alta ou SSD com 90% de desgaste."}
+          ". " + LEGENDA_SMART}
       </div>
-    </div>
+    </>
   );
 }

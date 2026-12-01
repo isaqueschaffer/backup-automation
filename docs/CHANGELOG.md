@@ -9,6 +9,16 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-01] — Agente 1.1.77: vida útil dos discos e partições agrupadas por disco físico na Saúde do Servidor
+
+- **Pedido do usuário**: (1) ver a vida útil dos discos; (2) a Saúde do Servidor mostrava as partições (C:, D:) e os discos do SMART em listas separadas, sem dizer qual partição fica em qual disco. Decisões dele: agrupar por disco; para HD, idade + setores ruins (HD não tem % de vida); SSD com % de vida restante quando o fabricante informa.
+- **Achado em produção (1.1.76)**: o `Wear` do `Get-StorageReliabilityCounter` veio 0 em todos os SSD SATA (o Windows só o preenche em NVMe), então o "Desgaste 0%" era falso; e em algumas máquinas (CFTV 01 do Navarro) o contador do Windows não trouxe horas nem temperatura.
+- **Agente** (`agent/src/application/discos_fisicos.py`): lê também a tabela crua do SMART (`MSStorageDriver_FailurePredictData.VendorSpecific`, casada pelo `PNPDeviceID`): setores realocados (5), pendentes (197) e incorrigíveis (198); vida restante do SSD pelo atributo do fabricante (231, 202, 169, 233, 177, 173; NVMe = 100 - Wear); horas (9) e temperatura (194/190) quando o Windows não informa. `Get-Partition` dá as letras de cada disco (`unidades`). Regras novas: setor realocado/pendente > 0 = atenção (>= 100 realocados ou >= 10 pendentes = crítico); incorrigível > 0 = atenção; SSD com <= 20% de vida = atenção, <= 10% = crítico; **HD com mais de 5 anos ligado = atenção** (abre DISCO_SERVIDOR: em 01/12 isso vale para cerca de 8 HDs, ex.: CFTV 03 e 04 do Navarro com ~8 anos).
+- **Painel**: com `unidades`, o cartão e o modal da Saúde do Servidor mostram uma seção "Discos" só: cada disco físico (modelo, tipo, tamanho, estado, temperatura, tempo ligado, vida útil restante do SSD, setores ruins e motivos) com as suas partições logo abaixo; partição sem disco casado vai para "Outras unidades"; RAID aparece como "Sem SMART (RAID)". Agente 1.1.76 (sem `unidades`) continua com as duas tabelas, agora com "Vida útil" e "Setores ruins" no lugar do "Desgaste". Dashboard público recebe `unidades`, `vida_restante`, setores, `raid` e `virtual`.
+- **Testes**: `agent/tests/test_discos_fisicos.py` (12: tabela crua, vida do SSD por fabricante, Wear só no NVMe, setores, idade do HD, horas/temperatura da tabela, unidades); agente 425 OK; API 225 OK, 2 pulados. Telas conferidas no ambiente local (disco agrupado com atenção, RAID). A leitura da tabela crua exige administrador; o serviço roda como SYSTEM (não deu para testar nesta máquina sem elevação).
+
+---
+
 ### [2026-12-01] — Agente 1.1.76: SMART dos discos físicos do servidor na Saúde do Servidor e notificação DISCO_SERVIDOR
 
 - **Pedido do usuário**: a Saúde do Servidor só mostrava o espaço de cada partição (psutil); não dizia nada da integridade física dos HDs/SSDs. Decisões dele: notificação + e-mail; mostrar no detalhe da Máquina, na Visão Geral e no Dashboard por Cliente; sem SMART (máquina virtual/RAID) = aviso discreto só no modal.

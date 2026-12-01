@@ -6,7 +6,17 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
-from src.application.discos_fisicos import montar
+from src.application.discos_fisicos import atributos_smart, montar
+
+
+def _tabela(**attrs):
+    """Tabela crua do SMART (VendorSpecific): attrs = {"a5": (valor normalizado, cru)}."""
+    t = [16, 0] + [0] * 360
+    for i, (nome, (atual, cru)) in enumerate(attrs.items()):
+        o = 2 + i * 12
+        t[o], t[o + 3], t[o + 4] = int(nome[1:]), atual, atual
+        t[o + 5:o + 11] = list(cru.to_bytes(6, "little"))
+    return t
 
 
 def _disco(**kw):
@@ -39,10 +49,46 @@ class TestDiscosFisicos(unittest.TestCase):
                                                                      barramento="NVMe", temperatura=82)]})
         self.assertEqual([d["nivel"] for d in r["discos"]], ["warn", "ok", "err", "err"])
 
-    def test_erros_e_desgaste(self):
-        r = montar({"discos": [_disco(erros_leitura=3), _disco(id="1", midia="SSD", desgaste=85),
-                               _disco(id="2", midia="SSD", desgaste=95)]})
-        self.assertEqual([d["nivel"] for d in r["discos"]], ["warn", "warn", "err"])
+    def test_erros_e_vida_do_ssd_pelo_atributo_do_fabricante(self):
+        r = montar({"discos": [_disco(erros_leitura=3),
+                               _disco(id="1", midia="SSD", desgaste=0, tabela_smart=_tabela(a231=(15, 15))),
+                               _disco(id="2", midia="SSD", desgaste=0, tabela_smart=_tabela(a202=(8, 0))),
+                               _disco(id="3", midia="SSD", desgaste=0, tabela_smart=_tabela(a177=(97, 40)))]})
+        self.assertEqual([d["nivel"] for d in r["discos"]], ["warn", "warn", "err", "ok"])
+        self.assertEqual([d["vida_restante"] for d in r["discos"]], [None, 15, 8, 97])
+        self.assertEqual(r["discos"][3]["desgaste"], 3)
+
+    def test_wear_do_windows_so_vale_no_nvme(self):
+        r = montar({"discos": [_disco(midia="SSD", desgaste=0), _disco(id="1", midia="SSD", barramento="NVMe", desgaste=12)]})
+        self.assertIsNone(r["discos"][0]["vida_restante"])
+        self.assertIsNone(r["discos"][0]["desgaste"])
+        self.assertEqual(r["discos"][1]["vida_restante"], 88)
+
+    def test_setores_ruins_e_idade_do_hd(self):
+        r = montar({"discos": [
+            _disco(tabela_smart=_tabela(a5=(100, 8))),
+            _disco(id="1", tabela_smart=_tabela(a5=(90, 250))),
+            _disco(id="2", tabela_smart=_tabela(a197=(100, 2), a198=(100, 2))),
+            _disco(id="3", horas_ligado=50000),
+            _disco(id="4", midia="SSD", horas_ligado=60000),
+        ]})
+        self.assertEqual([d["nivel"] for d in r["discos"]], ["warn", "err", "warn", "warn", "ok"])
+        self.assertEqual(r["discos"][0]["setores_realocados"], 8)
+        self.assertIn("5,7 anos", r["discos"][3]["motivos"][0])
+
+    def test_horas_e_temperatura_vem_da_tabela_quando_o_windows_nao_informa(self):
+        r = montar({"discos": [_disco(horas_ligado=None, temperatura=None, smart_lido=False,
+                                      tabela_smart=_tabela(a9=(80, 12000), a194=(40, 0x1E0000002A)))]})
+        d = r["discos"][0]
+        self.assertEqual((d["horas_ligado"], d["temperatura"], d["nivel"]), (12000, 42, "ok"))
+
+    def test_tabela_crua_e_unidades(self):
+        attrs = atributos_smart(_tabela(a5=(100, 3), a9=(99, 70000)))
+        self.assertEqual(attrs[5], (100, 3))
+        self.assertEqual(attrs[9][1], 70000)
+        self.assertEqual(atributos_smart(None), {})
+        r = montar({"discos": [_disco(unidades=["D:", "C:"]), _disco(id="1", unidades=None)]})
+        self.assertEqual([d["unidades"] for d in r["discos"]], [["C:", "D:"], []])
 
     def test_maquina_virtual_fica_indisponivel(self):
         r = montar({"discos": [_disco(modelo="Msft Virtual Disk", midia="Unspecified", barramento="SAS",

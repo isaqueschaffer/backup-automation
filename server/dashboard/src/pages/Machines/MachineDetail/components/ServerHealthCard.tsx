@@ -17,6 +17,7 @@ import {
   fmtGb,
   fmtMbps,
   fmtPct,
+  groupDisks,
   LEVEL_COLOR,
   LEVEL_LABEL,
   levelOf,
@@ -27,7 +28,7 @@ import {
 } from "../telemetry";
 import { PctBar } from "./TelemetryBar";
 import ServerHealthModal from "./ServerHealthModal";
-import { PhysicalDisksLine } from "./PhysicalDisks";
+import { DiskGroups, PhysicalDisksLine } from "./PhysicalDisks";
 
 interface Props {
   telemetry: Record<string, any> | null | undefined;
@@ -279,6 +280,7 @@ export default function ServerHealthCard({
   const [showDetails, setShowDetails] = useState(false);
 
   const level = t ? overallLevel(t) : null;
+  const grupos = useMemo(() => (t ? groupDisks(t) : null), [t]);
 
   const badge = useMemo(() => {
     if (!isAgentOnline) {
@@ -363,8 +365,24 @@ export default function ServerHealthCard({
               )}
             </div>
 
-            {/* Discos */}
-            {t.disks.length > 0 && (
+            {/* Discos: agrupados por disco físico quando o agente informa onde fica cada partição */}
+            {grupos && (
+              <div>
+                <SectionTitle icon={<HardDrive size={11} />}>
+                  {`Discos (${grupos.filter((g) => g.fisico).length} ${grupos.filter((g) => g.fisico).length === 1 ? "físico" : "físicos"})`}
+                </SectionTitle>
+                <DiskGroups
+                  groups={grupos}
+                  compact
+                  renderParticoes={(parts) => (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                      {parts.map((d, i) => <DiskRow key={d.device + i} disk={d} />)}
+                    </div>
+                  )}
+                />
+              </div>
+            )}
+            {!grupos && t.disks.length > 0 && (
               <div>
                 <SectionTitle icon={<HardDrive size={11} />}>
                   {`Discos (${t.disks.length})`}
@@ -378,7 +396,7 @@ export default function ServerHealthCard({
             )}
 
             {/* SMART dos discos físicos (resumo; a tabela fica no modal) */}
-            <PhysicalDisksLine p={t.physical} fontSize={12} />
+            {!grupos && <PhysicalDisksLine p={t.physical} fontSize={12} />}
 
             {/* Rede */}
             {t.networks.length > 0 && (

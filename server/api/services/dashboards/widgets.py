@@ -198,7 +198,8 @@ NIVEIS_DISCO_FISICO = ("ok", "warn", "err", "indisponivel")
 
 
 def discos_fisicos_publicos(raw: Any) -> Optional[Dict[str, Any]]:
-    """SMART dos discos físicos (agente >= 1.1.76) para o dashboard, que pode ser público: sem nº de série nem ids."""
+    """SMART dos discos físicos (agente >= 1.1.76; vida útil, setores e unidades >= 1.1.77) para o dashboard, que pode
+    ser público: sem nº de série nem ids."""
     if not isinstance(raw, dict) or not isinstance(raw.get("discos"), list):
         return None
     discos = []
@@ -211,10 +212,17 @@ def discos_fisicos_publicos(raw: Any) -> Optional[Dict[str, Any]]:
             "nivel": d.get("nivel") if d.get("nivel") in NIVEIS_DISCO_FISICO else "indisponivel",
             "motivos": [str(m)[:120] for m in (d.get("motivos") or [])[:6] if isinstance(m, str)],
         }
-        for nk in ("temperatura", "horas_ligado", "desgaste", "tamanho"):
+        for nk in ("temperatura", "horas_ligado", "desgaste", "tamanho", "vida_restante", "setores_realocados",
+                   "setores_pendentes", "setores_incorrigiveis"):
             nv = d.get(nk)
             if isinstance(nv, (int, float)) and not isinstance(nv, bool):
                 item[nk] = nv
+        for bk in ("raid", "virtual"):
+            if isinstance(d.get(bk), bool):
+                item[bk] = d[bk]
+        unidades = d.get("unidades")
+        if isinstance(unidades, list):
+            item["unidades"] = [str(u)[:8] for u in unidades[:26] if isinstance(u, str)]
         discos.append(item)
     motivo = raw.get("motivo")
     return {
