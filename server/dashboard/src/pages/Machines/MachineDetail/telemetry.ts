@@ -26,6 +26,32 @@ export interface TelemetryGpu {
   memTotalMb: number | null;
 }
 
+// SMART dos discos físicos do servidor (agente >= 1.1.76, só Windows). O agente já classifica cada disco.
+export type PhysicalDiskLevel = HealthLevel | "indisponivel";
+
+export interface PhysicalDisk {
+  modelo: string;
+  serial: string | null;
+  tipo: string; // "HDD", "SSD" ou "" (desconhecido)
+  barramento: string | null;
+  tamanhoBytes: number | null;
+  nivel: PhysicalDiskLevel;
+  motivos: string[];
+  saude: string | null;
+  temperatura: number | null;
+  horasLigado: number | null;
+  desgaste: number | null;
+  errosLeitura: number | null;
+  errosEscrita: number | null;
+}
+
+export interface PhysicalDisks {
+  disponivel: boolean;
+  motivo: string | null;
+  lidoHaMin: number | null;
+  discos: PhysicalDisk[];
+}
+
 export interface Telemetry {
   cpuPercent: number | null;
   ramPercent: number | null;
@@ -34,6 +60,7 @@ export interface Telemetry {
   disks: TelemetryDisk[];
   networks: TelemetryNet[];
   gpu: TelemetryGpu | null;
+  physical: PhysicalDisks | null;
 }
 
 export const LEVEL_COLOR: Record<HealthLevel, string> = {
@@ -54,6 +81,74 @@ function num(v: unknown): number | null {
 
 export function isVirtualNic(name: string): boolean {
   return /vEthernet|VMware|VirtualBox|Hyper-V|Loopback|isatap|Teredo|Bluetooth|TAP-|WireGuard|Npcap|ZeroTier|Tailscale|Docker|WSL/i.test(name);
+}
+
+const PHYSICAL_LEVELS: PhysicalDiskLevel[] = ["ok", "warn", "err", "indisponivel"];
+
+export function parsePhysicalDisks(raw: unknown): PhysicalDisks | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const r = raw as Record<string, any>;
+  if (!Array.isArray(r.discos)) return null;
+  const str = (v: unknown) => (typeof v === "string" && v.trim().length > 0 ? v.trim() : null);
+  const discos: PhysicalDisk[] = [];
+  for (const d of r.discos) {
+    if (!d || typeof d !== "object") continue;
+    discos.push({
+      modelo: str(d.modelo) ?? "Disco",
+      serial: str(d.serial),
+      tipo: str(d.tipo) ?? "",
+      barramento: str(d.barramento),
+      tamanhoBytes: num(d.tamanho),
+      nivel: PHYSICAL_LEVELS.includes(d.nivel) ? d.nivel : "indisponivel",
+      motivos: Array.isArray(d.motivos) ? d.motivos.filter((m: unknown) => typeof m === "string") : [],
+      saude: str(d.saude),
+      temperatura: num(d.temperatura),
+      horasLigado: num(d.horas_ligado),
+      desgaste: num(d.desgaste),
+      errosLeitura: num(d.erros_leitura),
+      errosEscrita: num(d.erros_escrita),
+    });
+  }
+  return {
+    disponivel: r.disponivel === true,
+    motivo: str(r.motivo),
+    lidoHaMin: num(r.lido_ha_min),
+    discos,
+  };
+}
+
+// Nível geral dos discos físicos (null = sem SMART para avaliar)
+export function physicalLevel(p: PhysicalDisks | null): HealthLevel | null {
+  if (!p) return null;
+  const niveis = p.discos.map((d) => d.nivel);
+  if (niveis.includes("err")) return "err";
+  if (niveis.includes("warn")) return "warn";
+  if (niveis.includes("ok")) return "ok";
+  return null;
+}
+
+export const PHYSICAL_LABEL: Record<PhysicalDiskLevel, string> = {
+  ok: "Saudável",
+  warn: "Atenção",
+  err: "Crítico",
+  indisponivel: "Sem SMART",
+};
+
+export function fmtHoras(h: number | null): string {
+  if (h === null || !Number.isFinite(h)) return "—";
+  if (h >= 24 * 365) {
+    return `${(h / (24 * 365)).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} anos`;
+  }
+  if (h >= 48) return `${Math.round(h / 24).toLocaleString("pt-BR")} dias`;
+  return `${Math.round(h)} h`;
+}
+
+export function fmtBytes(b: number | null): string {
+  if (b === null || !Number.isFinite(b) || b <= 0) return "—";
+  const gb = b / 1e9; // tamanho de disco é anunciado em base 10
+  return gb >= 1000
+    ? `${(gb / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} TB`
+    : `${Math.round(gb).toLocaleString("pt-BR")} GB`;
 }
 
 export function parseTelemetry(raw: Record<string, any> | null | undefined): Telemetry | null {
@@ -125,7 +220,9 @@ export function parseTelemetry(raw: Record<string, any> | null | undefined): Tel
   const ramUsedGb = num(raw.ram_used_gb);
   const ramTotalGb = num(raw.ram_total_gb);
 
-  if (cpuPercent === null && ramPercent === null && disks.length === 0 && networks.length === 0 && !gpu) {
+  const physical = parsePhysicalDisks(raw.discos_fisicos);
+
+  if (cpuPercent === null && ramPercent === null && disks.length === 0 && networks.length === 0 && !gpu && !physical) {
     return null;
   }
 
@@ -137,6 +234,7 @@ export function parseTelemetry(raw: Record<string, any> | null | undefined): Tel
     disks,
     networks,
     gpu,
+    physical,
   };
 }
 
@@ -165,6 +263,9 @@ export function overallLevel(t: Telemetry): HealthLevel | null {
     const gpuL = levelOf(t.gpu.percent);
     if (gpuL) levels.push(gpuL);
   }
+
+  const fisico = physicalLevel(t.physical);
+  if (fisico) levels.push(fisico);
 
   if (levels.length === 0) return null;
   if (levels.includes("err")) return "err";

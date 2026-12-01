@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { Machine, MaquinaSemBackup } from "../../api/types";
 import StatusBadge from "../../components/StatusBadge";
+import { PhysicalDisksLine } from "../Machines/MachineDetail/components/PhysicalDisks";
 import { fmtDate } from "../../utils/date";
 import { agendaDosCampos, fmtAgendaCurta } from "../../utils/agenda";
 import {
@@ -266,6 +267,13 @@ Equipamentos: ${semBackup.equipamentos.join(", ")}` : ""}`}
               />
             ))}
           </div>
+
+          {/* SMART dos discos físicos */}
+          {t.physical && (
+            <div style={{ marginTop: 8 }}>
+              <PhysicalDisksLine p={t.physical} />
+            </div>
+          )}
 
           {/* Rede compacta */}
           {t.networks.length > 0 && (() => {

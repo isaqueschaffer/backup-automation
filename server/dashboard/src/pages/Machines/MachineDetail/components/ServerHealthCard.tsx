@@ -27,6 +27,7 @@ import {
 } from "../telemetry";
 import { PctBar } from "./TelemetryBar";
 import ServerHealthModal from "./ServerHealthModal";
+import { PhysicalDisksLine } from "./PhysicalDisks";
 
 interface Props {
   telemetry: Record<string, any> | null | undefined;
@@ -375,6 +376,9 @@ export default function ServerHealthCard({
                 </div>
               </div>
             )}
+
+            {/* SMART dos discos físicos (resumo; a tabela fica no modal) */}
+            <PhysicalDisksLine p={t.physical} fontSize={12} />
 
             {/* Rede */}
             {t.networks.length > 0 && (

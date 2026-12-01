@@ -7,6 +7,7 @@ export const TIPOS_EMAIL_NOTIFICACAO: { valor: string; rotulo: string }[] = [
   { valor: "ALARME", rotulo: "Alarmes" },
   { valor: "ANTENA_OFFLINE", rotulo: "Antena offline" },
   { valor: "LICENCA_UNM2000", rotulo: "Licença da UNM2000" },
+  { valor: "DISCO_SERVIDOR", rotulo: "Disco do servidor (SMART)" },
   { valor: "PERSONALIZADA", rotulo: "Notificações personalizadas" },
 ];
 

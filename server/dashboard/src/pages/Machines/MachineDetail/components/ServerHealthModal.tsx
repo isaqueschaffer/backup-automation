@@ -10,6 +10,7 @@ import {
 import Modal from "../../../../components/Modal";
 import { cardTitleStyle } from "../utils";
 import TelemetryBar, { PctBar } from "./TelemetryBar";
+import { PhysicalDisksTable } from "./PhysicalDisks";
 import {
   CRIT_PCT,
   fmtGb,
@@ -178,6 +179,15 @@ export default function ServerHealthModal({
           </div>
         )}
 
+        {t.physical && (
+          <div>
+            <div style={{ ...cardTitleStyle, marginBottom: 10 }}>
+              <HardDrive size={13} /> Discos físicos — SMART ({t.physical.discos.filter((d) => d.nivel !== "indisponivel").length})
+            </div>
+            <PhysicalDisksTable p={t.physical} />
+          </div>
+        )}
+
         {t.networks.length > 0 && (
           <div>
             <div style={{ ...cardTitleStyle, marginBottom: 10 }}>
@@ -247,7 +257,7 @@ export default function ServerHealthModal({
         )}
 
         <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
-          {"Atenção acima de " + WARN_PCT + "% e crítico acima de " + CRIT_PCT + "% de uso."}
+          {"Uso de CPU, RAM, GPU e espaço em disco: atenção acima de " + WARN_PCT + "% e crítico acima de " + CRIT_PCT + "%."}
         </div>
       </div>
     </Modal>

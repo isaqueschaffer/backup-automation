@@ -331,6 +331,15 @@ def _get_telemetry() -> dict:
     except Exception as e:
         pass # Ignora se nao tiver GPUtil ou GPU
         
+    # SMART dos discos físicos (só Windows; lido em segundo plano a cada 30 min, agente >= 1.1.76)
+    try:
+        from src.application import discos_fisicos
+        fisicos = discos_fisicos.obter()
+        if fisicos is not None:
+            telemetry["discos_fisicos"] = fisicos
+    except Exception as e:
+        logging.warning(f"SMART dos discos ignorado neste ping: {e}")
+
     # O servidor não fecha a rodada do Cliente enquanto a máquina ainda está fazendo o backup
     from src.application import estado
     telemetry["backup_em_andamento"] = estado.backup_em_andamento

@@ -10,6 +10,7 @@ import {
   overallLevel,
   parseTelemetry,
 } from "../../Machines/MachineDetail/telemetry";
+import { PhysicalDisksLine } from "../../Machines/MachineDetail/components/PhysicalDisks";
 
 interface Props {
   dados: DadosSaudeServidor;
@@ -185,6 +186,8 @@ export default function SaudeServidorWidget({ dados }: Props) {
                     />
                   ))}
                 </div>
+
+                <PhysicalDisksLine p={t.physical} />
 
                 {/* Rede (até 2 interfaces físicas) */}
                 {t.networks.length > 0 && (() => {

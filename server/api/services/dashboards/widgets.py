@@ -187,7 +187,41 @@ def telemetria_publica(raw: Any) -> Optional[Dict[str, Any]]:
                 nets_out.append(item_n)
         out["networks"] = nets_out
 
+    fisicos = discos_fisicos_publicos(raw.get("discos_fisicos"))
+    if fisicos is not None:
+        out["discos_fisicos"] = fisicos
+
     return out
+
+
+NIVEIS_DISCO_FISICO = ("ok", "warn", "err", "indisponivel")
+
+
+def discos_fisicos_publicos(raw: Any) -> Optional[Dict[str, Any]]:
+    """SMART dos discos físicos (agente >= 1.1.76) para o dashboard, que pode ser público: sem nº de série nem ids."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("discos"), list):
+        return None
+    discos = []
+    for d in raw["discos"][:16]:
+        if not isinstance(d, dict):
+            continue
+        item: Dict[str, Any] = {
+            "modelo": str(d.get("modelo") or "Disco")[:80],
+            "tipo": str(d.get("tipo") or "")[:8],
+            "nivel": d.get("nivel") if d.get("nivel") in NIVEIS_DISCO_FISICO else "indisponivel",
+            "motivos": [str(m)[:120] for m in (d.get("motivos") or [])[:6] if isinstance(m, str)],
+        }
+        for nk in ("temperatura", "horas_ligado", "desgaste", "tamanho"):
+            nv = d.get(nk)
+            if isinstance(nv, (int, float)) and not isinstance(nv, bool):
+                item[nk] = nv
+        discos.append(item)
+    motivo = raw.get("motivo")
+    return {
+        "disponivel": bool(raw.get("disponivel")),
+        "motivo": str(motivo)[:160] if isinstance(motivo, str) else None,
+        "discos": discos,
+    }
 
 
 STATUS_DISCO_OK = ("OK", "REPOUSO")

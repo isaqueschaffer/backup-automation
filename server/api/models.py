@@ -380,7 +380,7 @@ class Notificacao(Base):
     __tablename__ = "notificacoes"
     __table_args__ = (
         CheckConstraint(
-            "tipo IN ('LICENCA_UNM2000', 'BACKUP_FALHOU', 'AGENTE_OFFLINE', 'PERSONALIZADA', 'CAMERA_OFFLINE', 'ALARME', 'ANTENA_OFFLINE', 'ONU_OFFLINE', 'SINAL_OPTICO')",
+            "tipo IN ('LICENCA_UNM2000', 'BACKUP_FALHOU', 'AGENTE_OFFLINE', 'PERSONALIZADA', 'CAMERA_OFFLINE', 'ALARME', 'ANTENA_OFFLINE', 'ONU_OFFLINE', 'SINAL_OPTICO', 'DISCO_SERVIDOR')",
             name="ck_notificacoes_tipo",
         ),
     )
@@ -410,7 +410,7 @@ class Notificacao(Base):
 
 class ConfiguracaoNotificacao(Base):
     """Preferência por conta: tipo de notificação desligado não gera pop-up, lista nem e-mail. Ausente = ativo.
-    Vale para os 3 tipos automáticos; a PERSONALIZADA é ligada/desligada por definição (NotificacaoPersonalizada.ativo)."""
+    Vale para os tipos automáticos (services.notificacoes.TIPOS); a PERSONALIZADA é ligada/desligada por definição (NotificacaoPersonalizada.ativo)."""
     __tablename__ = "configuracoes_notificacao"
     __table_args__ = (
         UniqueConstraint("conta_id", "tipo", name="uq_config_notificacao_conta_tipo"),

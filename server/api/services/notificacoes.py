@@ -1,4 +1,5 @@
-"""Notificações operacionais: as 3 automáticas (licença da UNM2000 vencendo, backup com falha, agente offline), as
+"""Notificações operacionais: as automáticas (licença da UNM2000 vencendo, backup com falha, agente offline, disco do
+servidor com problema no SMART), as
 opt-in por item (câmera offline, alarmes das centrais do DEFENSE) e as personalizadas (criadas pelo usuário). Geradas periodicamente (chamado por `main.py` a cada 10 min), aparecem no
 painel (pop-up ao logar + aba Notificações) e, quando configurado, por e-mail."""
 import html
@@ -20,7 +21,7 @@ from services.licenca_unm import licenca_da_config
 
 logger = logging.getLogger("trilan.notificacoes")
 
-TIPOS = ("LICENCA_UNM2000", "BACKUP_FALHOU", "AGENTE_OFFLINE")  # tipos com preferência geral por conta (ConfiguracaoNotificacao)
+TIPOS = ("LICENCA_UNM2000", "BACKUP_FALHOU", "AGENTE_OFFLINE", "DISCO_SERVIDOR")  # tipos com preferência geral por conta (ConfiguracaoNotificacao)
 LIMIAR_LICENCA_DIAS = 10          # a partir de quantos dias antes do vencimento o alerta (e o e-mail diário) começam
 LIMIAR_AGENTE_OFFLINE_MIN = 15    # máquina ativa sem contato por mais que isso = notificação (o status "ao vivo" usa 180s)
 LIMIAR_CAMERA_OFFLINE_MIN = 15    # câmera marcada para notificar, offline por mais que isso = notificação
@@ -29,6 +30,7 @@ LIMIAR_ANTENA_OFFLINE_MIN = 10    # antena marcada para notificar, fora do ar po
 LIMIAR_ANTENA_SEM_DADOS_MIN = 20  # status das antenas mais velho que isso não abre nem fecha alerta
 LIMIAR_OLT_MIN = 10              # ONU offline/sinal crítico por mais que isso entra no alerta da OLT (o agente coleta a cada 5 min)
 LIMIAR_OLT_SEM_DADOS_MIN = 20    # status da OLT mais velho que isso não abre nem fecha alerta
+LIMIAR_DISCO_SEM_DADOS_MIN = 90  # SMART lido há mais que isso (agente lê a cada 30 min) ou máquina sem ping: não abre nem fecha
 
 
 def tipo_ativo(db: Session, conta_id, tipo: str) -> bool:
@@ -722,11 +724,87 @@ def verificar_olts(db: Session, agora: Optional[datetime] = None) -> int:
     return enviados
 
 
+# ─── Discos físicos do servidor (SMART, telemetria do agente >= 1.1.76) ─────────────────────────────
+
+def situacoes_discos(machine: Machine) -> Optional[dict]:
+    """{referencia: (titulo, mensagem)} dos discos físicos da máquina com problema (nivel warn/err, classificado pelo
+    agente em `telemetry.discos_fisicos`). None quando não há leitura (agente antigo, Linux, ainda lendo): aí nada muda."""
+    fisicos = (machine.telemetry or {}).get("discos_fisicos") if isinstance(machine.telemetry, dict) else None
+    if not isinstance(fisicos, dict) or not isinstance(fisicos.get("discos"), list):
+        return None
+    lido_ha = fisicos.get("lido_ha_min")
+    if isinstance(lido_ha, (int, float)) and lido_ha > LIMIAR_DISCO_SEM_DADOS_MIN:
+        return None
+    saida = {}
+    for d in fisicos["discos"]:
+        if not isinstance(d, dict) or d.get("nivel") not in ("warn", "err"):
+            continue
+        modelo = str(d.get("modelo") or "Disco").strip()
+        serial = str(d.get("serial") or "").strip().rstrip(".")
+        referencia = (serial or f"disco-{d.get('id')}")[:120]
+        motivos = "; ".join(str(m) for m in (d.get("motivos") or [])) or "estado fora do normal"
+        gravidade = "crítico" if d.get("nivel") == "err" else "em atenção"
+        ident = f"'{modelo}'" + (f" (série {serial})" if serial else "")
+        saida[referencia] = (
+            f"Disco {gravidade} em '{machine.name}'",
+            f"O disco {ident} do servidor '{machine.name}' está {gravidade}: {motivos}.",
+        )
+    return saida
+
+
+def _enviar_email_disco(db: Session, conta: Conta, titulo: str, mensagem: str, machine_id=None) -> bool:
+    return _enviar_email(db, conta, titulo, mensagem, f"<p>{html.escape(mensagem)}</p>", f"Disco '{titulo}'",
+                         "DISCO_SERVIDOR", machine_id)
+
+
+def verificar_discos_maquina(db: Session, m: Machine, agora: Optional[datetime] = None) -> int:
+    """Abre/atualiza/resolve as notificações DISCO_SERVIDOR de uma máquina (uma por disco, `referencia` = nº de série)
+    e manda o e-mail ao abrir e depois uma vez por dia enquanto continuar. Máquina sem ping recente não muda nada (a
+    queda do agente tem a própria notificação). Retorna quantos e-mails saíram."""
+    agora = agora or datetime.utcnow()
+    abertas = db.query(Notificacao).filter(
+        Notificacao.conta_id == m.conta_id, Notificacao.tipo == "DISCO_SERVIDOR", Notificacao.machine_id == m.id,
+        Notificacao.resolvido_em.is_(None),
+    ).all()
+    if not tipo_ativo(db, m.conta_id, "DISCO_SERVIDOR"):
+        for notif in abertas:
+            notif.resolvido_em = agora
+        return 0
+    if m.last_seen is None or para_utc_naive(m.last_seen) < agora - timedelta(minutes=LIMIAR_DISCO_SEM_DADOS_MIN):
+        return 0
+    situacoes = situacoes_discos(m)
+    if situacoes is None:
+        return 0
+    for notif in abertas:
+        if notif.referencia not in situacoes:
+            notif.resolvido_em = agora
+    enviados = 0
+    for referencia, (titulo, mensagem) in situacoes.items():
+        notif = abrir_ou_atualizar(db, m.conta_id, "DISCO_SERVIDOR", titulo, mensagem, machine_id=m.id,
+                                   referencia=referencia)
+        if notif.ultimo_email_em != agora.date() and m.conta:
+            if _enviar_email_disco(db, m.conta, titulo, mensagem, m.id):
+                notif.ultimo_email_em = agora.date()
+                enviados += 1
+    return enviados
+
+
+def verificar_discos_servidor(db: Session, agora: Optional[datetime] = None) -> int:
+    """Roda `verificar_discos_maquina` em todas as máquinas ativas. Retorna quantos e-mails saíram."""
+    enviados = 0
+    for m in db.query(Machine).filter(Machine.active == True).all():  # noqa: E712
+        try:
+            enviados += verificar_discos_maquina(db, m, agora)
+        except Exception:
+            logger.exception("Falha ao verificar os discos da máquina '%s' (%s)", getattr(m, "name", ""), getattr(m, "id", None))
+    return enviados
+
+
 def verificar_notificacoes(db: Session) -> dict:
     """Roda as verificações (cada uma isolada: uma falhar não impede as outras) e salva. Usada pela tarefa
     de fundo do main.py. Retorna um pequeno resumo para o log."""
     resumo = {"emails_licenca": 0, "emails_personalizadas": 0, "emails_camera_offline": 0, "emails_alarme": 0,
-              "emails_antena": 0, "emails_olt": 0}
+              "emails_antena": 0, "emails_olt": 0, "emails_disco": 0}
     etapas = [
         ("emails_licenca", verificar_licencas_unm2000, "licenças da UNM2000"),
         (None, verificar_backups_falhos, "backups com falha"),
@@ -735,6 +813,7 @@ def verificar_notificacoes(db: Session) -> dict:
         ("emails_alarme", verificar_alarmes, "alarmes"),
         ("emails_olt", verificar_olts, "ONUs das OLTs"),
         ("emails_antena", verificar_antenas, "antenas"),
+        ("emails_disco", verificar_discos_servidor, "discos dos servidores"),
         ("emails_personalizadas", verificar_personalizadas, "notificações personalizadas"),
     ]
     for chave, verificar, descricao in etapas:

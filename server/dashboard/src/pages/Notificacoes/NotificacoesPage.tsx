@@ -38,9 +38,10 @@ const DESCRICAO_TIPO: Record<TipoNotificacao, string> = {
   ANTENA_OFFLINE: "",
   ONU_OFFLINE: "",
   SINAL_OPTICO: "",
+  DISCO_SERVIDOR: "Avisa quando o SMART de um disco físico de um servidor com o agente indica problema (falha prevista, disco não íntegro ou com aviso, temperatura alta, erros não corrigidos ou SSD gasto). Envia um e-mail ao abrir e um por dia enquanto continuar.",
 };
 
-const TIPOS_AUTOMATICOS: TipoNotificacao[] = ["LICENCA_UNM2000", "BACKUP_FALHOU", "AGENTE_OFFLINE"];
+const TIPOS_AUTOMATICOS: TipoNotificacao[] = ["LICENCA_UNM2000", "BACKUP_FALHOU", "AGENTE_OFFLINE", "DISCO_SERVIDOR"];
 
 // Agrupa por máquina mantendo a ordem que o servidor já devolve (máquina, depois equipamento)
 function agruparPorMaquina<T extends { machine_id: string; machine_nome: string }>(itens: T[]) {

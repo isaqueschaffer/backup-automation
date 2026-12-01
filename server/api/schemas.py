@@ -481,7 +481,7 @@ class ComandoAlarmeResultado(BaseModel):
 # ─────────────────────────────────────────────
 # Notificações
 # ─────────────────────────────────────────────
-TipoNotificacao = Literal["LICENCA_UNM2000", "BACKUP_FALHOU", "AGENTE_OFFLINE", "PERSONALIZADA", "CAMERA_OFFLINE", "ALARME", "ANTENA_OFFLINE", "ONU_OFFLINE", "SINAL_OPTICO"]
+TipoNotificacao = Literal["LICENCA_UNM2000", "BACKUP_FALHOU", "AGENTE_OFFLINE", "PERSONALIZADA", "CAMERA_OFFLINE", "ALARME", "ANTENA_OFFLINE", "ONU_OFFLINE", "SINAL_OPTICO", "DISCO_SERVIDOR"]
 ModoNotificacaoPersonalizada = Literal["RECORRENTE", "DATA"]
 
 
@@ -1158,6 +1158,7 @@ class PlanoResponse(BaseModel):
 # Tipos de notificação que saem por e-mail (o usuário escolhe quais recebe)
 TIPOS_EMAIL_NOTIFICACAO = (
     "LICENCA_UNM2000", "CAMERA_OFFLINE", "ALARME", "ANTENA_OFFLINE", "ONU_OFFLINE", "SINAL_OPTICO", "PERSONALIZADA",
+    "DISCO_SERVIDOR",
 )
 
 
