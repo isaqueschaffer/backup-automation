@@ -774,6 +774,11 @@ Todas as rotas de dados abaixo (máquinas, equipamentos, Clientes/Setores, dashb
 | GET | `/api/v1/notificacoes/alarmes` | DEFENSE ativos com as centrais de alarme do último status (conectada, disparo, partições desarmadas) e `notificar` (isolada por conta) |
 | PUT | `/api/v1/notificacoes/alarmes/{nvr_id}/{central_id}` | Liga/desliga a notificação ALARME de uma central (`{"notificar": bool}`; ADMIN da conta ou super admin); já reavalia os alertas do equipamento |
 | GET/POST/PUT/DELETE | `/api/v1/clients/{machine_id}/nvrs` · `/{nvr_id}` | **Legado** (`routers/nvrs.py`): ativo e com JWT **(plataforma)**, oculto do OpenAPI/Swagger (`include_in_schema=False`) e sem chamador no painel nem no agente. Aqui `{machine_id}` é o id da **Máquina**, embora o prefixo seja `/clients` (ADR-007); não colide com nenhuma rota do Cliente |
+| GET | `/api/v1/consultas/visao-geral?cliente=` | Visão geral de um Cliente (id ou nome; nome ambíguo = 409 com as opções): percorre TODAS as máquinas e devolve totais (máquinas online, equipamentos por tipo, câmeras total/online/offline/gravando/sem gravação), a lista de problemas e o resumo de cada máquina e equipamento (`services/consultas.py`; feita para as IAs via MCP) |
+| GET | `/api/v1/consultas/cameras` | Câmeras de todos os gravadores/VMS do escopo numa lista enxuta (sem histórico nem fotos); filtros `cliente`, `machine_id`, `equipamento_id`, `situacao` (`PROBLEMAS` padrão, `OFFLINE`, `SEM_GRAVACAO`, `ONLINE`, `TODAS`), `busca`, `limite` (1 a 5000, padrão 500); os totais contam todas as câmeras do escopo |
+| GET | `/api/v1/consultas/panorama` | Um resumo por Cliente da conta (máquinas, equipamentos por tipo, câmeras e problemas); `somente_com_problemas` |
+| GET | `/api/v1/consultas/buscar?termo=` | Busca por nome/IP em Clientes, máquinas, equipamentos e câmeras (mín. 2 caracteres) |
+| GET | `/api/v1/consultas/tipos-equipamento` | Glossário dos tipos de equipamento e regras de leitura dos dados (quais têm câmeras, OFFLINE × SEM_GRAVACAO) |
 | GET | `/api/health` | Health check |
 
 ### Contrato do Response `GET /api/v1/agent/update-check`

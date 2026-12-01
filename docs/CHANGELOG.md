@@ -9,6 +9,16 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-01] — MCP: consultas consolidadas para as IAs não errarem contagens (câmeras offline por Cliente)
+
+- **Problema**: perguntado "quantas câmeras offline no Navarro?", o ChatGPT respondeu duas vezes "0" ("104 gravadores cadastrados"). Havia câmera offline (canal 44 "4° ANDAR A FUNDO CORREDOR", Digifort do CFTV 03, offline desde 19/11). Causas: (1) ele leu `nvr_count` das máquinas (equipamentos de qualquer tipo) como gravadores; (2) para ver câmeras precisava chamar `list_equipamentos` máquina a máquina, e a resposta (cada câmera com o histórico de gravação dia a dia) passa do limite de 80 mil caracteres do MCP e chegava cortada; (3) as ferramentas principais (`list_customers`, `get_machine`, `list_backups`...) chegavam à IA só com o nome em inglês, sem descrição; (4) as instruções não diziam o que é cada tipo de equipamento nem que um Cliente tem várias máquinas.
+- **Correção**:
+  - Rotas novas, somente leitura, em `routers/consultas.py` + `services/consultas.py` (`/api/v1/consultas/...`): `visao_geral_cliente` (aceita o nome do Cliente; percorre todas as máquinas e devolve totais, problemas e o resumo de cada equipamento: câmeras, ONUs, antenas, centrais de alarme, teste de conexão, telemetria), `consultar_cameras` (lista enxuta de câmeras de todos os gravadores/VMS, filtro por situação, totais por máquina e equipamento, avisos de equipamento sem dados e de máquina offline), `panorama_da_conta` (um resumo por Cliente), `buscar_no_sistema` (nome/IP em Clientes, máquinas, equipamentos e câmeras) e `tipos_de_equipamento` (glossário). Viram ferramentas do MCP sozinhas e aparecem no topo da lista.
+  - `mcp_server/servidor.py`: instruções reescritas (hierarquia; NVR e DIGIFORT são só de câmeras, DEFENSE pode não ter câmeras; `nvr_count` não é gravador; pergunta sobre Cliente = todas as máquinas; preferir as consultas; resposta cortada = dados incompletos, não concluir; dizer o escopo; repetir a consulta em pergunta de acompanhamento). O aviso de resposta cortada ficou explícito ("RESPOSTA CORTADA... INCOMPLETOS").
+  - Docstrings em português nas rotas que não tinham (Clientes, Máquinas, Backups, Conta, contas da plataforma, configurações, auditoria, notificações personalizadas) e nas de equipamentos/câmeras apontando para as consultas. Nenhuma rota mudou de nome (os nomes das ferramentas continuam os mesmos).
+- **Testes**: `server/api/tests/test_consultas.py` (soma das câmeras de todas as máquinas, Defense sem câmeras não é problema, câmera avulsa não soma duas vezes, filtros e limite, máquina offline, panorama, catálogo do MCP com as consultas primeiro); suíte da API: 220 OK, 2 pulados (venv local; inclui um teste com SQLite: nome exato × parcial, nome ambíguo = 409, Cliente de outra conta invisível).
+---
+
 ### [2026-12-01] — MCP: fotos de câmera aparecem no ChatGPT (link temporário e quadro de fotos)
 
 - **Problema**: pelo MCP, o ChatGPT não mostrava as fotos das câmeras (`ver_imagem_camera`, `test_equipamento_rtsp`). As fotos iam só como bloco de imagem do MCP, que o Claude mostra, mas o conector do ChatGPT descarta (a resposta chega vazia e ele diz que a ferramenta não devolveu nada; relatos no fórum da OpenAI).

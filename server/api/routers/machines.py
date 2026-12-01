@@ -83,6 +83,8 @@ def list_machines(
     db: Session = Depends(get_db),
     ctx: Contexto = Depends(get_contexto),
 ):
+    """Lista as máquinas (computadores/Mikrotik com o agente): online, último contato, último backup, versão e
+    telemetria (CPU, RAM, discos). Filtre por customer_id. 'nvr_count' conta equipamentos de QUALQUER tipo."""
     # Carrega equipamentos e cliente em lote para evitar N+1 em machine_to_response
     q = db.query(Machine).options(selectinload(Machine.equipamentos), joinedload(Machine.customer))
     if customer_id is not None:
@@ -100,6 +102,7 @@ def create_machine(
     db: Session = Depends(get_db),
     ctx: Contexto = Depends(get_contexto),
 ):
+    """Cadastra uma máquina nova e devolve a chave de API do agente (mostrada só uma vez)."""
     agenda = montar_agenda(body.agenda_frequencia, body.backup_hour, body.backup_minute,
                            body.agenda_dia_semana, body.agenda_dia_mes)
     queue_order = 0
@@ -144,6 +147,7 @@ def get_machine(
     db: Session = Depends(get_db),
     ctx: Contexto = Depends(get_contexto),
 ):
+    """Uma máquina: online, último contato, último backup, versão do agente e telemetria (CPU, RAM, discos)."""
     return machine_to_response(_get_machine_or_404(machine_id, db, ctx))
 
 
@@ -163,6 +167,7 @@ def update_machine(
     db: Session = Depends(get_db),
     ctx: Contexto = Depends(get_contexto),
 ):
+    """Altera uma máquina (nome, agenda, e-mails, ativo, Cliente)."""
     machine = _get_machine_or_404(machine_id, db, ctx)
     changes = body.model_dump(exclude_none=True)
 
@@ -229,6 +234,7 @@ def delete_machine(
     db: Session = Depends(get_db),
     ctx: Contexto = Depends(get_contexto),
 ):
+    """Exclui uma máquina com os equipamentos dela. Confirme com o usuário antes."""
     machine = _get_machine_or_404(machine_id, db, ctx)
 
     # Guarda os dados necessários antes do commit (o objeto fica inválido após o delete)
@@ -261,6 +267,7 @@ def rotate_api_key(
     db: Session = Depends(get_db),
     ctx: Contexto = Depends(get_contexto),
 ):
+    """Gera uma chave de API nova para o agente da máquina (a antiga para de funcionar). Confirme antes."""
     machine = _get_machine_or_404(machine_id, db, ctx)
     raw_key, key_hash = generate_api_key()
     machine.api_key_hash = key_hash
@@ -315,6 +322,7 @@ def trigger_backup(
     db: Session = Depends(get_db),
     ctx: Contexto = Depends(get_contexto),
 ):
+    """Pede ao agente da máquina um backup agora (vale no próximo contato, ~15 s)."""
     machine = _get_machine_or_404(machine_id, db, ctx)
     machine.backup_requested = True
     machine.backup_equipamentos = None  # botão da máquina: todos os equipamentos, qualquer que seja a agenda
@@ -354,6 +362,7 @@ def get_machine_logs(
     q: Optional[str] = Query(None, max_length=100),
     equipamento: Optional[str] = Query(None, max_length=255),
 ):
+    """Últimos logs enviados pelo agente da máquina (erros de backup, de conexão etc.)."""
     _get_machine_or_404(machine_id, db, ctx)
     query_logs = db.query(AgentLog).filter(AgentLog.machine_id == machine_id)
     if not incluir_pings:

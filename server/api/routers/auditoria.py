@@ -43,6 +43,7 @@ def listar_auditoria(
     db: Session = Depends(get_db),
     ctx: Contexto = Depends(get_contexto),
 ):
+    """Auditoria: quem fez o quê e quando no painel (inclusive ações de IA via MCP), com filtros."""
     _exigir_acesso(ctx)
     consulta = _consulta_base(db, ctx).options(joinedload(AgentLog.machine).joinedload(Machine.customer))
 

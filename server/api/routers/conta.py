@@ -47,6 +47,7 @@ def obter_minha_conta(
     ctx: Contexto = Depends(get_contexto),
     db: Session = Depends(get_db),
 ):
+    """Dados da conta do usuário conectado: plano, validade, limites e uso."""
     if not ctx.conta_id or not ctx.conta:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -80,6 +81,7 @@ def listar_usuarios(
     ctx: Contexto = Depends(exigir_admin_conta),
     db: Session = Depends(get_db),
 ):
+    """Lista os usuários do painel desta conta (papel e máquinas liberadas)."""
     return db.query(Usuario).filter(Usuario.conta_id == ctx.conta_id).order_by(Usuario.nome.asc()).all()
 
 
@@ -89,6 +91,7 @@ def criar_usuario(
     ctx: Contexto = Depends(exigir_admin_conta),
     db: Session = Depends(get_db),
 ):
+    """Cria um usuário do painel nesta conta."""
     if body.papel not in ("ADMIN", "VISUALIZADOR", "LEITURA"):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Papel inválido.")
 
@@ -120,6 +123,7 @@ def atualizar_usuario(
     ctx: Contexto = Depends(exigir_admin_conta),
     db: Session = Depends(get_db),
 ):
+    """Altera um usuário do painel (papel, nome, máquinas liberadas, ativo)."""
     usuario = db.query(Usuario).filter(Usuario.id == id, Usuario.conta_id == ctx.conta_id).first()
     if not usuario:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Usuário não encontrado.")

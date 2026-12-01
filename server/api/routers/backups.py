@@ -48,6 +48,8 @@ def list_backups(
     db: Session = Depends(get_db),
     ctx: Contexto = Depends(get_contexto),
 ):
+    """Histórico de backups (um registro por envio de máquina): status OK/PARTIAL/ERROR, data, tamanho e
+    resultado por equipamento. Filtre por máquina/Cliente."""
     q = db.query(Backup).options(_with_machine())
 
     if machine_id:
@@ -90,6 +92,7 @@ def list_backups(
 
 @router.get("/{backup_id}", response_model=BackupResponse)
 def get_backup(backup_id: UUID, db: Session = Depends(get_db), ctx: Contexto = Depends(get_contexto)):
+    """Detalhes de um backup: resultado de cada equipamento e mensagens de erro."""
     b = db.query(Backup).options(_with_machine()).filter(Backup.id == backup_id).first()
     if not b or (ctx.conta_id is not None and (not b.machine or b.machine.conta_id != ctx.conta_id)) \
             or not maquina_permitida(ctx, b.machine_id):

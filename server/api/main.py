@@ -13,7 +13,7 @@ from auth import Contexto, get_contexto
 from services.escopo import filtrar_maquinas, filtrar_por_conta
 from services.agenda import inicio_do_dia_brasilia_utc, maquina_online, sem_backup_desde_o_agendado
 from config import settings
-from routers import auth_router, machines, customers, nvrs, backups, agent, settings_router, equipamentos, dashboards, public_dashboard, storage_admin, contas_admin, conta, notificacoes, auditoria
+from routers import auth_router, machines, customers, nvrs, backups, agent, settings_router, equipamentos, dashboards, public_dashboard, storage_admin, contas_admin, conta, notificacoes, auditoria, consultas
 from routers.agent_update import agent_router as update_agent_router, admin_router as update_admin_router
 
 # ─── Create tables on startup ──────────────────────────────────────────────
@@ -406,6 +406,7 @@ openapi_tags = [
     {"name": "agent", "description": "Comunicação e heartbeat com os Agentes Windows"},
     {"name": "settings", "description": "Configurações do sistema (SMTP, retenção)"},
     {"name": "Armazenamento", "description": "Operações administrativas sobre o armazenamento de backups"},
+    {"name": "Consultas", "description": "Consultas consolidadas e enxutas (somente leitura), feitas para as IAs via MCP"},
 ]
 
 # ─── App ───────────────────────────────────────────────────────────────────
@@ -446,6 +447,7 @@ app.include_router(update_admin_router)   # OTA: /api/v1/admin/agent-version
 app.include_router(storage_admin.router)  # Armazenamento admin: /api/v1/admin/storage
 app.include_router(notificacoes.router)   # Notificações: /api/v1/notificacoes
 app.include_router(auditoria.router)      # Auditoria: /api/v1/auditoria
+app.include_router(consultas.router)      # Consultas consolidadas (IA/MCP): /api/v1/consultas
 
 # MCP: IA (Claude, ChatGPT, Gemini) usando o sistema em nome de um administrador. /mcp, OAuth e /api/v1/mcp/tokens
 from mcp_server import oauth as mcp_oauth, servidor as mcp_servidor  # noqa: E402

@@ -19,6 +19,7 @@ ALLOWED_KEYS = {"smtp_server", "smtp_port", "smtp_email", "smtp_password", "rete
 
 @router.get("", response_model=SettingsResponse, dependencies=[Depends(verify_admin_token)])
 def get_settings(db: Session = Depends(get_db)):
+    """Configurações do sistema (SMTP, retenção dos backups)."""
     rows = {r.key: r.value for r in db.query(Setting).all()}
     return SettingsResponse(
         smtp_server=rows.get("smtp_server"),
@@ -30,6 +31,7 @@ def get_settings(db: Session = Depends(get_db)):
 
 @router.put("", response_model=SettingsResponse, dependencies=[Depends(verify_admin_token)])
 def update_settings(body: Dict[str, str], db: Session = Depends(get_db)):
+    """Altera as configurações do sistema (SMTP, retenção)."""
     nova_senha_admin = body.get(CHAVE_SENHA_ADMIN)
     if nova_senha_admin:
         if senhas.eh_hash_bcrypt(nova_senha_admin):

@@ -43,6 +43,7 @@ def listar_planos(
     ctx: Contexto = Depends(exigir_super_admin),
     db: Session = Depends(get_db),
 ):
+    """Só administrador da plataforma: lista os planos (limites de máquinas, equipamentos e usuários)."""
     return db.query(Plano).order_by(Plano.duracao_dias.asc()).all()
 
 
@@ -52,6 +53,7 @@ def criar_plano(
     ctx: Contexto = Depends(exigir_super_admin),
     db: Session = Depends(get_db),
 ):
+    """Só administrador da plataforma: cria um plano."""
     ja_existe = db.query(Plano).filter(func.lower(Plano.nome) == body.nome.lower()).first()
     if ja_existe:
         raise HTTPException(
@@ -72,6 +74,7 @@ def atualizar_plano(
     ctx: Contexto = Depends(exigir_super_admin),
     db: Session = Depends(get_db),
 ):
+    """Só administrador da plataforma: altera um plano."""
     plano = db.query(Plano).filter(Plano.id == id).first()
     if not plano:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Plano não encontrado.")
@@ -107,6 +110,8 @@ def listar_contas(
     ctx: Contexto = Depends(exigir_super_admin),
     db: Session = Depends(get_db),
 ):
+    """Só administrador da plataforma: lista as contas (integradores e clientes finais) com plano, validade e
+    uso. Use o id em contexto_conta_id para agir numa conta."""
     plataforma_id = obter_conta_plataforma_id(db)
     contagens = contagens_por_conta(db)
     contas = db.query(Conta).order_by(Conta.nome.asc()).all()
@@ -138,6 +143,7 @@ def criar_conta(
     ctx: Contexto = Depends(exigir_super_admin),
     db: Session = Depends(get_db),
 ):
+    """Só administrador da plataforma: cria uma conta."""
     plano = db.query(Plano).filter(Plano.id == body.plano_id, Plano.ativo == True).first()
     if not plano:
         raise HTTPException(
@@ -190,6 +196,7 @@ def obter_conta(
     ctx: Contexto = Depends(exigir_super_admin),
     db: Session = Depends(get_db),
 ):
+    """Só administrador da plataforma: detalhes de uma conta."""
     conta = db.query(Conta).filter(Conta.id == id).first()
     if not conta:
         raise HTTPException(
@@ -207,6 +214,7 @@ def atualizar_conta(
     ctx: Contexto = Depends(exigir_super_admin),
     db: Session = Depends(get_db),
 ):
+    """Só administrador da plataforma: altera uma conta."""
     conta = db.query(Conta).filter(Conta.id == id).first()
     if not conta:
         raise HTTPException(
@@ -254,6 +262,7 @@ def renovar_plano_conta(
     ctx: Contexto = Depends(exigir_super_admin),
     db: Session = Depends(get_db),
 ):
+    """Só administrador da plataforma: renova a validade do plano de uma conta."""
     conta = db.query(Conta).filter(Conta.id == id).first()
     if not conta:
         raise HTTPException(
@@ -287,6 +296,7 @@ def suspender_conta(
     ctx: Contexto = Depends(exigir_super_admin),
     db: Session = Depends(get_db),
 ):
+    """Só administrador da plataforma: suspende uma conta (ela fica somente leitura)."""
     conta = db.query(Conta).filter(Conta.id == id).first()
     if not conta:
         raise HTTPException(
@@ -313,6 +323,7 @@ def reativar_conta(
     ctx: Contexto = Depends(exigir_super_admin),
     db: Session = Depends(get_db),
 ):
+    """Só administrador da plataforma: reativa uma conta suspensa."""
     conta = db.query(Conta).filter(Conta.id == id).first()
     if not conta:
         raise HTTPException(
@@ -342,6 +353,7 @@ def mover_cliente_de_conta(
     ctx: Contexto = Depends(exigir_super_admin),
     db: Session = Depends(get_db),
 ):
+    """Só administrador da plataforma: move um Cliente (com as máquinas) para outra conta."""
     customer = db.query(Customer).filter(Customer.id == customer_id).first()
     if not customer:
         raise HTTPException(
@@ -377,6 +389,7 @@ def listar_super_admins(
     ctx: Contexto = Depends(exigir_super_admin),
     db: Session = Depends(get_db),
 ):
+    """Só administrador da plataforma: lista os administradores da plataforma."""
     return db.query(Usuario).filter(Usuario.papel == "SUPER_ADMIN").order_by(Usuario.nome.asc()).all()
 
 
@@ -386,6 +399,7 @@ def criar_super_admin(
     ctx: Contexto = Depends(exigir_super_admin),
     db: Session = Depends(get_db),
 ):
+    """Só administrador da plataforma: cria um administrador da plataforma."""
     email = body.email.strip().lower()
     if db.query(Usuario.id).filter(Usuario.email == email).first():
         raise HTTPException(
@@ -414,6 +428,7 @@ def atualizar_super_admin(
     ctx: Contexto = Depends(exigir_super_admin),
     db: Session = Depends(get_db),
 ):
+    """Só administrador da plataforma: altera um administrador da plataforma."""
     usuario = db.query(Usuario).filter(Usuario.id == id, Usuario.papel == "SUPER_ADMIN").first()
     if not usuario:
         raise HTTPException(

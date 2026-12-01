@@ -26,7 +26,8 @@ _DEPS_CONTEXTO = {
 }
 _DEPS_SUPER = {_auth.exigir_super_admin, _auth.verify_admin_token}
 
-_PREFIXOS_FORA = ("/api/v1/auth", "/api/v1/mcp", "/api/v1/public", "/api/v1/agent")
+PREFIXO_CONSULTAS = "/api/v1/consultas"
+_PREFIXOS_FORA =("/api/v1/auth", "/api/v1/mcp", "/api/v1/public", "/api/v1/agent")
 
 _ROTULO_TAG = {
     "clients": "Clientes/Setores",
@@ -206,6 +207,8 @@ def montar_catalogo(app) -> List[Ferramenta]:
             f.leitura = metodo == "GET"
             f.destrutiva = not f.leitura and _destrutiva(metodo, caminho, rota.name)
             saida.append(f)
+    # As consultas consolidadas vão primeiro: são o ponto de partida das perguntas (ver INSTRUCOES do servidor)
+    saida.sort(key=lambda f: not f.caminho.startswith(PREFIXO_CONSULTAS))
     return saida
 
 

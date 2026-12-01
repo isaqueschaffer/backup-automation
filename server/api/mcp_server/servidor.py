@@ -36,13 +36,39 @@ SEM_IMAGENS = {"get_nvr_cameras"}
 # Chamadas simultâneas das IAs (os apps disparam várias em paralelo; o pool do banco tem 15 conexões)
 _limite_chamadas = asyncio.Semaphore(3)
 
-INSTRUCOES = """Trilan Backups: sistema que faz backup automático da configuração de equipamentos (NVRs, câmeras, OLTs,
-Mikrotik, centrais de alarme, antenas, DIGIFORT...) e monitora o estado deles.
-Hierarquia: Conta (integrador ou cliente final) > Cliente/Setor > Máquina (computador com o agente instalado) >
-Equipamento. Os backups e os testes são feitos pelo agente da máquina.
+INSTRUCOES = """Trilan Backups: sistema que faz backup automático da configuração de equipamentos (gravadores de câmeras,
+OLTs, Mikrotik, centrais de alarme, antenas...) e monitora o estado deles (câmeras online/offline e gravando, ONUs,
+antenas, alarmes, saúde das máquinas).
+
+HIERARQUIA: Conta (integrador ou cliente final) > Cliente/Setor (ex.: "Navarro") > Máquina (computador ou Mikrotik
+com o agente instalado; um Cliente costuma ter VÁRIAS) > Equipamento > Câmera. Os backups, os testes e a leitura do
+status são feitos pelo agente de cada máquina.
+
+TIPOS DE EQUIPAMENTO (campo "tipo"):
+- NVR (gravador NVR/DVR) e DIGIFORT (software VMS): exclusivamente de câmeras; sempre têm câmeras.
+- DEFENSE (Intelbras Defense IA): visualização de câmeras e/ou centrais de alarme; PODE NÃO TER câmeras.
+- HIKCENTRAL (VMS Hikvision): pode ter câmeras. CAMERA: câmera avulsa; o status dela vem do gravador da máquina.
+- OLT/ONU (fibra), MIKROTIK (roteador), PABX (telefonia), ANTENA (rádios Wi-Fi): não têm câmeras.
+ATENÇÃO: "nvr_count" nas máquinas e Clientes conta equipamentos de QUALQUER tipo, não gravadores nem câmeras.
+Câmera OFFLINE = sem comunicação; SEM_GRAVACAO = online, mas sem gravar no período.
+
+REGRAS PARA NÃO ERRAR:
+1. Pergunta sobre um Cliente: considere TODAS as máquinas e TODOS os equipamentos dele, nunca só uma parte.
+   Use visao_geral_cliente (aceita o nome, ex.: cliente="Navarro"): uma chamada já percorre tudo e traz totais e
+   problemas. Para câmeras (quantas/quais offline, sem gravação, onde está a câmera X) use consultar_cameras.
+   Para a conta inteira ("como estão os clientes?") use panorama_da_conta. Para achar ids por nome, buscar_no_sistema.
+2. Prefira essas consultas (categoria Consultas) às rotas de listagem crua: list_equipamentos e get_nvr_cameras
+   trazem o histórico de cada câmera e podem passar do limite e chegar CORTADAS.
+3. Se uma resposta vier com "[RESPOSTA CORTADA" ou com erro, os dados estão INCOMPLETOS: não conte nem conclua a
+   partir dela; use uma consulta consolidada ou filtros. Nunca diga "0" ou "nenhum" sem ter consultado tudo.
+4. Ao responder, diga o escopo (ex.: "5 máquinas, 3 gravadores, 210 câmeras") e liste os itens com problema
+   (máquina > equipamento > câmera, e há quanto tempo). Se alguma máquina estiver offline, avise que os dados dela
+   podem estar desatualizados.
+5. Pergunta de acompanhamento ("e agora?", repetir a pergunta): consulte de novo; não repita a resposta anterior.
+
 Você age em nome do usuário conectado, com as mesmas permissões dele no painel; tudo o que alterar fica na
 Auditoria como "<e-mail> (IA via MCP)". Antes de excluir algo ou de agir em todas as máquinas, confirme com o
-usuário. Para achar ids, liste primeiro (clientes, máquinas, equipamentos).
+usuário. Todas as rotas do painel estão disponíveis como ferramentas (a descrição de cada uma traz a rota).
 Imagens de câmera chegam como imagem anexada e/ou num quadro de fotos, sempre com um link temporário (não como
 texto): foto ao vivo com test_equipamento_rtsp; foto salva (referência ou da noite) de um canal com
 ver_imagem_camera (get_nvr_cameras lista os canais sem as fotos). Mostre a imagem ao usuário no chat; se o app não
@@ -118,7 +144,10 @@ def _texto_resultado(resp: executor.Resposta, base: str = "", chatgpt: bool = Fa
             except Exception:
                 pass
         if len(texto) > LIMITE_TEXTO:
-            texto = texto[:LIMITE_TEXTO] + f"\n\n[Resposta cortada: {len(texto)} caracteres. Use filtros ou paginação.]"
+            texto = texto[:LIMITE_TEXTO] + (
+                f"\n\n[RESPOSTA CORTADA: só vieram {LIMITE_TEXTO} de {len(texto)} caracteres. Os dados acima estão "
+                "INCOMPLETOS: não conte nem conclua nada a partir deles. Use uma consulta consolidada "
+                "(visao_geral_cliente, consultar_cameras, panorama_da_conta) ou filtros.]")
         if aviso:
             texto += "\n\n" + aviso
         resultado = {"content": [{"type": "text", "text": texto}, *blocos]}

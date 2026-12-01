@@ -333,6 +333,7 @@ def criar_personalizada(
     db: Session = Depends(get_db),
     ctx: Contexto = Depends(exigir_admin_conta),
 ):
+    """Cria uma notificação personalizada (regra de alerta por e-mail)."""
     definicao = NotificacaoPersonalizada(conta_id=ctx.conta_id, **body.model_dump())
     db.add(definicao)
     db.commit()
@@ -347,6 +348,7 @@ def atualizar_personalizada(
     db: Session = Depends(get_db),
     ctx: Contexto = Depends(exigir_admin_conta),
 ):
+    """Altera uma notificação personalizada."""
     definicao = _obter_personalizada(db, ctx, id)
     for campo, valor in body.model_dump().items():
         setattr(definicao, campo, valor)
@@ -361,6 +363,7 @@ def apagar_personalizada(
     db: Session = Depends(get_db),
     ctx: Contexto = Depends(exigir_admin_conta),
 ):
+    """Apaga uma notificação personalizada."""
     definicao = _obter_personalizada(db, ctx, id)
     # fecha o alerta aberto vinculado (se houver) antes de apagar a definição; o histórico já resolvido fica
     # (definicao_id vira NULL pelo ON DELETE SET NULL do banco)

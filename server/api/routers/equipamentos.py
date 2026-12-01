@@ -95,7 +95,9 @@ def list_equipamentos(
     db: Session = Depends(get_db),
     ctx: Contexto = Depends(get_contexto),
 ):
-    """Lista todos os equipamentos de uma máquina, com filtro opcional por tipo."""
+    """Lista os equipamentos de UMA máquina com a configuração e o status bruto (cada câmera com o histórico de
+    gravação dia a dia): a resposta é grande e pode chegar cortada. Para contar câmeras ou ver problemas de um
+    Cliente inteiro, use visao_geral_cliente ou consultar_cameras. Filtro opcional por tipo."""
     _get_machine_or_404(machine_id, db, ctx)
     q = db.query(NVR).filter(NVR.machine_id == machine_id)
     if tipo:
@@ -747,7 +749,8 @@ def get_nvr_cameras(
     db: Session = Depends(get_db),
     ctx: Contexto = Depends(get_contexto),
 ):
-    """Retorna todas as câmeras de um NVR específico (com suas imagens).
+    """Câmeras de UM equipamento: Galeria (nome, canal, RTSP, se tem foto) junto com o status do agente (online,
+    gravação). Para contar ou listar câmeras de um Cliente inteiro ou de várias máquinas, use consultar_cameras.
     incluir_imagens=false (usado pelo MCP): não carrega as fotos (dezenas de MB num NVR grande); no lugar vem um
     aviso quando a câmera tem foto. A foto de um canal sai em GET .../cameras/{canal}/imagem."""
     _get_machine_or_404(machine_id, db, ctx)

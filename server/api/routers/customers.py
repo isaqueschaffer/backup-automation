@@ -153,6 +153,9 @@ def _to_response(customer: Customer, db: Session, commit: bool = True, ctx: Opti
 
 @router.get("", response_model=List[CustomerResponse])
 def list_customers(db: Session = Depends(get_db), ctx: Contexto = Depends(get_contexto)):
+    """Lista os Clientes/Setores da conta com as máquinas de cada um (online, último backup, telemetria).
+    Atenção: 'nvr_count' de cada máquina conta equipamentos de QUALQUER tipo, não gravadores. Para o estado de
+    um Cliente (câmeras, problemas) use visao_geral_cliente."""
     customers = filtrar_por_conta(_load_customers_query(db), Customer.conta_id, ctx).order_by(Customer.name).all()
     if ctx.maquinas_permitidas is not None:
         customers = [c for c in customers if maquinas_visiveis(ctx, c.machines)]
@@ -165,6 +168,7 @@ def list_customers(db: Session = Depends(get_db), ctx: Contexto = Depends(get_co
 
 @router.post("", response_model=CustomerResponse, status_code=status.HTTP_201_CREATED)
 def create_customer(body: CustomerCreate, db: Session = Depends(get_db), ctx: Contexto = Depends(get_contexto)):
+    """Cria um Cliente/Setor (agenda do backup e e-mails do relatório)."""
     encrypted_pw = crypto_encrypt(body.zip_password) if body.zip_password else None
     customer = Customer(
         conta_id=conta_para_criacao(db, ctx),
@@ -184,12 +188,15 @@ def create_customer(body: CustomerCreate, db: Session = Depends(get_db), ctx: Co
 
 @router.get("/{customer_id}", response_model=CustomerResponse)
 def get_customer(customer_id: UUID, db: Session = Depends(get_db), ctx: Contexto = Depends(get_contexto)):
+    """Um Cliente com as máquinas dele (online, último backup, telemetria). Não traz câmeras nem equipamentos:
+    para isso use visao_geral_cliente."""
     customer = obter_cliente(db, ctx, customer_id, _load_customers_query(db))
     return _to_response(customer, db, ctx=ctx)
 
 
 @router.put("/{customer_id}", response_model=CustomerResponse)
 def update_customer(customer_id: UUID, body: CustomerUpdate, db: Session = Depends(get_db), ctx: Contexto = Depends(get_contexto)):
+    """Altera um Cliente (nome, agenda do backup, e-mails, senha do ZIP)."""
     customer = _get_customer_or_404(customer_id, db, ctx)
 
     name_changed = body.name is not None and body.name.strip() != customer.name
@@ -240,6 +247,7 @@ def update_customer(customer_id: UUID, body: CustomerUpdate, db: Session = Depen
 
 @router.delete("/{customer_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_customer(customer_id: UUID, db: Session = Depends(get_db), ctx: Contexto = Depends(get_contexto)):
+    """Exclui um Cliente (as máquinas ficam sem Cliente). Confirme com o usuário antes."""
     customer = _get_customer_or_404(customer_id, db, ctx)
     machines = list(customer.machines)
 
