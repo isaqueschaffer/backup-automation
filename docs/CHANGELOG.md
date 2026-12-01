@@ -9,6 +9,14 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-01] — MCP: fotos de câmera aparecem no ChatGPT (link temporário e quadro de fotos)
+
+- **Problema**: pelo MCP, o ChatGPT não mostrava as fotos das câmeras (`ver_imagem_camera`, `test_equipamento_rtsp`). As fotos iam só como bloco de imagem do MCP, que o Claude mostra, mas o conector do ChatGPT descarta (a resposta chega vazia e ele diz que a ferramenta não devolveu nada; relatos no fórum da OpenAI).
+- **Correção** (`server/api/mcp_server/imagens.py`, `servidor.py`): cada foto agora ganha um **link temporário** `GET /mcp/imagem/<token>` (token aleatório, sem login, vale 30 min, só na memória do processo, teto de 40 MB; vale com 1 worker uvicorn, como o resto) citado no texto da resposta, e as ferramentas de foto apontam para um **quadro de fotos** (recurso `ui://trilan/fotos-camera.html`, padrão MCP Apps e ChatGPT Apps: `_meta.ui.resourceUri` e `openai/outputTemplate`; CSP libera só o endereço da API) que desenha as fotos a partir de `structuredContent.imagens`. O servidor agora responde `resources/list` e `resources/read`. Quando o pedido vem do ChatGPT (User-Agent com `openai`), não manda o bloco de imagem (só link e quadro); para os outros apps continua mandando. O log do MCP passou a registrar o User-Agent, para conferir a detecção.
+- **Testes**: `server/api/tests/test_mcp.py` (link, ChatGPT sem bloco de imagem, recurso do quadro); suíte da API: 211 OK (venv local).
+
+---
+
 ### [2026-11-30] — Agente 1.1.75: agenda do backup diária, semanal ou mensal no Cliente, na Máquina e no Equipamento
 
 - **Pedido do usuário**: o horário do backup era só da máquina/Cliente e sempre diário; alguns equipamentos fazem backup mensal e outros semanal. Queria a agenda também por equipamento, "de forma profissional", com diária, semanal (dia da semana + hora) e mensal (dia + hora).

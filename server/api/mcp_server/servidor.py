@@ -43,8 +43,10 @@ Equipamento. Os backups e os testes são feitos pelo agente da máquina.
 Você age em nome do usuário conectado, com as mesmas permissões dele no painel; tudo o que alterar fica na
 Auditoria como "<e-mail> (IA via MCP)". Antes de excluir algo ou de agir em todas as máquinas, confirme com o
 usuário. Para achar ids, liste primeiro (clientes, máquinas, equipamentos).
-Imagens de câmera chegam como imagem anexada (não como texto): foto ao vivo com test_equipamento_rtsp; foto salva
-(referência ou da noite) de um canal com ver_imagem_camera (get_nvr_cameras lista os canais sem as fotos). Mostre a imagem ao usuário no chat."""
+Imagens de câmera chegam como imagem anexada e/ou num quadro de fotos, sempre com um link temporário (não como
+texto): foto ao vivo com test_equipamento_rtsp; foto salva (referência ou da noite) de um canal com
+ver_imagem_camera (get_nvr_cameras lista os canais sem as fotos). Mostre a imagem ao usuário no chat; se o app não
+exibir a imagem, passe o link como link clicável em Markdown."""
 
 router = APIRouter(tags=["MCP"])
 tokens_router = APIRouter(prefix="/api/v1/mcp", tags=["MCP"])
@@ -83,7 +85,7 @@ def _autenticar(bruto: str):
         return SimpleNamespace(id=u.id, email=u.email, papel=u.papel, token_versao=u.token_versao)
 
 
-def _texto_resultado(resp: executor.Resposta) -> dict:
+def _texto_resultado(resp: executor.Resposta, base: str = "", chatgpt: bool = False) -> dict:
     if resp.status >= 400:
         try:
             detalhe = json.loads(resp.corpo).get("detail")
@@ -99,16 +101,19 @@ def _texto_resultado(resp: executor.Resposta) -> dict:
             f"Resposta grande demais ({len(resp.corpo) // (1024 * 1024)} MB). Use filtros, paginação ou uma "
             "ferramenta mais específica (ex.: ver_imagem_camera para a foto de um canal).")}], "isError": True}
     if resp.tipo.startswith("image/") and len(resp.corpo) <= LIMITE_IMAGEM:
-        return {"content": [{"type": "image", "mimeType": resp.tipo, "data": base64.b64encode(resp.corpo).decode()}]}
+        achadas = [{"mime": resp.tipo, "b64": base64.b64encode(resp.corpo).decode(), "rotulo": "imagem"}]
+        blocos, aviso, widget = imagens.anexar(achadas, base, blocos_imagem=not chatgpt)
+        return {"content": [{"type": "text", "text": aviso}, *blocos], "structuredContent": {"imagens": widget}}
     if resp.tipo == "application/json" or resp.tipo.startswith("text/"):
         texto = resp.corpo.decode(errors="replace")
         blocos: list = []
+        widget: list = []
         aviso = ""
         if resp.tipo == "application/json":
             try:
-                # fotos em base64 saem do JSON e vão como imagem (como texto, os apps cortam a resposta)
+                # fotos em base64 saem do JSON e vão como imagem/link (como texto, os apps cortam a resposta)
                 dados, achadas = imagens.separar(json.loads(texto))
-                blocos, aviso = imagens.anexar(achadas)
+                blocos, aviso, widget = imagens.anexar(achadas, base, blocos_imagem=not chatgpt)
                 texto = json.dumps(dados, ensure_ascii=False, default=str)
             except Exception:
                 pass
@@ -116,7 +121,10 @@ def _texto_resultado(resp: executor.Resposta) -> dict:
             texto = texto[:LIMITE_TEXTO] + f"\n\n[Resposta cortada: {len(texto)} caracteres. Use filtros ou paginação.]"
         if aviso:
             texto += "\n\n" + aviso
-        return {"content": [{"type": "text", "text": texto}, *blocos]}
+        resultado = {"content": [{"type": "text", "text": texto}, *blocos]}
+        if widget:
+            resultado["structuredContent"] = {"imagens": widget}
+        return resultado
     nome = resp.headers.get("content-disposition", "")
     return {"content": [{"type": "text", "text": (
         f"A rota devolveu um arquivo ({resp.tipo or 'binário'}, {len(resp.corpo)} bytes) {nome}. "
@@ -132,6 +140,7 @@ async def _tratar(msg: Any, request: Request, usuario: Usuario) -> Optional[dict
     notificacao = "id" not in msg
     params = msg.get("params") or {}
     super_admin = usuario.papel == "SUPER_ADMIN"
+    chatgpt = imagens.eh_chatgpt(request.headers.get("user-agent", ""))
 
     if notificacao:
         return None
@@ -140,17 +149,29 @@ async def _tratar(msg: Any, request: Request, usuario: Usuario) -> Optional[dict
         versao = pedida if pedida in VERSOES else VERSOES[0]
         return _ok(id_, {
             "protocolVersion": versao,
-            "capabilities": {"tools": {"listChanged": False}},
+            "capabilities": {"tools": {"listChanged": False}, "resources": {"listChanged": False}},
             "serverInfo": {"name": "trilan-backups", "title": "Trilan Backups", "version": "1.0.0"},
             "instructions": INSTRUCOES,
         })
     if metodo == "ping":
         return _ok(id_, {})
     if metodo == "tools/list":
-        ferramentas = [f.para_mcp(super_admin) for f in catalogo(request.app) if super_admin or not f.so_super]
+        ferramentas = []
+        for f in catalogo(request.app):
+            if super_admin or not f.so_super:
+                item = f.para_mcp(super_admin)
+                if f.nome in imagens.FERRAMENTAS_WIDGET:
+                    item["_meta"] = imagens.meta_ferramenta()  # quadro de fotos (MCP Apps / ChatGPT)
+                ferramentas.append(item)
         return _ok(id_, {"tools": ferramentas})
-    if metodo in ("resources/list", "resources/templates/list", "prompts/list"):
-        chave = {"resources/list": "resources", "resources/templates/list": "resourceTemplates"}.get(metodo, "prompts")
+    if metodo == "resources/list":
+        return _ok(id_, {"resources": [imagens.recurso_lista()]})
+    if metodo == "resources/read":
+        if params.get("uri") != imagens.WIDGET_URI:
+            return _erro(id_, -32002, f"Recurso não encontrado: {params.get('uri')}")
+        return _ok(id_, {"contents": [imagens.recurso_widget(base_url(request), openai=chatgpt)]})
+    if metodo in ("resources/templates/list", "prompts/list"):
+        chave = "resourceTemplates" if metodo == "resources/templates/list" else "prompts"
         return _ok(id_, {chave: []})
     if metodo == "logging/setLevel":
         return _ok(id_, {})
@@ -167,11 +188,12 @@ async def _tratar(msg: Any, request: Request, usuario: Usuario) -> Optional[dict
             conta_id = None
         if f.nome in SEM_IMAGENS:
             query["incluir_imagens"] = False  # listas de câmeras: as fotos (dezenas de MB) não passam pela IA
-        logger.info("MCP %s %s %s (%s)", usuario.email, f.metodo, caminho, f.nome)
+        logger.info("MCP %s %s %s (%s) [%s]", usuario.email, f.metodo, caminho, f.nome,
+                    request.headers.get("user-agent", "")[:80])
         async with _limite_chamadas:
             resp = await executor.chamar(request.app, usuario, f.metodo, caminho, query, corpo, conta_id,
                                          ip=ip_do_cliente(request))
-        return _ok(id_, _texto_resultado(resp))
+        return _ok(id_, _texto_resultado(resp, base_url(request), chatgpt))
     return _erro(id_, -32601, f"Método não suportado: {metodo}")
 
 
@@ -196,6 +218,19 @@ async def mcp(request: Request):
     if resposta is None:
         return Response(status_code=202)
     return JSONResponse(resposta)
+
+
+@router.get("/mcp/imagem/{token}", include_in_schema=False)
+def imagem_temporaria(token: str):
+    """Foto de câmera devolvida a uma IA pelo MCP. Sem login: o token é aleatório e vence em 30 min."""
+    achada = imagens.obter(token)
+    if not achada:
+        return Response("Link vencido ou inválido. Peça a foto de novo à IA.", status_code=404,
+                        media_type="text/plain; charset=utf-8")
+    mime, dados = achada
+    return Response(dados, media_type=mime, headers={
+        "Cache-Control": "private, max-age=1800", "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer", "Access-Control-Allow-Origin": "*"})
 
 
 @router.get("/mcp", include_in_schema=False)

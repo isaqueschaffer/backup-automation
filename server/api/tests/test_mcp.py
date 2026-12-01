@@ -72,8 +72,9 @@ def test_imagem_sai_do_json_e_vai_como_imagem():
     foto = _jpeg_b64()
     dados, achadas = imagens.separar({"success": True, "image_base64": foto, "error_message": None})
     assert dados["image_base64"] == "[IMAGEM 1]" and len(achadas) == 1 and achadas[0]["mime"] == "image/jpeg"
-    blocos, aviso = imagens.anexar(achadas)
+    blocos, aviso, widget = imagens.anexar(achadas)
     assert blocos == [{"type": "image", "mimeType": "image/jpeg", "data": foto}] and "anexada" in aviso
+    assert widget[0]["url"] == ""
     # data URL e texto comum não são confundidos
     _, a2 = imagens.separar({"perfect_image_base64": "data:image/png;base64," + _jpeg_b64(1000), "nome": "x" * 600})
     assert len(a2) == 1 and a2[0]["mime"] == "image/jpeg"
@@ -85,5 +86,29 @@ def test_galeria_grande_nao_anexa_tudo():
     cams = [{"canal": i, "nome": f"CAM {i}", "night_image_base64": _jpeg_b64(1000), "perfect_image_base64": None}
             for i in range(1, 11)]
     _, achadas = imagens.separar(cams)
-    blocos, aviso = imagens.anexar(achadas)
-    assert len(blocos) == imagens.MAX_IMAGENS and "ver_imagem_camera" in aviso
+    blocos, aviso, widget = imagens.anexar(achadas)
+    assert len(blocos) == imagens.MAX_IMAGENS == len(widget) and "ver_imagem_camera" in aviso
+
+
+def test_chatgpt_recebe_link_sem_bloco_de_imagem():
+    from mcp_server import imagens
+
+    foto = _jpeg_b64(2000)
+    _, achadas = imagens.separar({"canal": 3, "nome": "Portao", "night_image_base64": foto})
+    blocos, aviso, widget = imagens.anexar(achadas, "https://api.x", blocos_imagem=False)
+    assert blocos == [] and len(widget) == 1 and widget[0]["rotulo"] == "Portao — canal 3 (noite)"
+    url = widget[0]["url"]
+    assert url.startswith("https://api.x/mcp/imagem/") and url in aviso
+    mime, dados = imagens.obter(url.rsplit("/", 1)[1])
+    assert mime == "image/jpeg" and dados[:2] == bytes([0xFF, 0xD8])
+    assert imagens.obter("nao-existe") is None
+    assert imagens.eh_chatgpt("openai-mcp/1.0.0") and not imagens.eh_chatgpt("claude-user")
+
+
+def test_widget_e_meta():
+    from mcp_server import imagens
+
+    r = imagens.recurso_widget("https://api.x", openai=True)
+    assert r["mimeType"] == "text/html+skybridge" and r["_meta"]["openai/widgetCSP"]["resource_domains"] == ["https://api.x"]
+    assert imagens.recurso_widget("https://api.x")["mimeType"] == "text/html;profile=mcp-app"
+    assert imagens.meta_ferramenta()["ui"]["resourceUri"] == imagens.WIDGET_URI
