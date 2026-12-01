@@ -28,7 +28,9 @@ export default function CampoBusca({
         />
         <input
           className="form-input"
-          type="search"
+          type="text"
+          role="searchbox"
+          inputMode="search"
           value={valor}
           autoFocus={autoFocus}
           placeholder={placeholder}
