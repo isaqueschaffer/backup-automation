@@ -401,6 +401,14 @@ A tabela nasce por `Base.metadata.create_all` (`main.py`), sem migração inline
 | active | BOOLEAN | bool | NOT NULL | FALSE = rollback emergência |
 | created_at | TIMESTAMP WITHOUT TIME ZONE | datetime naive | NOT NULL | utcnow() |
 
+#### `historico_leituras` (medições ao longo do tempo; `services/historico.py`, desde 02/12/2026)
+
+`id`, `machine_id` (FK `clients` cascade), `categoria` (`SERVIDOR`, `CAMERAS`, `GRAVADOR`, `OLT`, `ONU`, `ANTENA`, `ALARME`), `alvo` (`""` = máquina; id do equipamento; `equip|OLT`; `equip|OLT|ONU`), `equipamento_id` (sem FK), `rotulo`, `resolucao` (`5MIN`, `HORA`, `DIA`; o dia é o de Brasília), `em` (início do intervalo, UTC naive), `metricas` JSON `{chave: [soma, quantidade, mínimo, máximo]}`. Único em `(machine_id, categoria, alvo, resolucao, em)`. Cada leitura recebida soma nas três resoluções (sinal de cada ONU só no `DIA`). Retenção: `5MIN` 90 dias, `HORA` 2 anos, `DIA` para sempre.
+
+#### `historico_eventos` (períodos fora do normal; guardados para sempre)
+
+`id`, `machine_id` (FK `clients` cascade; NULL = categoria `SISTEMA`), `equipamento_id` (sem FK), `equipamento_nome`, `categoria` (`AGENTE`, `SISTEMA`, `DISCO`, `CAMERA`, `GRAVACAO`, `HD`, `ONU`, `SINAL`, `ANTENA`, `CENTRAL`, `PARTICAO`, `DISPARO`, `LEITURA`), `item`, `item_nome`, `estado`, `detalhe`, `inicio`, `fim` (NULL = em andamento). `AGENTE` é gravado quando o ping volta depois de mais de 180 s; a queda em andamento é calculada na consulta. `SISTEMA` é gravado quando a própria API ficou mais de 5 min sem sinal (`settings.historico_sinal_servidor`) e esse tempo não conta contra a disponibilidade dos agentes. `settings.historico_inicio` = começo da gravação.
+
 #### `visao_geral_dashboards` (Visão Geral de cada usuário, desde 02/12/2026)
 
 `id`, `chave` (único, `<usuario ou legado>:<conta>`), `usuario_id` e `conta_id` (FK com cascade, anuláveis), `layout` (JSON, mesmo schema do dashboard do Cliente, com `clientes` por widget, os blocos `visao_*`, um `visao_maquina` por máquina e `maquinas_ocultas`; a API completa os boxes que faltam ao ler), `version`, `created_at`, `updated_at`. Sem linha = layout padrão. O somente leitura grava a própria.
@@ -590,6 +598,8 @@ A tabela `agent_logs` e podada por maquina (`services/agent_logs.py`, `podar_log
 - **Demais eventos** (`agent_log`, `ping_recovery`, filas, e-mails...): 30 dias, e no maximo 5000 por maquina.
 
 Antes, o limite era de 50 logs por maquina incluindo ping, e um erro sumia em ~12 minutos (ping a cada 15 s).
+
+O **histórico** para relatórios e gráficos não usa os logs: fica em `historico_leituras` e `historico_eventos` (§5), alimentados pelo ping e pelos relatórios do agente. Toda gravação de histórico passa por `historico.com_seguranca` (SAVEPOINT): falha ali nunca derruba o ping ou o relatório. Equipamento ou coletor novo deve registrar o seu histórico em `services/historico.py`.
 
 ---
 
@@ -789,6 +799,10 @@ Todas as rotas de dados abaixo (máquinas, equipamentos, Clientes/Setores, dashb
 | GET | `/api/v1/consultas/panorama` | Um resumo por Cliente da conta (máquinas, equipamentos por tipo, câmeras e problemas); `somente_com_problemas` |
 | GET | `/api/v1/consultas/buscar?termo=` | Busca por nome/IP em Clientes, máquinas, equipamentos e câmeras (mín. 2 caracteres) |
 | GET | `/api/v1/consultas/tipos-equipamento` | Glossário dos tipos de equipamento e regras de leitura dos dados (quais têm câmeras, OFFLINE × SEM_GRAVACAO) |
+| GET | `/api/v1/machines/{id}/historico` | Histórico da máquina: disponibilidade e quedas do agente, saúde do servidor, backups e equipamentos. `periodo` = `24h`, `7d` (padrão), `30d`, `90d`, `1a`, ou `de`/`ate` (dias de Brasília); isolada por conta e máquina liberada |
+| GET | `/api/v1/machines/{id}/historico/ocorrencias` | Períodos fora do normal (`categoria`, `limite`) |
+| GET | `/api/v1/machines/{id}/historico/equipamentos/{equipamento_id}` | Séries, ocorrências, itens com mais tempo de problema e ONUs do equipamento |
+| GET | `/api/v1/machines/{id}/historico/equipamentos/{equipamento_id}/onu?chave=` | Sinal por dia e quedas de uma ONU |
 | GET | `/api/health` | Health check |
 
 ### Contrato do Response `GET /api/v1/agent/update-check`

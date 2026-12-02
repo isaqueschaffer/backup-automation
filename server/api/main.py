@@ -13,7 +13,7 @@ from auth import Contexto, get_contexto
 from services.escopo import filtrar_maquinas, filtrar_por_conta
 from services.agenda import inicio_do_dia_brasilia_utc, maquina_online, sem_backup_desde_o_agendado
 from config import settings
-from routers import auth_router, machines, customers, nvrs, backups, agent, settings_router, equipamentos, dashboards, public_dashboard, visao_geral, storage_admin, contas_admin, conta, notificacoes, auditoria, consultas
+from routers import auth_router, machines, customers, nvrs, backups, agent, settings_router, equipamentos, dashboards, public_dashboard, visao_geral, storage_admin, contas_admin, conta, notificacoes, auditoria, consultas, historico
 from routers.agent_update import agent_router as update_agent_router, admin_router as update_admin_router
 
 # ─── Create tables on startup ──────────────────────────────────────────────
@@ -406,6 +406,7 @@ openapi_tags = [
     {"name": "agent", "description": "Comunicação e heartbeat com os Agentes Windows"},
     {"name": "settings", "description": "Configurações do sistema (SMTP, retenção)"},
     {"name": "Armazenamento", "description": "Operações administrativas sobre o armazenamento de backups"},
+    {"name": "Histórico", "description": "Histórico de cada máquina: disponibilidade, saúde, backups e equipamentos"},
     {"name": "Consultas", "description": "Consultas consolidadas e enxutas (somente leitura), feitas para as IAs via MCP"},
 ]
 
@@ -449,6 +450,7 @@ app.include_router(storage_admin.router)  # Armazenamento admin: /api/v1/admin/s
 app.include_router(notificacoes.router)   # Notificações: /api/v1/notificacoes
 app.include_router(auditoria.router)      # Auditoria: /api/v1/auditoria
 app.include_router(consultas.router)      # Consultas consolidadas (IA/MCP): /api/v1/consultas
+app.include_router(historico.router)      # Histórico por máquina: /api/v1/machines/{machine_id}/historico
 
 # MCP: IA (Claude, ChatGPT, Gemini) usando o sistema em nome de um administrador. /mcp, OAuth e /api/v1/mcp/tokens
 from mcp_server import oauth as mcp_oauth, servidor as mcp_servidor  # noqa: E402
@@ -576,6 +578,48 @@ async def _sincronizar_imagens_cameras() -> None:
         logger.info("Imagens das câmeras gravadas em pasta: %s", res)
     except Exception:
         logger.exception("Falha ao gravar as imagens das câmeras existentes em pasta")
+
+
+# ─── Tarefa de fundo: histórico (sinal do servidor e limpeza do detalhe vencido) ───────────────────
+# A cada minuto grava que a API está de pé (um buraco vira o período "sistema fora do ar"); de hora em hora
+# apaga o detalhe vencido (services/historico.py).
+HISTORICO_INTERVAL_SECONDS = 60
+HISTORICO_MANUTENCAO_A_CADA = 60  # ciclos
+_historico_task = None
+
+
+def _historico_once(manutencao: bool) -> None:
+    from services import historico as servico
+    agora = datetime.utcnow()
+    with SessionLocal() as db:
+        servico.marcar_sinal_servidor(db, agora)
+        if manutencao:
+            servico.manutencao(db, agora)
+
+
+async def _historico_loop() -> None:
+    ciclo = 0
+    while True:
+        try:
+            await asyncio.to_thread(_historico_once, ciclo % HISTORICO_MANUTENCAO_A_CADA == 0)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Falha na tarefa do histórico")
+        ciclo += 1
+        await asyncio.sleep(HISTORICO_INTERVAL_SECONDS)
+
+
+@app.on_event("startup")
+async def _start_historico() -> None:
+    global _historico_task
+    _historico_task = asyncio.create_task(_historico_loop())
+
+
+@app.on_event("shutdown")
+async def _stop_historico() -> None:
+    if _historico_task is not None:
+        _historico_task.cancel()
 
 
 # ─── Stats endpoint ────────────────────────────────────────────────────────

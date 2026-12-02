@@ -45,7 +45,7 @@ def _canal_chave(valor: Any) -> Any:
     return str(valor)
 
 
-def _chave(st: dict, por_nome: bool) -> Any:
+def chave_camera(st: dict, por_nome: bool) -> Any:
     """Gera chave de pareamento para uma câmera (nome em minúsculas ou canal normalizado)."""
     if not isinstance(st, dict):
         return None
@@ -55,7 +55,7 @@ def _chave(st: dict, por_nome: bool) -> Any:
     return _canal_chave(st.get("canal"))
 
 
-def _comunicacao(st: dict) -> Optional[str]:
+def comunicacao_camera(st: dict) -> Optional[str]:
     """Extrai o status de comunicação da câmera ('ONLINE', 'OFFLINE' ou None)."""
     if not isinstance(st, dict):
         return None
@@ -83,7 +83,7 @@ def aplicar_presenca(
     mapa_antigos: Dict[Any, dict] = {}
     for item in (anterior or []):
         if isinstance(item, dict):
-            k = _chave(item, por_nome)
+            k = chave_camera(item, por_nome)
             if k is not None:
                 mapa_antigos[k] = item
 
@@ -94,8 +94,8 @@ def aplicar_presenca(
             continue
 
         copia = dict(st)
-        com = _comunicacao(copia)
-        k = _chave(copia, por_nome)
+        com = comunicacao_camera(copia)
+        k = chave_camera(copia, por_nome)
         ant = mapa_antigos.get(k) if k is not None else None
 
         if com == "ONLINE":
@@ -109,7 +109,7 @@ def aplicar_presenca(
                     copia["offline_desde_aprox"] = True
                 else:
                     copia.pop("offline_desde_aprox", None)
-            elif ant is not None and _comunicacao(ant) == "OFFLINE":
+            elif ant is not None and comunicacao_camera(ant) == "OFFLINE":
                 # Já estava offline antes desta funcionalidade
                 copia["offline_desde"] = (agora - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%S")
                 copia["offline_desde_aprox"] = True
@@ -142,7 +142,7 @@ def atualizar_presenca(
     mapa_leituras: Dict[Any, dict] = {}
     for l in (leituras or []):
         if isinstance(l, dict) and isinstance(l.get("online"), bool):
-            k = _chave(l, por_nome)
+            k = chave_camera(l, por_nome)
             if k is not None:
                 mapa_leituras[k] = l
 
@@ -155,7 +155,7 @@ def atualizar_presenca(
             continue
 
         entrada = dict(item)
-        k = _chave(entrada, por_nome)
+        k = chave_camera(entrada, por_nome)
         if k is not None and k in mapa_leituras:
             leitura = mapa_leituras[k]
             is_online = leitura["online"]
@@ -173,7 +173,7 @@ def atualizar_presenca(
                         entrada["offline_desde_aprox"] = True
                     else:
                         entrada.pop("offline_desde_aprox", None)
-                elif _comunicacao(item) == "OFFLINE":
+                elif comunicacao_camera(item) == "OFFLINE":
                     # Já estava offline antes, mas sem offline_desde
                     entrada["offline_desde"] = (agora - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%S")
                     entrada["offline_desde_aprox"] = True
@@ -203,7 +203,7 @@ def segundos_offline(st: dict, agora: datetime) -> Tuple[Optional[int], bool]:
     except (ValueError, TypeError):
         return None, False
 
-    if _comunicacao(st) != "ONLINE":
+    if comunicacao_camera(st) != "ONLINE":
         seg = max(0, int((agora - dt).total_seconds()))
         aprox = bool(st.get("offline_desde_aprox"))
         return seg, aprox

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import {
   fetchCustomer, fetchMachine, fetchMachineLogs, fetchEquipamentos, createEquipamento, updateEquipamento,
   deleteEquipamento, updateMachine, rotateMachineKey, fetchBackups, restartMachineAgent, triggerMachineBackup,
@@ -35,6 +35,7 @@ import OltStatusModal from "./components/OltStatusModal";
 import ConexaoTesteModal from "./components/ConexaoTesteModal";
 import AlarmesModal from "./components/AlarmesModal";
 import AntenasModal from "./components/AntenasModal";
+import HistoricoAba from "./historico/HistoricoAba";
 import ImportCamerasModal from "./components/ImportCamerasModal";
 import { usePodeTestar, useSomenteLeitura } from "../../../contexts/AuthContext";
 
@@ -46,6 +47,9 @@ export default function MachineDetail() {
   const podeTestar = usePodeTestar();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  // Aba na URL (?aba=historico): dá para recarregar a página ou mandar o link direto para o histórico
+  const [busca, setBusca] = useSearchParams();
+  const abaHistorico = busca.get("aba") === "historico";
   const { toast } = useToast();
   const confirmar = useConfirm();
 
@@ -429,6 +433,14 @@ export default function MachineDetail() {
         onTriggerBackup={handleTriggerBackup} onRestartAgent={handleRestartAgent}
       />
 
+      <div className="segmentado" role="tablist" aria-label="Visão da máquina" style={{ marginBottom: 16 }}>
+        <button type="button" role="tab" aria-selected={!abaHistorico} className={abaHistorico ? "" : "ativo"}
+          onClick={() => setBusca({}, { replace: true })}>Agora</button>
+        <button type="button" role="tab" aria-selected={abaHistorico} className={abaHistorico ? "ativo" : ""}
+          onClick={() => setBusca({ aba: "historico" }, { replace: true })}>Histórico</button>
+      </div>
+
+      {abaHistorico ? <HistoricoAba key={id} machineId={id!} /> : (<>
       {/* ── Configuração, status do agente e saúde do servidor (primeiro, a pedido do usuário) ── */}
       <MachineInfoCards machine={machine} customerEmails={customerEmails} isAgentOnline={isAgentOnline} nextPingStr={nextPingStr} onCopy={copyText} nowMs={now + serverSkewMs} />
 
@@ -560,6 +572,7 @@ export default function MachineDetail() {
         lastSeen={machine?.last_seen ?? null}
         online={machine?.is_online}
       />
+      </>)}
 
       {/* ── Modal: Adicionar/Editar Equipamento ── */}
       {showEqModal && (

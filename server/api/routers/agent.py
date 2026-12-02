@@ -51,6 +51,7 @@ from services.backup_runs import attach_report_to_run, finish_queue_run
 from services.contas import maquina_bloqueada
 from services.segredos_config import config_extra_para_agente
 from services.camera_offline import aplicar_presenca, atualizar_presenca
+from services import historico
 from services import teste_conexao
 from config import settings
 
@@ -328,11 +329,15 @@ async def ping_agent(
 
 
 def _iniciar_ping(db: Session, machine: Machine, body: PingRequest | None) -> None:
-    machine.last_seen = datetime.utcnow()
+    agora = datetime.utcnow()
+    visto_antes = machine.last_seen
+    machine.last_seen = agora
     if body and body.telemetry:
         machine.telemetry = body.telemetry
     if body and body.versao and body.versao.strip():
         machine.agent_version = body.versao.strip()[:20]
+    telemetria = body.telemetry if body else None
+    historico.com_seguranca(db, "ping", lambda: historico.registrar_ping(db, machine, visto_antes, telemetria, agora))
     db.commit()
 
 
@@ -542,7 +547,9 @@ def receive_olt_status(
         if not nvr or (nvr.tipo or "").upper() != "OLT":
             continue
         # Naive em UTC (REGRA-001)
-        nvr.olt_status = {"atualizado_em": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S"), "olts": item.olts}
+        agora = datetime.utcnow()
+        nvr.olt_status = {"atualizado_em": agora.strftime("%Y-%m-%dT%H:%M:%S"), "olts": item.olts}
+        historico.com_seguranca(db, "OLT", lambda: historico.registrar_olt(db, nvr, item.olts, agora))
         atualizados += 1
         if nvr.olt_notificar or nvr.olt_alertas:
             from services.notificacoes import verificar_olt_equipamento
@@ -575,6 +582,7 @@ def receive_antenas_status(
         if not nvr or (nvr.tipo or "").upper() != "ANTENA":
             continue
         nvr.antena_status = mesclar_status(nvr.antena_status, item.model_dump(), agora)
+        historico.com_seguranca(db, "antenas", lambda: historico.registrar_antenas(db, nvr, nvr.antena_status, agora))
         atualizados += 1
         try:
             verificar_antenas_equipamento(db, nvr, agora)
@@ -608,6 +616,7 @@ def receive_alarmes_status(
             "atualizado_em": agora.strftime("%Y-%m-%dT%H:%M:%S"),
             "ip": item.ip, "erro": item.erro, "alarmes": item.alarmes, "incendio": item.incendio,
         }
+        historico.com_seguranca(db, "alarmes", lambda: historico.registrar_alarmes(db, nvr, nvr.last_alarm_status, agora))
         try:
             verificar_alarmes_equipamento(db, nvr, agora)
         except Exception:
@@ -641,6 +650,8 @@ def receive_cameras_status(
         if qtd > 0:
             nvr.last_recording_status = nova_lista
             total += qtd
+            historico.com_seguranca(db, "presença das câmeras", lambda: historico.registrar_cameras(
+                db, nvr, nova_lista, agora, gravacao_verificada=False))
 
     db.commit()
     return {"status": "ok", "atualizadas": total}
@@ -698,6 +709,8 @@ def receive_backup_report(
                 nvr.last_recording_status = novas
                 if vms:
                     aprender_pastas(list(nvr.cameras_status), novas)
+                historico.com_seguranca(db, "câmeras do backup", lambda: historico.registrar_cameras(
+                    db, nvr, novas, server_finished_at, gravacao_verificada=True))
                 if isinstance(r_dict.get("cameras"), list):
                     r_dict["cameras"] = [
                         {**orig, **{k: nova[k] for k in ("offline_desde", "offline_desde_aprox") if k in nova}}
@@ -706,6 +719,8 @@ def receive_backup_report(
                     ]
             if r.telemetria is not None:
                 nvr.last_telemetry_status = r.telemetria
+                historico.com_seguranca(db, "gravador", lambda: historico.registrar_gravador(
+                    db, nvr, r.telemetria, server_finished_at))
         else:
             r_dict["tipo"] = "NVR" # default fallback se foi excluido
         nvr_results_with_type.append(r_dict)

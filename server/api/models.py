@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from sqlalchemy import (
     Column, String, Integer, Boolean, DateTime, Date,
-    BigInteger, Text, JSON, ForeignKey, CheckConstraint, UniqueConstraint
+    BigInteger, Text, JSON, ForeignKey, CheckConstraint, UniqueConstraint, Index
 )
 from sqlalchemy.dialects.postgresql import UUID, ARRAY
 from sqlalchemy.orm import relationship
@@ -360,6 +360,50 @@ class AgentLog(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
     machine = relationship("Machine", back_populates="logs")
+
+
+class HistoricoLeitura(Base):
+    """Medições de uma máquina ou equipamento ao longo do tempo, somadas por intervalo (services/historico.py).
+    Cada leitura recebida entra nas três resoluções: 5MIN (guardada 90 dias), HORA (2 anos) e DIA (para sempre; o
+    dia é o de Brasília). `metricas`: {chave: [soma, quantidade, minimo, maximo]}. Datas em UTC naive (REGRA-001)."""
+    __tablename__ = "historico_leituras"
+    __table_args__ = (
+        UniqueConstraint("machine_id", "categoria", "alvo", "resolucao", "em", name="uq_historico_leituras"),
+        Index("ix_historico_leituras_expurgo", "resolucao", "em"),
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    machine_id = Column(UUID(as_uuid=True), ForeignKey("clients.id", ondelete="CASCADE"), nullable=False)
+    categoria = Column(String(20), nullable=False)  # SERVIDOR, CAMERAS, GRAVADOR, OLT, ONU, ANTENA, ALARME
+    alvo = Column(String(220), nullable=False, default="")  # "" = máquina; equipamento; "equip|OLT"; "equip|OLT|ONU"
+    equipamento_id = Column(UUID(as_uuid=True), nullable=True)  # sem FK: o histórico fica se o equipamento sair
+    rotulo = Column(String(255), nullable=True)  # nome do equipamento, OLT ou ONU na última leitura
+    resolucao = Column(String(4), nullable=False)  # 5MIN, HORA, DIA
+    em = Column(DateTime, nullable=False)  # início do intervalo
+    metricas = Column(JSON, nullable=False, default=dict)
+
+
+class HistoricoEvento(Base):
+    """Período em que algo esteve fora do normal (agente offline, câmera offline, ONU sem energia, antena fora,
+    partição desarmada, disco com alerta...). `fim` NULL = ainda acontecendo. Guardado para sempre.
+    `machine_id` NULL = o próprio sistema Trilan ficou fora do ar (categoria SISTEMA). Datas em UTC naive."""
+    __tablename__ = "historico_eventos"
+    __table_args__ = (
+        Index("ix_historico_eventos_maquina", "machine_id", "inicio"),
+        Index("ix_historico_eventos_abertos", "machine_id", "categoria", "equipamento_id", "fim"),
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    machine_id = Column(UUID(as_uuid=True), ForeignKey("clients.id", ondelete="CASCADE"), nullable=True)
+    equipamento_id = Column(UUID(as_uuid=True), nullable=True)
+    equipamento_nome = Column(String(255), nullable=True)
+    categoria = Column(String(20), nullable=False)
+    item = Column(String(200), nullable=False, default="")  # chave da câmera, ONU, antena, partição, disco
+    item_nome = Column(String(255), nullable=True)
+    estado = Column(String(30), nullable=False)
+    detalhe = Column(String(500), nullable=True)
+    inicio = Column(DateTime, nullable=False)
+    fim = Column(DateTime, nullable=True)
 
 
 class Setting(Base):

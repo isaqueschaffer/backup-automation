@@ -1265,3 +1265,39 @@ body.dash-arrastando * { cursor: grabbing !important; }
 }
 /* A altura das linhas da grade segue a largura: a barra de rolagem não pode mudar a largura e entrar em ciclo */
 html { scrollbar-gutter: stable; }
+
+/* ── Histórico da máquina e gráficos ─────────────────── */
+.historico .hist-secao { margin-bottom: 16px; padding: 18px; min-width: 0; }
+.hist-filtros { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 10px; }
+.hist-filtros .segmentado { flex-wrap: wrap; }
+.hist-filtros input[type="date"] { width: auto; }
+.hist-nota { font-size: 12.5px; color: var(--text-secondary); margin-bottom: 14px; }
+.hist-subtitulo { font-size: 13px; font-weight: 600; color: var(--text-secondary); margin: 18px 0 8px; }
+.hist-numeros { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.hist-numeros .card { display: flex; flex-direction: column; padding: 14px 16px; }
+.hist-numeros span { font-size: 12px; color: var(--text-secondary); }
+.hist-numeros strong { font-size: 24px; font-weight: 600; line-height: 1.35; }
+.hist-numeros small { font-size: 12px; color: var(--text-secondary); }
+.hist-graficos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 18px; }
+.hist-faixa { position: relative; height: 22px; border-radius: 4px; overflow: hidden; background: var(--bg-hover); }
+.hist-faixa-trecho { position: absolute; top: 0; bottom: 0; }
+.hist-faixa-pontas { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-secondary); margin: 4px 0 8px; }
+.hist-dias { display: flex; flex-wrap: wrap; gap: 3px; }
+.hist-dias i { width: 12px; height: 22px; border-radius: 3px; display: block; }
+.grafico { min-width: 0; }
+.grafico-topo { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.grafico-titulo { font-size: 12.5px; font-weight: 600; color: var(--text-secondary); }
+.grafico-alternar { background: none; border: none; color: var(--text-secondary); font-size: 11.5px; text-decoration: underline; padding: 2px; }
+.grafico-legenda { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--text-secondary); margin: 4px 0; }
+.grafico-legenda span { display: inline-flex; align-items: center; gap: 6px; }
+.grafico-legenda i, .grafico-dica i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; flex-shrink: 0; }
+.grafico-grade { stroke: rgba(255,255,255,0.08); stroke-width: 1; }
+.grafico-mira { stroke: rgba(255,255,255,0.3); stroke-width: 1; }
+.grafico-eixo { fill: var(--text-secondary); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.grafico-vazio { display: flex; align-items: center; justify-content: center; font-size: 12.5px; color: var(--text-secondary); text-align: center; }
+.grafico-dica { position: absolute; top: 4px; z-index: 5; pointer-events: none; background: var(--bg-elevated); border: 1px solid var(--border-accent); border-radius: 8px; padding: 6px 10px; font-size: 12px; white-space: nowrap; box-shadow: var(--shadow-md); }
+.grafico-dica > div { display: flex; align-items: center; gap: 6px; }
+.grafico-dica span { color: var(--text-secondary); }
+.grafico-dica-quando { color: var(--text-secondary); font-size: 11px; }
+.grafico-tabela { overflow: auto; }
+.grafico-tabela th, .grafico-tabela td { padding: 4px 10px; font-size: 12px; text-align: left; }

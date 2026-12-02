@@ -9,6 +9,17 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-02] — Histórico de cada máquina: disponibilidade, saúde do servidor, backups e equipamentos
+
+- **Pedido do usuário**: "tudo guardado com histórico" (status do agente, saúde do servidor, backups), individual por máquina, para fazer relatórios e gráficos. Decisões dele: incluir câmeras/NVRs, OLTs/ONUs, antenas e centrais de alarme; detalhe de 5 em 5 min por 90 dias, resumo por hora por 2 anos e por dia para sempre; nesta etapa gravar + aba Histórico; relatório em PDF para o cliente na etapa seguinte.
+- **Problema**: cada leitura do agente apagava a anterior (`clients.telemetry`, `nvrs.*_status`) e os pings são podados (50 por máquina). Só os backups ficavam.
+- **Servidor**: tabelas `historico_leituras` e `historico_eventos`; `services/historico.py` (gravação no ping, no relatório de backup e nos status de câmeras, OLT, antenas e alarmes, sempre em SAVEPOINT), `services/historico_consulta.py` e `routers/historico.py` (4 rotas GET, também ferramentas do MCP). Tarefa de fundo: sinal do próprio servidor a cada minuto (parada do sistema não conta como queda dos agentes) e limpeza do detalhe vencido de hora em hora. O sinal de cada ONU é guardado só no resumo por dia (cerca de 1.800 ONUs).
+- **Painel**: na tela da Máquina, abas "Agora" e "Histórico" (`?aba=historico`): períodos 24 h, 7, 30, 90 dias, 1 ano ou datas; disponibilidade com linha do tempo e quedas; gráficos de CPU, RAM, discos, rede, temperatura, vida útil e setores; backups por dia e por equipamento; histórico por equipamento (inclusive ONU por ONU) e linha do tempo de ocorrências. Gráficos próprios em SVG (`components/graficos/`), sem dependência nova.
+- **Limites**: nada anterior à publicação foi registrado (backups antigos aparecem); as antenas não informam o sinal do rádio, só online/offline e ping; telemetria dos gravadores só chega no backup. Sem mudança no agente.
+- **Testes**: `server/api/tests/test_historico.py`; API no container 247 OK, 2 pulados; `tsc` do painel OK; tela conferida no ambiente local com dados de demonstração (computador e celular).
+
+---
+
 ### [2026-12-02] — Visão Geral personalizável como o Dashboard do Cliente e menu lateral ocultável
 
 - **Pedido do usuário**: a Visão Geral funcionar como o dash, com as mesmas informações mas ajustável, e o menu lateral poder ser ocultado. Decisões dele: o conteúdo atual vira componente e dá para somar os do Dashboard do Cliente; o arranjo é salvo por usuário no servidor; o menu some por completo.
