@@ -30,6 +30,21 @@ class Leitura(unittest.TestCase):
         self.assertEqual(lista["cameras"][0]["status_gravacao"], "NAO_VERIFICADO")
         self.assertEqual((fim["etapa"], fim["concluido"], fim["ok"], fim["cameras"]), ("final", True, True, final))
 
+    def test_somente_status_nao_verifica_gravacao(self):
+        with mock.patch("src.nvr.factory.buscar_cameras", return_value=(CAMERAS, "NVR", None)), \
+                mock.patch("src.nvr.factory.verificar_gravacao_nvr") as verificar:
+            self.assertTrue(self._rodar({**TASK, "somente_status": True})["ok"])
+        verificar.assert_not_called()
+        (envio,) = self.envios
+        self.assertEqual((envio["etapa"], envio["concluido"], envio["cameras"][0]["online"]), ("status", True, True))
+
+    def test_somente_status_digifort_faz_ping_nas_cameras_com_ip(self):
+        task = {**TASK, "tipo": "DIGIFORT", "somente_status": True,
+                "cameras_config": [{"canal": 1, "nome": "A", "ip": "10.0.0.5"}, {"canal": 2, "nome": "B", "ip": ""}]}
+        with mock.patch("src.application.webhook_digifort.ping_camera", return_value=False):
+            self.assertTrue(self._rodar(task)["ok"])
+        self.assertEqual([(c["nome"], c["online"]) for c in self.envios[0]["cameras"]], [("A", False)])
+
     def test_nvr_inacessivel(self):
         with mock.patch("src.nvr.factory.buscar_cameras", return_value=({}, "DESCONHECIDO", None)):
             self.assertFalse(self._rodar()["ok"])

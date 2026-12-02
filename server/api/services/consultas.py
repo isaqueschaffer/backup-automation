@@ -176,12 +176,17 @@ def _casa_situacao(situacao_cam: str, filtro: str) -> bool:
     return situacao_cam == filtro
 
 
-def consultar_cameras(db: Session, ctx: Contexto, cliente: Optional[str] = None, machine_id: Optional[UUID] = None,
-                      equipamento_id: Optional[UUID] = None, situacao: str = "PROBLEMAS", busca: Optional[str] = None,
-                      limite: int = LIMITE_PADRAO_CAMERAS) -> Dict[str, Any]:
+def validar_situacao(situacao: Optional[str]) -> str:
     situacao = (situacao or "PROBLEMAS").upper()
     if situacao not in SITUACOES_CAMERA:
         raise HTTPException(status_code=422, detail=f"situacao deve ser uma de: {', '.join(SITUACOES_CAMERA)}.")
+    return situacao
+
+
+def consultar_cameras(db: Session, ctx: Contexto, cliente: Optional[str] = None, machine_id: Optional[UUID] = None,
+                      equipamento_id: Optional[UUID] = None, situacao: str = "PROBLEMAS", busca: Optional[str] = None,
+                      limite: int = LIMITE_PADRAO_CAMERAS) -> Dict[str, Any]:
+    situacao = validar_situacao(situacao)
     customer = resolver_cliente(db, ctx, cliente) if cliente else None
     if machine_id is not None:
         obter_maquina(db, ctx, machine_id)

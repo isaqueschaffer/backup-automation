@@ -278,6 +278,7 @@ async def ping_agent(
     suporta_teste_conexao = bool(body and "teste_conexao" in (body.recursos or []))
     suporta_comando_alarme = bool(body and "comando_alarme" in (body.recursos or []))
     suporta_leitura_cameras = bool(body and "leitura_cameras" in (body.recursos or []))
+    suporta_status_cameras = bool(body and "status_cameras" in (body.recursos or []))
     em_backup = bool(telemetria_ping.get("backup_em_andamento"))
     ha_min = telemetria_ping.get("backup_ha_min")
     if em_backup and isinstance(ha_min, (int, float)) and not isinstance(ha_min, bool) and ha_min >= BACKUP_TRAVADO_MIN:
@@ -319,6 +320,14 @@ async def ping_agent(
             comando["result"] = ComandoAlarmeResultado(
                 sucesso=False, mensagem="O agente desta máquina é anterior à 1.1.50 e não executa comandos de alarme.")
             comando["event"].set()
+
+        # Status das câmeras na hora (consultas das IAs): todos os pedidos da máquina no mesmo ping
+        if suporta_status_cameras:
+            status_tasks = leitura_cameras.proximas_status(machine_id_str)
+            if status_tasks:
+                return PingResponse(status="ok", restart=False, backup=False, status_cameras_tasks=status_tasks)
+        else:
+            leitura_cameras.recusar_pendentes(machine_id_str, somente_status=True)
 
         # Ler câmeras e gravações sem backup: só para o agente que declara saber (>= 1.1.78)
         if suporta_leitura_cameras:
@@ -477,23 +486,29 @@ def receive_leitura_cameras(
     Grava no equipamento como o relatório de backup faria, sem contar como backup."""
     if maquina_bloqueada(machine):
         raise HTTPException(status_code=403, detail="Conta bloqueada: backups suspensos até a renovação.")
-    eq_id = leitura_cameras.registrar(str(machine.id), body.task_id, body.concluido, body.ok,
-                                      mascarar_credenciais(body.mensagem), bool(body.cameras))
+    eq_id = leitura_cameras.equipamento_da(str(machine.id), body.task_id)
     if eq_id is None:
         return {"status": "ignorado"}
     nvr = db.query(NVR).filter(NVR.id == UUID(eq_id), NVR.machine_id == machine.id).first()
     if nvr is not None and body.cameras:
         _aplicar_leitura(db, nvr, _limpar_motivos(body.cameras), body.etapa, datetime.utcnow())  # REGRA-001
         db.commit()
+    # Só depois de gravar: quem espera a leitura (consultas das IAs) relê o banco assim que ela aparece concluída
+    leitura_cameras.registrar(str(machine.id), body.task_id, body.concluido, body.ok,
+                              mascarar_credenciais(body.mensagem), bool(body.cameras))
     return {"status": "ok"}
 
 
 def _aplicar_leitura(db: Session, nvr: NVR, cameras: list, etapa: str, agora: datetime) -> None:
     """Etapa "lista": atualiza nomes e online/offline sem apagar a gravação já conhecida (câmera nova entra sem ela).
-    Etapa "final": substitui a lista, com a gravação verificada agora."""
+    Etapa "final": substitui a lista, com a gravação verificada agora.
+    Etapa "status": como a "lista"; no Digifort só muda online/offline das câmeras já conhecidas (o status vem de
+    ping e não cobre câmera sem IP, que sumiria se a lista fosse substituída)."""
     vms = (nvr.tipo or "NVR").upper() in ("DIGIFORT", "DEFENSE")
     anteriores = nvr.last_recording_status if isinstance(nvr.last_recording_status, list) else []
-    if etapa == "lista":
+    if etapa == "status" and (nvr.tipo or "").upper() == "DIGIFORT" and anteriores:
+        novas, _ = atualizar_presenca(anteriores, cameras, agora, por_nome=True)
+    elif etapa in ("lista", "status"):
         def chave(st):
             return (st.get("nome") or "").strip().lower() if vms else _canal_chave(st.get("canal"))
 

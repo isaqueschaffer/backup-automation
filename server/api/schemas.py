@@ -385,6 +385,8 @@ class PingResponse(BaseModel):
     alarme_task: Optional[dict] = None
     # Ler câmeras e gravações sem backup (agente >= 1.1.78; os antigos não recebem)
     cameras_task: Optional[dict] = None
+    # Só online/offline das câmeras, na hora, para as consultas das IAs (agente >= 1.1.79): todos de uma vez
+    status_cameras_tasks: Optional[List[dict]] = None
 
 
 class LeituraCamerasResponse(BaseModel):
@@ -401,8 +403,9 @@ class LeituraCamerasResponse(BaseModel):
 class LeituraCamerasEnvio(BaseModel):
     """Andamento da leitura enviado pelo agente."""
     task_id: str = Field(..., max_length=64)
-    # "lista": só nomes e online/offline (rápido); "final": com a verificação de gravação
-    etapa: str = Field("final", pattern="^(lista|final)$")
+    # "lista": só nomes e online/offline (rápido); "final": com a verificação de gravação; "status": resposta do
+    # pedido "só status" (online/offline, sem gravação)
+    etapa: str = Field("final", pattern="^(lista|final|status)$")
     cameras: Optional[List[Dict[str, Any]]] = Field(None, max_length=2000)
     concluido: bool = False
     ok: Optional[bool] = None

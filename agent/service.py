@@ -413,7 +413,8 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
         """Resumo do ping seguro para log (as tarefas *_task contem usuario/senha)."""
         if not isinstance(ping_resp, dict):
             return "<resposta invalida>"
-        resumo = {k: v for k, v in ping_resp.items() if k not in ("rtsp_task", "conexao_task", "alarme_task", "cameras_task")}
+        resumo = {k: v for k, v in ping_resp.items() if k not in ("rtsp_task", "conexao_task", "alarme_task", "cameras_task",
+                                                              "status_cameras_tasks")}
         task = ping_resp.get("rtsp_task")
         if task:
             t = task if isinstance(task, dict) else {}
@@ -426,6 +427,10 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
         if task:
             t = task if isinstance(task, dict) else {}
             resumo["cameras_task"] = {k: t.get(k) for k in ("task_id", "tipo", "name", "ip")}
+        tasks = ping_resp.get("status_cameras_tasks")
+        if isinstance(tasks, list) and tasks:
+            resumo["status_cameras_tasks"] = [{k: t.get(k) for k in ("task_id", "tipo", "name", "ip")}
+                                              for t in tasks if isinstance(t, dict)]
         task = ping_resp.get("alarme_task")
         if task:
             t = task if isinstance(task, dict) else {}
@@ -453,22 +458,27 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
 
     @staticmethod
     def _disparar_leitura_cameras(ping_resp: dict, conf: dict):
-        """Cameras e gravacoes pedidas pelo painel, sem backup: roda em thread, na hora."""
-        task = ping_resp.get("cameras_task") if isinstance(ping_resp, dict) else None
-        if not isinstance(task, dict):
+        """Cameras pedidas pelo painel (com gravacao) ou pelas IAs (so status), sem backup: em threads, na hora."""
+        if not isinstance(ping_resp, dict):
             return
-        log(f"Leitura de cameras solicitada pelo painel: {task.get('tipo')} {task.get('name')}")
+        tasks = [ping_resp.get("cameras_task"), *(ping_resp.get("status_cameras_tasks") or [])]
+        tasks = [t for t in tasks if isinstance(t, dict)]
+        if not tasks:
+            return
         from src.application.api_client import send_leitura_cameras
         from src.application.leitura_cameras import executar_leitura_cameras
 
-        def rodar(task=task):
+        def rodar(task):
             try:
                 r = executar_leitura_cameras(task, conf, lambda envio: send_leitura_cameras(conf, envio))
                 log(f"Leitura de cameras de {task.get('name')} concluida: ok={r['ok']} - {r['mensagem']}")
             except Exception as e:
                 log(f"Falha na leitura de cameras: {e}", is_error=True)
 
-        threading.Thread(target=rodar, daemon=True).start()
+        for task in tasks:
+            pedido = "status das cameras" if task.get("somente_status") else "cameras e gravacoes"
+            log(f"Leitura de {pedido} solicitada: {task.get('tipo')} {task.get('name')}")
+            threading.Thread(target=rodar, args=(task,), daemon=True).start()
 
     @staticmethod
     def _disparar_comando_alarme(ping_resp: dict, conf: dict):

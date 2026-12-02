@@ -368,7 +368,7 @@ def ping_server(conf: dict, recursos_extra: tuple = ()) -> dict:
     # "versao": o servidor guarda e o painel mostra em Configuração da Máquina (agente >= 1.1.49)
     from src.application.updater import CURRENT_VERSION
     # `recursos_extra`: o que só o serviço do Windows executa (ex.: "comando_alarme", >= 1.1.50); o do Linux não manda
-    payload = {"telemetry": telemetry, "recursos": ["teste_conexao", "leitura_cameras", *recursos_extra], "versao": CURRENT_VERSION}
+    payload = {"telemetry": telemetry, "recursos": ["teste_conexao", "leitura_cameras", "status_cameras", *recursos_extra], "versao": CURRENT_VERSION}
     r = _post(conf, "/api/v1/agent/ping", timeout=40, json=payload)
     r.raise_for_status()
     return r.json()

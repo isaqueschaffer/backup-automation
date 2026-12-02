@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from auth import Contexto, get_contexto
 from database import get_db
-from services import consultas, consultas_onus
+from services import consultas, consultas_cameras_agora, consultas_onus
 
 router = APIRouter(prefix="/api/v1/consultas", tags=["Consultas"])
 
@@ -16,6 +16,8 @@ router = APIRouter(prefix="/api/v1/consultas", tags=["Consultas"])
 @router.get("/visao-geral")
 def visao_geral_cliente(
     cliente: str = Query(..., description="Id do Cliente ou o nome (inteiro ou parte; ex.: 'Navarro')"),
+    atualizar: bool = Query(True, description=(
+        "true (padrão): os agentes leem AGORA o online/offline das câmeras antes de responder (até 90 s)")),
     db: Session = Depends(get_db),
     ctx: Contexto = Depends(get_contexto),
 ):
@@ -24,8 +26,10 @@ def visao_geral_cliente(
     câmeras total/online/offline/sem gravação), a lista de problemas (máquina offline, backup com falha, câmera
     offline ou sem gravação, ONU fora, antena fora, alarme disparado, teste de conexão com falha) e o resumo de cada
     máquina e equipamento. Aceita o nome do Cliente: não precisa listar antes. Para os nomes de cada câmera com
-    problema, use consultar_cameras."""
-    return consultas.visao_geral_cliente(db, ctx, cliente)
+    problema, use consultar_cameras. O online/offline das câmeras é lido NA HORA (veja 'leitura_na_hora'); a
+    gravação é a da última verificação."""
+    leituras = consultas_cameras_agora.atualizar(db, ctx, cliente=cliente) if atualizar else None
+    return consultas_cameras_agora.anexar(consultas.visao_geral_cliente(db, ctx, cliente), leituras)
 
 
 @router.get("/cameras")
@@ -37,15 +41,25 @@ def consultar_cameras(
         "PROBLEMAS (offline + sem gravação, padrão), OFFLINE, SEM_GRAVACAO, ONLINE ou TODAS")),
     busca: Optional[str] = Query(None, description="Parte do nome ou o IP da câmera"),
     limite: int = Query(consultas.LIMITE_PADRAO_CAMERAS, ge=1, le=5000, description="Máximo de câmeras na lista"),
+    atualizar: bool = Query(True, description=(
+        "true (padrão): os agentes leem AGORA o online/offline das câmeras antes de responder (até 90 s)")),
     db: Session = Depends(get_db),
     ctx: Contexto = Depends(get_contexto),
 ):
-    """Câmeras de TODOS os gravadores/VMS (NVR, DIGIFORT, DEFENSE, HIKCENTRAL) de todas as máquinas do escopo, numa
+    """USE PARA QUALQUER PERGUNTA SOBRE O STATUS DAS CÂMERAS: por padrão pede aos agentes a leitura do online/offline
+    NA HORA (NVR, DIGIFORT e DEFENSE; sem verificar gravação) e espera até 90 s. Diga ao usuário se os dados são de
+    agora ('lido_agora') e, quando não, o motivo ('leitura_na_hora.sem_leitura'). A situação de gravação
+    (SEM_GRAVACAO) é a da última verificação, não é relida aqui.
+    Câmeras de TODOS os gravadores/VMS (NVR, DIGIFORT, DEFENSE, HIKCENTRAL) de todas as máquinas do escopo, numa
     lista enxuta (cliente, máquina, equipamento, canal, nome, IP, situação, offline desde/há quanto tempo, dias com
     gravação). Use para "quantas/quais câmeras offline", "câmeras sem gravação", "onde está a câmera X". Os totais
     (total, online, offline, gravando, sem_gravacao, nao_verificado) contam todas as câmeras do escopo, com ou sem
     filtro, e vêm também por máquina e por equipamento. Sem 'cliente' = a conta inteira."""
-    return consultas.consultar_cameras(db, ctx, cliente, machine_id, equipamento_id, situacao, busca, limite)
+    consultas.validar_situacao(situacao)  # erro de parâmetro sai antes de esperar os agentes
+    leituras = (consultas_cameras_agora.atualizar(db, ctx, cliente, machine_id, equipamento_id)
+                if atualizar else None)
+    return consultas_cameras_agora.anexar(
+        consultas.consultar_cameras(db, ctx, cliente, machine_id, equipamento_id, situacao, busca, limite), leituras)
 
 
 @router.get("/onus")

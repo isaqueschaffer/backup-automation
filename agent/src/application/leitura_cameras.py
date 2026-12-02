@@ -5,6 +5,9 @@ No NVR e no Defense vai primeiro a lista de câmeras (nomes e online/offline, em
 gravação, com as mesmas rotinas do backup; no Digifort sai tudo de uma vez. Cada envio vai para
 `/agent/cameras/leitura`, que grava no equipamento sem contar como backup.
 
+Com `somente_status` (>= 1.1.79, consultas das IAs; chega em `status_cameras_tasks`) só lê online/offline, sem
+verificar gravação, e responde numa única etapa "status".
+
 Nada aqui grava a senha em log: as mensagens de erro passam por `_sem_senha`.
 """
 import logging
@@ -18,6 +21,8 @@ from src.core.config import parse_config_extra
 
 # A verificação de gravação é pesada para o equipamento (e para o Mikrotik): uma de cada vez
 _TRAVA_GRAVACAO = threading.Lock()
+# Pedidos "só status" são leves, mas chegam todos juntos: no máximo 4 equipamentos por vez
+_VAGAS_STATUS = threading.BoundedSemaphore(4)
 
 MSG_EM_BACKUP = ("Backup em andamento nesta máquina: a lista de câmeras foi atualizada e as gravações chegam com o "
                  "relatório dele.")
@@ -44,9 +49,9 @@ def _entrada_da_lista(canal, nome, ip, online) -> dict:
             "status_gravacao": "NAO_VERIFICADO", "total_dias": 0, "mapa": "", "dias_com_gravacao": []}
 
 
-def _ler_nvr(eq: dict, enviar_lista: Callable[[list], None]) -> tuple:
-    """(cameras com gravação ou None, mensagem)."""
-    from src.nvr.factory import _canal_numerico_motorola, buscar_cameras, verificar_gravacao_nvr
+def _lista_nvr(eq: dict) -> list:
+    """Câmeras do NVR com online/offline, sem gravação."""
+    from src.nvr.factory import _canal_numerico_motorola, buscar_cameras
 
     marca = parse_config_extra(eq).get("marca")
     cameras, tipo, _ = buscar_cameras(eq["ip"], eq["username"], eq["password"], marca)
@@ -61,7 +66,15 @@ def _ler_nvr(eq: dict, enviar_lista: Callable[[list], None]) -> tuple:
         if motorola:
             entrada["canal_guid"] = canal_id
         lista.append(entrada)
-    enviar_lista(lista)
+    return lista
+
+
+def _ler_nvr(eq: dict, enviar_lista: Callable[[list], None]) -> tuple:
+    """(cameras com gravação ou None, mensagem)."""
+    from src.nvr.factory import verificar_gravacao_nvr
+
+    marca = parse_config_extra(eq).get("marca")
+    enviar_lista(_lista_nvr(eq))
 
     if estado.backup_em_andamento:
         return None, MSG_EM_BACKUP
@@ -73,7 +86,8 @@ def _ler_nvr(eq: dict, enviar_lista: Callable[[list], None]) -> tuple:
     return resultados, f"{len(resultados)} câmera(s) com a gravação verificada."
 
 
-def _ler_defense(eq: dict, enviar_lista: Callable[[list], None]) -> tuple:
+def _lista_defense(eq: dict) -> list:
+    """Câmeras do Defense com online/offline, sem gravação."""
     from src.vms import defense
 
     status_dict, cameras_api, _ = defense._consultar_api_defense(eq, incluir_gravacoes=False)
@@ -82,7 +96,13 @@ def _ler_defense(eq: dict, enviar_lista: Callable[[list], None]) -> tuple:
     casadas = defense._casar_cameras_defense(eq.get("cameras_config") or [], status_dict, cameras_api)
     if not casadas:
         raise _Falha("O Defense não devolveu nenhuma câmera.")
-    enviar_lista([_entrada_da_lista(c["canal"], c["nome"], c["ip"], c["online"]) for c in casadas])
+    return [_entrada_da_lista(c["canal"], c["nome"], c["ip"], c["online"]) for c in casadas]
+
+
+def _ler_defense(eq: dict, enviar_lista: Callable[[list], None]) -> tuple:
+    from src.vms import defense
+
+    enviar_lista(_lista_defense(eq))
 
     if estado.backup_em_andamento:
         return None, MSG_EM_BACKUP
@@ -106,6 +126,38 @@ def _ler_digifort(eq: dict, conf: dict) -> tuple:
     return resultados, f"{len(resultados)} câmera(s) lidas."
 
 
+def _lista_digifort(eq: dict) -> list:
+    """Online/offline do Digifort por ping: câmeras do export (se configurado) e as da Galeria que têm IP."""
+    from concurrent.futures import ThreadPoolExecutor
+    from src.application.webhook_digifort import get_status_cameras, ping_camera
+
+    export = parse_config_extra(eq).get("caminho_csv") or ""
+    status = get_status_cameras(export) if export else {}
+    por_nome = {nome.strip().lower(): _entrada_da_lista(None, nome, "", valor == "OK")
+                for nome, valor in status.items()}
+    galeria = [c for c in eq.get("cameras_config") or []
+               if (c.get("nome") or "").strip() and (c.get("ip") or "").strip() not in ("", "N/A")
+               and c["nome"].strip().lower() not in por_nome]
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        for cam, online in zip(galeria, pool.map(ping_camera, [c["ip"].strip() for c in galeria])):
+            por_nome[cam["nome"].strip().lower()] = _entrada_da_lista(
+                cam.get("canal"), cam["nome"], cam["ip"].strip(), online)
+    if not por_nome:
+        raise _Falha("Nenhuma câmera com IP no Digifort: importe a planilha das câmeras para testar o status.")
+    return list(por_nome.values())
+
+
+def _ler_status(tipo: str, eq: dict) -> tuple:
+    """(câmeras só com online/offline, mensagem)."""
+    leitores = {"NVR": _lista_nvr, "DEFENSE": _lista_defense, "DIGIFORT": _lista_digifort}
+    if tipo not in leitores:
+        raise _Falha(f"O tipo {tipo} não tem câmeras para ler.")
+    with _VAGAS_STATUS:
+        lista = leitores[tipo](eq)
+    online = sum(1 for c in lista if c["online"] is True)
+    return lista, f"{len(lista)} câmera(s) lidas, {online} online."
+
+
 def executar_leitura_cameras(task: dict, conf: dict, enviar: Callable[[dict], None]) -> dict:
     """Lê e envia. Retorna {"ok", "mensagem"}; nunca levanta."""
     task_id = task.get("task_id")
@@ -124,9 +176,13 @@ def executar_leitura_cameras(task: dict, conf: dict, enviar: Callable[[dict], No
     def enviar_lista(lista: list):
         publicar("lista", lista, mensagem=f"{len(lista)} câmera(s) encontradas; verificando as gravações...")
 
+    somente_status = bool(task.get("somente_status"))
+
     with log_remoto.equipamento_atual(nome):
         try:
-            if tipo == "NVR":
+            if somente_status:
+                cameras, mensagem = _ler_status(tipo, task)
+            elif tipo == "NVR":
                 cameras, mensagem = _ler_nvr(task, enviar_lista)
             elif tipo == "DEFENSE":
                 cameras, mensagem = _ler_defense(task, enviar_lista)
@@ -140,5 +196,5 @@ def executar_leitura_cameras(task: dict, conf: dict, enviar: Callable[[dict], No
         except Exception as e:
             logging.warning(f"[CAMERAS] Erro ao ler {nome}: {_sem_senha(type(e).__name__, senha)}")
             cameras, ok, mensagem = None, False, _sem_senha(f"Erro na leitura: {type(e).__name__}: {e}", senha)
-        publicar("final", cameras, concluido=True, ok=ok, mensagem=mensagem)
+        publicar("status" if somente_status else "final", cameras, concluido=True, ok=ok, mensagem=mensagem)
     return {"ok": ok, "mensagem": mensagem}

@@ -9,6 +9,15 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-02] — Agente 1.1.79: status das câmeras lido na hora quando a IA pergunta (MCP)
+
+- **Pedido do usuário**: quando o MCP for verificar as câmeras, ler na mesma hora, sem dado antigo; só online/offline, sem gravação.
+- **Servidor**: `consultar_cameras` e `visao_geral_cliente` ganham `atualizar` (padrão `true`): `services/consultas_cameras_agora.py` cria um pedido "só status" por NVR/DIGIFORT/DEFENSE de máquina online, solta a conexão do banco, espera até 90 s e responde com `leitura_na_hora` (lidos, e os sem leitura com o motivo) e `lido_agora` por equipamento e câmera. Os pedidos ficam em fila separada da leitura do painel, saem todos num ping só (`status_cameras_tasks`, recurso `status_cameras`) e a resposta usa a etapa `status` de `POST /agent/cameras/leitura`; no Digifort ela só muda online/offline das câmeras conhecidas. A leitura agora só aparece concluída depois de gravada no banco.
+- **Agente**: lê só online/offline (NVR e Defense pela API; Digifort por ping), sem verificar gravação, até 4 equipamentos por vez. Windows e Mikrotik.
+- **Limites**: agentes anteriores à 1.1.79 respondem com a lista guardada e o motivo. HikCentral não tem leitura na hora. A gravação continua sendo a da última verificação. `panorama_da_conta`, `buscar_no_sistema` e `get_nvr_cameras` seguem com dados guardados.
+
+---
+
 ### [2026-12-02] — Agente 1.1.78: galeria e gravações sem esperar o backup, e "Corrigir cadastro" quando o teste falha
 
 - **Pedido do usuário**: ter Galeria e Gravações sem precisar de backup ("a pessoa entrar na galeria e aparece a lista de câmeras"); e, no cadastro de equipamento, poder voltar para corrigir quando o teste dá errado. Decisões dele: ler ao abrir a tela e depois do teste que deu certo; lista de câmeras na hora e dias gravados depois; botão "Corrigir cadastro".

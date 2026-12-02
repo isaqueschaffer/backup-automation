@@ -97,6 +97,7 @@ Todas são daemon e terminam no evento de parada do serviço.
 |---|---|---|
 | Ping | 15 s | `POST /agent/ping` com a telemetria da máquina. A resposta traz as instruções (backup, reinício, teste RTSP). |
 | Presença das câmeras | 5 min (1ª após 90 s) | Lê online/offline das câmeras dos equipamentos e envia a `/agent/cameras/status`. Pula se há backup em andamento. |
+| Status na hora (IAs) | sob demanda (ping) | `status_cameras_tasks`: lê só online/offline das câmeras (sem gravação), até 4 equipamentos por vez, e responde a `/agent/cameras/leitura` (>= 1.1.79). |
 | Imagem da noite | 10 min (1ª após 120 s) | Só entre 19h30 e 4h: captura um quadro ao vivo por RTSP das câmeras Digifort/Defense, uma vez por noite e por câmera; repete as que falharam a cada 30 min. |
 | Status das OLTs | 5 min (1ª após 150 s) | Coleta ONUs, PONs, placas e sinal óptico e envia a `/agent/olt/status`. |
 | Vigia de backup | 1 min | Se um backup passa de **6 h**, reinicia o serviço à força (§5.4). |
