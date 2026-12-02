@@ -6,12 +6,13 @@ import {
   COLUNAS_GRADE,
   DadosDashboard,
   DashboardLayout,
+  LARGURA_GRADE_BASE_PX,
   RESPIRO_GRADE_PX,
   WidgetInstancia,
 } from "./types";
 import { definicaoDe } from "./widgets/registry";
 import { linhasDoConteudo } from "./medirConteudo";
-import { Caixa, fundoDaGrade, mesmasPosicoes, ordenarPorPosicao, posicionar } from "./gradeLayout";
+import { Caixa, compactar, fundoDaGrade, mesmasPosicoes, ordenarPorPosicao, posicionar } from "./gradeLayout";
 import WidgetFrame from "./WidgetFrame";
 
 interface Props {
@@ -93,8 +94,20 @@ export default function DashboardCanvas({
   onAlterar,
   onAjustar,
 }: Props) {
-  const widgets = useMemo(() => layout?.widgets || [], [layout]);
+  const salvos = useMemo(() => layout?.widgets || [], [layout]);
   const telaEstreita = useTelaEstreita();
+  // Componentes de altura automática: linhas medidas do conteúdo (0 = vazio, não ocupa espaço)
+  const [medidas, setMedidas] = useState<Record<string, number>>({});
+  const widgets = useMemo(() => {
+    if (!salvos.some((w) => definicaoDe(w.tipo)?.alturaAutomatica)) return salvos;
+    return compactar(
+      salvos.map((w) =>
+        definicaoDe(w.tipo)?.alturaAutomatica && medidas[w.id] !== undefined
+          ? { ...w, altura: medidas[w.id] }
+          : w
+      )
+    );
+  }, [salvos, medidas]);
 
   const [larguraGrade, setLarguraGrade] = useState(0);
   const gradeRef = useRef<HTMLDivElement | null>(null);
@@ -115,6 +128,42 @@ export default function DashboardCanvas({
   }, []);
 
   const larguraColuna = larguraGrade / COLUNAS_GRADE;
+  // A grade inteira acompanha a janela: tela maior (ou menu oculto) = linhas mais altas, na mesma proporção
+  const fator = larguraGrade > 0 ? limitar(larguraGrade / LARGURA_GRADE_BASE_PX, 0.8, 2.5) : 1;
+  const linhaPx = ALTURA_LINHA_PX * fator;
+
+  const idsAutomaticos = salvos
+    .filter((w) => definicaoDe(w.tipo)?.alturaAutomatica)
+    .map((w) => w.id)
+    .join(",");
+  const temGrade = larguraGrade > 0;
+  useEffect(() => {
+    const grade = gradeRef.current;
+    if (!grade || !idsAutomaticos || telaEstreita || typeof ResizeObserver === "undefined") return;
+    const elementos = idsAutomaticos.split(",").map((id) => {
+      const item = grade.querySelector<HTMLElement>(`[data-widget-id="${id}"]`);
+      return { id, item, conteudo: item?.querySelector<HTMLElement>("[data-widget-conteudo]") };
+    });
+    const medir = () => {
+      const novas: Record<string, number> = {};
+      for (const { id, item, conteudo } of elementos) {
+        if (!item || !conteudo) continue;
+        const linhas = conteudo.offsetHeight === 0 && !editando ? 0 : linhasDoConteudo(item);
+        if (linhas !== null) novas[id] = linhas;
+      }
+      setMedidas((antes) =>
+        Object.keys(novas).every((id) => antes[id] === novas[id]) ? antes : { ...antes, ...novas }
+      );
+    };
+    const observador = new ResizeObserver(medir);
+    for (const { item, conteudo } of elementos) {
+      if (item) observador.observe(item);
+      if (conteudo) observador.observe(conteudo);
+    }
+    medir();
+    return () => observador.disconnect();
+    // `editando` troca a moldura (e o elemento medido) dos componentes
+  }, [idsAutomaticos, telaEstreita, editando, temGrade, linhaPx]);
 
   const [previa, setPrevia] = useState<Previa | null>(null);
   const previaRef = useRef<Previa | null>(null);
@@ -122,6 +171,8 @@ export default function DashboardCanvas({
   const autoRolagemRef = useRef<number | null>(null);
   const colunaRef = useRef(larguraColuna);
   colunaRef.current = larguraColuna;
+  const linhaRef = useRef(linhaPx);
+  linhaRef.current = linhaPx;
   const onAlterarRef = useRef(onAlterar);
   onAlterarRef.current = onAlterar;
 
@@ -147,11 +198,11 @@ export default function DashboardCanvas({
     const o = g.original;
     let caixa: Caixa;
     if (g.tipo === "mover") {
-      caixa = { x: o.x + dx / cw, y: o.y + dy / ALTURA_LINHA_PX, largura: o.largura, altura: o.altura };
+      caixa = { x: o.x + dx / cw, y: o.y + dy / linhaRef.current, largura: o.largura, altura: o.altura };
     } else {
       const eixo = g.eixo || "se";
       const px = Math.round(dx / cw);
-      const py = Math.round(dy / ALTURA_LINHA_PX);
+      const py = Math.round(dy / linhaRef.current);
       let { x, y, largura, altura } = o;
       if (eixo.includes("e")) largura = limitar(o.largura + px, g.minL, COLUNAS_GRADE - o.x);
       if (eixo.includes("w")) {
@@ -239,7 +290,10 @@ export default function DashboardCanvas({
     document.body.classList.remove("dash-arrastando", "dash-resizing");
     setPrevia(null);
     if (g?.ativo && p && !mesmasPosicoes(p.widgets, g.base)) {
-      onAlterarRef.current?.(p.widgets);
+      // A altura medida pode passar do que o layout guarda
+      onAlterarRef.current?.(
+        p.widgets.map((w) => ({ ...w, altura: limitar(w.altura, 1, ALTURA_MAX_GRADE) }))
+      );
     }
   }, [aoMoverPonteiro, aoRolar]);
 
@@ -326,7 +380,7 @@ export default function DashboardCanvas({
       <div className="dash-grid">
         {ordenarPorPosicao(widgets).map((w) => (
           <div
-            className="dash-item"
+            className={definicaoDe(w.tipo)?.alturaAutomatica ? "dash-item dash-item-auto" : "dash-item"}
             key={w.id}
             data-widget-id={w.id}
             style={{
@@ -352,15 +406,17 @@ export default function DashboardCanvas({
   return (
     <div
       ref={refGrade}
+      data-linha-px={linhaPx}
       className={editando ? "dash-grade dash-grade-guia" : "dash-grade"}
       style={{
         position: "relative",
         margin: -RESPIRO_GRADE_PX,
-        height: linhas * ALTURA_LINHA_PX,
+        height: linhas * linhaPx,
+        ...({ "--fator-grade": fator } as CSSProperties),
         // Pontos nos cantos das células, para mostrar onde o componente pode encaixar
-        backgroundSize: editando ? `${larguraColuna}px ${ALTURA_LINHA_PX}px` : undefined,
+        backgroundSize: editando ? `${larguraColuna}px ${linhaPx}px` : undefined,
         backgroundPosition: editando
-          ? `${-larguraColuna / 2}px ${-ALTURA_LINHA_PX / 2}px`
+          ? `${-larguraColuna / 2}px ${-linhaPx / 2}px`
           : undefined,
       }}
     >
@@ -375,9 +431,9 @@ export default function DashboardCanvas({
               style={{
                 position: "absolute",
                 left: c.x * larguraColuna + RESPIRO_GRADE_PX,
-                top: c.y * ALTURA_LINHA_PX + RESPIRO_GRADE_PX,
+                top: c.y * linhaPx + RESPIRO_GRADE_PX,
                 width: c.largura * larguraColuna - 2 * RESPIRO_GRADE_PX,
-                height: c.altura * ALTURA_LINHA_PX - 2 * RESPIRO_GRADE_PX,
+                height: c.altura * linhaPx - 2 * RESPIRO_GRADE_PX,
                 borderRadius: 8,
                 border: "2px dashed var(--accent)",
                 background: "var(--accent-glow)",
@@ -394,15 +450,15 @@ export default function DashboardCanvas({
         const redimensionando = previa?.tipo === "redimensionar" && previa.id === w.id;
 
         let left = c.x * larguraColuna;
-        let top = c.y * ALTURA_LINHA_PX;
+        let top = c.y * linhaPx;
         let width = c.largura * larguraColuna;
-        let height = c.altura * ALTURA_LINHA_PX;
+        let height = c.altura * linhaPx;
         if (arrastando && previa) {
           const o = previa.original;
           left = o.x * larguraColuna + previa.dx;
-          top = o.y * ALTURA_LINHA_PX + previa.dy;
+          top = o.y * linhaPx + previa.dy;
           width = o.largura * larguraColuna;
-          height = o.altura * ALTURA_LINHA_PX;
+          height = o.altura * linhaPx;
         }
 
         return (
@@ -416,7 +472,8 @@ export default function DashboardCanvas({
               top,
               width,
               height,
-              padding: RESPIRO_GRADE_PX,
+              padding: c.altura === 0 ? 0 : RESPIRO_GRADE_PX,
+              overflow: c.altura === 0 ? "hidden" : undefined,
               boxSizing: "border-box",
               minWidth: 0,
               zIndex: arrastando ? 30 : redimensionando ? 20 : undefined,
@@ -461,7 +518,7 @@ export default function DashboardCanvas({
               )}
 
               {podeEditarGrade &&
-                ALCAS.map((a) => (
+                ALCAS.filter((a) => !definicaoDe(w.tipo)?.alturaAutomatica || a.eixo === "e" || a.eixo === "w").map((a) => (
                   <div
                     key={a.eixo}
                     className="dash-resize-handle"
@@ -502,6 +559,7 @@ export default function DashboardCanvas({
                 dados={dados?.widgets?.[w.id]}
                 acoes={renderAcoes?.(w)}
                 arrastavel={podeEditarGrade}
+                escalar
               />
             </div>
           </div>

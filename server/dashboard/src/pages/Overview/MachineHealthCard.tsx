@@ -1,12 +1,5 @@
-import { useMemo } from "react";
-import {
-  Activity,
-  ArrowDown,
-  ArrowUp,
-  EyeOff,
-  GripVertical,
-  Network,
-} from "lucide-react";
+import { useContext, useMemo, type ReactNode } from "react";
+import { Activity, ArrowDown, ArrowUp, Network } from "lucide-react";
 import { Machine, MaquinaSemBackup } from "../../api/types";
 import StatusBadge from "../../components/StatusBadge";
 import { PhysicalDisksLine } from "../Machines/MachineDetail/components/PhysicalDisks";
@@ -21,116 +14,31 @@ import {
   parseTelemetry,
 } from "../Machines/MachineDetail/telemetry";
 import { serverUtcMs } from "../Machines/MachineDetail/utils";
-import { Span, SPANS } from "./layout";
 import { fmtAtraso } from "./gravidade";
 import RingGauge from "./RingGauge";
+import Escala, { EscalaContext } from "../Dashboards/Escala";
 import { useRotulos } from "../../contexts/AuthContext";
 
 interface Props {
   machine: Machine;
   nowMs: number;
-  span: Span;
-  editing: boolean;
-  onSpanChange: (s: Span) => void;
-  onHide: () => void;
   semBackup?: MaquinaSemBackup;
+  // Ações do modo edição (mover, largura, tirar da tela)
+  barra?: ReactNode;
 }
 
 // Card compacto da máquina na Visão Geral com medidores em anel
-export default function MachineHealthCard({
-  machine,
-  nowMs,
-  span,
-  editing,
-  onSpanChange,
-  onHide,
-  semBackup,
-}: Props) {
+export default function MachineHealthCard({ machine, nowMs, semBackup, barra }: Props) {
   const { singularMin } = useRotulos();
+  const escala = useContext(EscalaContext);
   const t = useMemo(() => parseTelemetry(machine.telemetry), [machine.telemetry]);
   const level = t ? overallLevel(t) : null;
   const isOnline = machine.active && machine.is_online;
   const initial = (machine.name || "M").charAt(0).toUpperCase();
   const cliente = machine.customer_name || `Sem ${singularMin}`;
 
-  return (
-    <div
-      className="client-card"
-      style={{
-        cursor: editing ? "default" : "pointer",
-        position: "relative",
-        height: "100%",
-        display: "flex",
-        flexDirection: "column",
-        padding: "12px 14px",
-        outline: editing ? "1px dashed var(--border-accent)" : undefined,
-        outlineOffset: editing ? 2 : undefined,
-      }}
-    >
-      {/* Faixa do modo edição: alça, largura e remover */}
-      {editing && (
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            marginBottom: 8,
-            paddingBottom: 6,
-            borderBottom: "1px solid var(--border)",
-          }}
-        >
-          <span
-            data-drag-handle
-            title="Arraste para reordenar"
-            style={{ display: "flex", cursor: "grab", color: "var(--text-muted)" }}
-          >
-            <GripVertical size={16} />
-          </span>
-
-          <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-            {SPANS.map(s => {
-              const isActive = span === s.span;
-              return (
-                <button
-                  key={s.span}
-                  type="button"
-                  title={`Largura: ${s.label}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onSpanChange(s.span);
-                  }}
-                  style={{
-                    background: isActive ? "var(--accent)" : "var(--surface-2)",
-                    color: isActive ? "#fff" : "var(--text-primary)",
-                    border: "1px solid var(--border)",
-                    padding: "2px 8px",
-                    fontSize: 11,
-                    borderRadius: 6,
-                    cursor: "pointer",
-                    fontWeight: isActive ? 600 : 400,
-                  }}
-                >
-                  {s.label}
-                </button>
-              );
-            })}
-          </div>
-
-          <button
-            type="button"
-            className="btn-icon"
-            title="Remover da visão geral"
-            onClick={(e) => {
-              e.stopPropagation();
-              onHide();
-            }}
-            style={{ marginLeft: "auto", width: 26, height: 26 }}
-          >
-            <EyeOff size={14} />
-          </button>
-        </div>
-      )}
-
+  const miolo = (
+    <div style={{ display: "flex", flexDirection: "column", flex: "1 0 auto", padding: "12px 14px" }}>
       {/* Cabeçalho */}
       <div className="client-card-header" style={{ marginBottom: 8 }}>
         <div style={{ display: "flex", gap: 10, alignItems: "center", minWidth: 0 }}>
@@ -372,6 +280,7 @@ Equipamentos: ${semBackup.equipamentos.join(", ")}` : ""}`}
       <div
         style={{
           marginTop: "auto",
+          flexShrink: 0,
           paddingTop: 8,
           borderTop: "1px solid var(--border)",
           fontSize: 11,
@@ -384,6 +293,25 @@ Equipamentos: ${semBackup.equipamentos.join(", ")}` : ""}`}
       >
         {`${machine.nvr_count} equip. · backup ${fmtAgendaCurta(agendaDosCampos(machine))} · último ${fmtDate(machine.last_backup_at, { short: true, empty: "nunca" })}`}
       </div>
+    </div>
+  );
+
+  return (
+    <div
+      className="client-card maquina-box"
+      style={{ cursor: barra ? "inherit" : "pointer", display: "flex", flexDirection: "column", padding: 0 }}
+    >
+      {barra}
+
+      {escala ? (
+        <div style={{ flex: "1 1 0", minHeight: 0 }}>
+          <Escala {...escala} coluna>
+            {miolo}
+          </Escala>
+        </div>
+      ) : (
+        miolo
+      )}
     </div>
   );
 }

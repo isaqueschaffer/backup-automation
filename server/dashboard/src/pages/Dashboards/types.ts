@@ -5,6 +5,9 @@ export type Altura = number;
 // cartões (o item tem 6 px de respiro em cada lado), então 2 linhas = 1 linha antiga de 50 px + 12 px.
 export const COLUNAS_GRADE = 24;
 export const ALTURA_LINHA_PX = 31;
+// Largura da grade numa tela comum (1500 px com o menu aberto): a altura da linha e o conteúdo dos componentes
+// acompanham a largura real da grade em relação a ela
+export const LARGURA_GRADE_BASE_PX = 1208;
 export const RESPIRO_GRADE_PX = 6;
 export const ALTURA_MAX_GRADE = 80;
 export type TipoWidget =
@@ -19,7 +22,11 @@ export type TipoWidget =
   | "status_nvr"
   | "antenas"
   | "status_olt"
-  | "alarmes_defense";
+  | "alarmes_defense"
+  | "visao_numeros"
+  | "visao_sem_backup"
+  | "visao_maquinas"
+  | "visao_maquina";
 
 export interface WidgetInstancia {
   id: string;
@@ -30,12 +37,16 @@ export interface WidgetInstancia {
   largura: Largura;
   altura: Altura;
   config: Record<string, unknown>;
+  // Só na Visão Geral: Clientes que o componente soma (vazio = todos)
+  clientes?: string[];
 }
 
 export interface DashboardLayout {
   schema_version: number;
   filtros: { periodo: Periodo };
   widgets: WidgetInstancia[];
+  // Só na Visão Geral: máquinas que o usuário tirou da tela
+  maquinas_ocultas?: string[];
 }
 
 export interface DadosWidget {
@@ -74,6 +85,7 @@ export interface OpcaoEquipamento {
 export interface OpcoesDashboard {
   maquinas: OpcaoMaquina[];
   equipamentos: OpcaoEquipamento[];
+  clientes?: OpcaoMaquina[];
 }
 
 export interface Compartilhamento {

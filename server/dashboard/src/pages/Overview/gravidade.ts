@@ -1,4 +1,3 @@
-import { useCallback, useState } from "react";
 import { Machine, MaquinaSemBackup } from "../../api/types";
 import { overallLevel, parseTelemetry } from "../Machines/MachineDetail/telemetry";
 
@@ -30,45 +29,4 @@ export function fmtAtraso(minutos: number): string {
   const h = Math.floor(minutos / 60);
   if (h < 48) return `${h} h`;
   return `${Math.floor(h / 24)} dias`;
-}
-
-export type Ordem = "gravidade" | "personalizada";
-export type Modo = "cards" | "lista";
-
-interface Vista {
-  ordem: Ordem;
-  modo: Modo;
-}
-
-const CHAVE = "trilan.overview.vista.v1";
-
-function carregar(): Vista {
-  const padrao: Vista = { ordem: "gravidade", modo: "cards" };
-  try {
-    const bruto = JSON.parse(localStorage.getItem(CHAVE) || "null");
-    if (!bruto || typeof bruto !== "object") return padrao;
-    return {
-      ordem: bruto.ordem === "personalizada" ? "personalizada" : "gravidade",
-      modo: bruto.modo === "lista" ? "lista" : "cards",
-    };
-  } catch {
-    return padrao;
-  }
-}
-
-// Preferência de visualização (por navegador)
-export function useVista() {
-  const [vista, setVista] = useState<Vista>(carregar);
-  const mudar = useCallback((parcial: Partial<Vista>) => {
-    setVista(prev => {
-      const prox = { ...prev, ...parcial };
-      try {
-        localStorage.setItem(CHAVE, JSON.stringify(prox));
-      } catch {
-        // sem armazenamento: vale só nesta aba
-      }
-      return prox;
-    });
-  }, []);
-  return { ...vista, mudar };
 }

@@ -873,20 +873,6 @@ tbody td {
 }
 
 
-/* ── Visão Geral: grade de 12 colunas personalizável ── */
-.overview-grid {
-  display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
-  gap: 12px;
-  align-items: stretch;
-}
-@media (max-width: 1000px) {
-  .overview-item { grid-column: span 6 !important; }
-}
-@media (max-width: 640px) {
-  .overview-item { grid-column: span 12 !important; }
-}
-
 /* ── Dashboards por cliente: grade de 12 colunas ── */
 .dash-grid {
   display: grid;
@@ -1159,11 +1145,8 @@ body.dash-arrastando * { cursor: grabbing !important; }
   .faixa-flutuante span { flex: 1; }
 }
 
-/* ── Visão Geral: sem backup, ordem e modo lista (26/11/2026) ─────────── */
+/* ── Visão Geral: sem backup e lista de máquinas ─────────── */
 .sem-backup-card { padding: 14px 16px; margin-bottom: 24px; border-color: rgba(239,68,68,0.35); }
-.overview-barra { flex-wrap: wrap; }
-.overview-vista { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-.overview-vista .form-input { width: auto; padding: 4px 8px; font-size: 12px; }
 .segmentado { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
 .segmentado button {
   display: inline-flex; align-items: center; gap: 5px;
@@ -1181,10 +1164,6 @@ body.dash-arrastando * { cursor: grabbing !important; }
 }
 .link-botao:hover { color: var(--accent-light); text-decoration: underline; }
 .link-botao:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; border-radius: 4px; }
-@media (max-width: 768px) {
-  .overview-vista { margin-left: 0; width: 100%; }
-}
-
 /* ── Menu "Mais ações" (components/MenuAcoes.tsx) ─────────── */
 .menu-acoes { position: relative; display: inline-flex; }
 .menu-acoes-lista {
@@ -1250,3 +1229,39 @@ body.dash-arrastando * { cursor: grabbing !important; }
     transition-duration: 0.01ms !important; scroll-behavior: auto !important;
   }
 }
+
+/* ── Menu lateral ocultável (computador) ─────────────────── */
+.sidebar-logo { position: relative; }
+.menu-ocultar, .menu-mostrar {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 30px; height: 30px; border-radius: var(--radius-sm);
+  border: 1px solid var(--border); color: var(--text-secondary); cursor: pointer;
+}
+.menu-ocultar { position: absolute; top: 50%; right: 8px; transform: translateY(-50%); background: transparent; }
+.menu-mostrar { position: fixed; top: 10px; left: 10px; z-index: 100; background: var(--bg-surface); }
+.menu-ocultar:hover, .menu-mostrar:hover { color: var(--text-primary); border-color: var(--border-accent); }
+@media (min-width: 769px) {
+  .app-layout.menu-oculto .sidebar { display: none; }
+  .app-layout.menu-oculto .main-content { margin-left: 0; padding: 14px 18px 24px 52px; }
+}
+@media (max-width: 768px) {
+  .menu-ocultar, .menu-mostrar { display: none; }
+}
+
+/* ── Blocos próprios da Visão Geral na grade ─────────────── */
+.widget-livre .stats-grid { margin-bottom: 0; padding-top: 2px; }
+.widget-livre .sem-backup-card { margin-bottom: 0; }
+@media (max-width: 1000px) {
+  .dash-item.dash-item-auto { grid-column: span 12 !important; min-height: 0; }
+  .dash-item-auto:has([data-widget-conteudo]:empty) { display: none; }
+}
+
+/* Box de máquina: o cartão ocupa a caixa da grade e rola quando ela é menor que o conteúdo */
+.maquina-box { height: 100%; overflow: hidden; }
+.maquina-box:hover { transform: none; }
+.maquina-barra {
+  display: flex; justify-content: flex-end; flex-shrink: 0;
+  margin: 8px 14px 0; padding-bottom: 6px; border-bottom: 1px solid var(--border);
+}
+/* A altura das linhas da grade segue a largura: a barra de rolagem não pode mudar a largura e entrar em ciclo */
+html { scrollbar-gutter: stable; }

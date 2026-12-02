@@ -1,0 +1,123 @@
+"""Visão Geral personalizável: layout padrão, blocos exclusivos dela e escopo por conta e por máquina."""
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from fastapi import HTTPException
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from auth import Contexto
+from database import Base
+from models import Conta, Customer, Machine
+from routers import visao_geral as rotas
+from services.dashboards.dados import listar_opcoes_visao_geral, montar_dados_visao_geral
+from services.dashboards.esquemas import SalvarLayoutEntrada
+from services.dashboards.layout import DashboardLayout, catalogo, layout_padrao_visao_geral, validar_referencias
+
+
+@pytest.fixture()
+def db():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    sessao = sessionmaker(bind=engine)()
+    yield sessao
+    sessao.close()
+
+
+def _conta(db, nome, maquinas):
+    conta = Conta(id=uuid4(), nome=nome, tipo="CLIENTE_FINAL")
+    db.add(conta)
+    criadas = []
+    for cliente_nome, maquina_nome in maquinas:
+        cliente = Customer(id=uuid4(), name=cliente_nome, conta_id=conta.id)
+        maquina = Machine(id=uuid4(), name=maquina_nome, customer=cliente, conta_id=conta.id,
+                          api_key_hash=str(uuid4()), api_key_prefix="x", active=True)
+        db.add_all([cliente, maquina])
+        criadas.append(maquina)
+    db.commit()
+    return conta, criadas
+
+
+def _ctx(conta, **extra):
+    base = dict(usuario_id=None, nome="a", email=None, papel="ADMIN", conta_id=conta.id, conta=None,
+                somente_leitura=False)
+    base.update(extra)
+    return Contexto(**base)
+
+
+def _layout(**widget):
+    return DashboardLayout.model_validate({"widgets": [{"id": "s", "tipo": "status_backups", "config": {}, **widget}]})
+
+
+def _nomes(dados):
+    return [m["nome"] for m in dados["widgets"]["s"]["dados"]["maquinas"]]
+
+
+def test_soma_os_clientes_so_da_conta_e_filtra(db):
+    conta, (a, b) = _conta(db, "Um", [("Alfa", "PC"), ("Beta", "PC")])
+    _conta(db, "Dois", [("Outro", "PC")])
+    assert _nomes(montar_dados_visao_geral(db, _ctx(conta), _layout())) == ["Alfa · PC", "Beta · PC"]
+    assert _nomes(montar_dados_visao_geral(db, _ctx(conta), _layout(clientes=[str(b.customer_id)]))) == ["Beta · PC"]
+    restrito = _ctx(conta, papel="LEITURA", maquinas_permitidas=frozenset([a.id]))
+    assert _nomes(montar_dados_visao_geral(db, restrito, _layout())) == ["Alfa · PC"]
+    assert [c["nome"] for c in listar_opcoes_visao_geral(db, restrito)["clientes"]] == ["Alfa"]
+    # o prefixo no nome é só de exibição
+    db.commit()
+    db.expire_all()
+    assert db.get(Machine, a.id).name == "PC"
+
+
+def test_cada_conta_salva_a_sua_com_versao(db):
+    conta, _ = _conta(db, "Um", [])
+    outra, _ = _conta(db, "Dois", [])
+    salvo = rotas.save_visao_geral_dashboard(SalvarLayoutEntrada(layout=_layout(), version=1), db, _ctx(conta))
+    assert salvo.version == 2
+    resposta = SimpleNamespace(headers={})
+    assert rotas.get_visao_geral_dashboard(resposta, db, _ctx(conta)).salvo is True
+    assert rotas.get_visao_geral_dashboard(resposta, db, _ctx(outra)).salvo is False
+    with pytest.raises(HTTPException) as erro:
+        rotas.save_visao_geral_dashboard(SalvarLayoutEntrada(layout=_layout(), version=1), db, _ctx(conta))
+    assert erro.value.status_code == 409
+
+
+def test_blocos_da_visao_geral_nao_entram_no_dashboard_do_cliente(db):
+    assert not any(c["tipo"].startswith("visao_") for c in catalogo())
+    with pytest.raises(HTTPException) as erro:
+        validar_referencias(db, uuid4(), layout_padrao_visao_geral())
+    assert erro.value.status_code == 422
+
+
+def _caixas(layout):
+    return [w.config["maquina"] for w in layout.widgets if w.tipo == "visao_maquina"]
+
+
+def test_cada_maquina_vira_um_box_e_a_tirada_nao_volta(db):
+    conta, (a, b) = _conta(db, "Um", [("Alfa", "PC"), ("Beta", "PC")])
+    _conta(db, "Dois", [("Outro", "PC")])
+    resposta = SimpleNamespace(headers={})
+    inicial = rotas.get_visao_geral_dashboard(resposta, db, _ctx(conta)).layout
+    assert _caixas(inicial) == [str(a.id), str(b.id)]  # por Cliente e máquina
+    caixas = [(w.x, w.y) for w in inicial.widgets if w.tipo == "visao_maquina"]
+    assert caixas[0][1] == caixas[1][1] and caixas[0][0] != caixas[1][0]  # lado a lado
+    # tira a máquina a e salva: ela não volta, e uma máquina nova aparece sozinha
+    sem_a = inicial.model_dump(mode="json")
+    sem_a["widgets"] = [w for w in sem_a["widgets"] if w["config"].get("maquina") != str(a.id)]
+    sem_a["maquinas_ocultas"] = [str(a.id)]
+    rotas.save_visao_geral_dashboard(SalvarLayoutEntrada(layout=sem_a, version=1), db, _ctx(conta))
+    nova = Machine(id=uuid4(), name="Nova", customer_id=b.customer_id, conta_id=conta.id,
+                   api_key_hash=str(uuid4()), api_key_prefix="x", active=True)
+    db.add(nova)
+    db.commit()
+    assert sorted(_caixas(rotas.get_visao_geral_dashboard(resposta, db, _ctx(conta)).layout)) == sorted([str(b.id), str(nova.id)])
+    restrito = _ctx(conta, papel="LEITURA", maquinas_permitidas=frozenset([nova.id]))
+    assert _caixas(rotas.get_visao_geral_dashboard(resposta, db, restrito).layout) == [str(nova.id)]
+
+
+def test_boxes_nao_contam_no_limite_de_componentes():
+    caixas = [{"id": f"m{i}", "tipo": "visao_maquina", "x": 0, "y": i * 14, "largura": 6, "altura": 14,
+               "config": {"maquina": str(uuid4())}} for i in range(60)]
+    assert len(DashboardLayout.model_validate({"widgets": caixas}).widgets) == 60
+    textos = [{"id": f"t{i}", "tipo": "texto", "config": {}} for i in range(41)]
+    with pytest.raises(ValueError):
+        DashboardLayout.model_validate({"widgets": textos})

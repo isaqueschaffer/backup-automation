@@ -98,3 +98,10 @@ class OpcaoEquipamento(BaseModel):
 class OpcoesResposta(BaseModel):
     maquinas: List[OpcaoMaquina]
     equipamentos: List[OpcaoEquipamento]
+    clientes: List[OpcaoMaquina] = Field(default_factory=list)  # só nas opções da Visão Geral
+
+
+class VisaoGeralResposta(BaseModel):
+    layout: DashboardLayout
+    version: int
+    salvo: bool  # False = o usuário ainda não salvou a dele (layout padrão)

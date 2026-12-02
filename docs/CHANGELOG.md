@@ -9,6 +9,17 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-02] — Visão Geral personalizável como o Dashboard do Cliente e menu lateral ocultável
+
+- **Pedido do usuário**: a Visão Geral funcionar como o dash, com as mesmas informações mas ajustável, e o menu lateral poder ser ocultado. Decisões dele: o conteúdo atual vira componente e dá para somar os do Dashboard do Cliente; o arranjo é salvo por usuário no servidor; o menu some por completo.
+- **Visão Geral**: usa a grade do Dashboard por Cliente (mover, redimensionar, adicionar, remover, desfazer, prévia). Blocos próprios "Números de hoje", "Sem backup" (some quando não há pendência) e "Lista de máquinas" (opcional, problemas primeiro), com altura automática. **Cada máquina é um box solto na grade** (`visao_maquina`, ajustado no mesmo dia a pedido do usuário: o primeiro desenho punha todos os cards num bloco só): move, redimensiona e tira da tela (`maquinas_ocultas` no layout; volta por "Adicionar componente"); máquina nova ganha o box sozinha (`completar_com_maquinas`); os boxes não contam no limite de 40 componentes. Os cards deixam de se reordenar sozinhos por gravidade (isso fica na Lista). O arranjo antigo do navegador serve de ponto de partida.
+- **Escala do conteúdo (Visão Geral, Dashboard do Cliente e link público)**, a pedido do usuário no mesmo dia: o conteúdo de cada componente cresce e encolhe com a caixa (`pages/Dashboards/Escala.tsx`: escala pela largura, reduz para caber na altura, lista longa rola; gráficos de histórico e pizza agregada pelas duas medidas; entre 75% e 250%) e a altura das linhas da grade acompanha a largura dela (janela maior ou menu oculto = tudo maior na mesma proporção; base 1208 px). Empilhado (tela estreita) não escala. Conferido no ambiente local em 1100, 1500, 1920 px e celular. Os componentes do Cliente somam os Clientes visíveis, com filtro por Cliente em cada um; o nome da máquina ganha o do Cliente na frente.
+- **Servidor**: tabela `visao_geral_dashboards` (uma por usuário e conta), rotas `/api/v1/visao-geral/dashboard*` (`routers/visao_geral.py`). O somente leitura salva a própria (`get_contexto_preferencia`); o escopo vem sempre do contexto (conta e máquinas liberadas). O Dashboard do Cliente e o link público recusam os blocos `visao_*`.
+- **Menu lateral**: botão no topo do menu oculta; botão ☰ no canto mostra de volta; lembrado no navegador (só computador).
+- **Testes**: `server/api/tests/test_visao_geral.py`; API no container 236 OK, 2 pulados; `tsc` do painel OK; telas conferidas no ambiente local (ver, editar, adicionar, salvar, menu oculto, celular).
+
+---
+
 ### [2026-12-01] — Pesquisa nas listas de equipamento e ONUs lidas na hora pelo MCP
 
 - **Pedido do usuário**: barra de pesquisa onde há listas grandes (galeria do Digifort, gravações, ONUs das OLTs) com "um leque diversificado" de campos; e, no MCP, o status das ONUs lido na hora pelo agente, não a lista que chega a cada 5 min. Decisões dele: pesquisa em Galeria, Gravações, OLT, Antenas e Alarmes; ONU sem IP por enquanto (o agente não lê o IP das ONUs; fica para outra rodada); no MCP, esperar até 90 s e, sem leitura nova, devolver a guardada com aviso.

@@ -187,6 +187,20 @@ class CustomerDashboard(Base):
     customer = relationship("Customer")
 
 
+class VisaoGeralDashboard(Base):
+    """Visão Geral montada por cada usuário, uma por conta (o super admin troca de conta)."""
+    __tablename__ = "visao_geral_dashboards"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    chave = Column(String(80), nullable=False, unique=True)  # "<usuario ou legado>:<conta>"
+    usuario_id = Column(UUID(as_uuid=True), ForeignKey("usuarios.id", ondelete="CASCADE"), nullable=True)
+    conta_id = Column(UUID(as_uuid=True), ForeignKey("contas.id", ondelete="CASCADE"), nullable=True)
+    layout = Column(JSON, nullable=False, default=dict)
+    version = Column(Integer, nullable=False, default=1)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
 class Machine(Base):
     """Máquina: o computador com o agente instalado (tabela 'clients' mantida no BD)."""
     __tablename__ = "clients"

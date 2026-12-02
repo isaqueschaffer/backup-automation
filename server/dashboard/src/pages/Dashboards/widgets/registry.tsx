@@ -3,8 +3,10 @@ import type { LucideIcon } from "lucide-react";
 import {
   Activity,
   BarChart3,
+  Clock,
   HardDrive,
   LayoutGrid,
+  List,
   Network,
   PieChart as IconePizza,
   Server,
@@ -30,7 +32,15 @@ import {
   DadosTexto,
   Largura,
   WidgetInstancia,
+  ALTURA_LINHA_PX,
+  COLUNAS_GRADE,
+  LARGURA_GRADE_BASE_PX,
 } from "../types";
+import type { ConfigEscala } from "../Escala";
+import NumerosHoje from "../../Overview/blocos/NumerosHoje";
+import SemBackup from "../../Overview/blocos/SemBackup";
+import ListaMaquinas from "../../Overview/blocos/ListaMaquinas";
+import MaquinaBox from "../../Overview/blocos/MaquinaBox";
 import ResumoWidget from "./ResumoWidget";
 import SaudeServidorWidget from "./SaudeServidorWidget";
 import StatusBackupsWidget from "./StatusBackupsWidget";
@@ -54,6 +64,21 @@ export type CampoWidget =
   | { chave: string; tipo: "texto"; rotulo: string; max: number }
   | { chave: string; tipo: "telemetria"; rotulo: string };
 
+// Como o conteúdo de um componente escala e em que tamanho ele aparece em 100%
+export function escalaDe(def: DefinicaoWidget, config: Record<string, unknown>): ConfigEscala {
+  const largura = (def.larguraPadrao / COLUNAS_GRADE) * LARGURA_GRADE_BASE_PX;
+  const altura = def.alturaPadrao * ALTURA_LINHA_PX;
+  const fluida =
+    def.tipo === "historico_backups" || (def.tipo === "status_nvr" && config.visual === "agregado");
+  return {
+    // descontados o respiro da grade e, nos componentes com moldura, o cartão e o cabeçalho
+    base: def.cartaoProprio
+      ? { largura: largura - 14, altura: altura - 14 }
+      : { largura: largura - 42, altura: altura - 62 },
+    modo: def.alturaAutomatica ? "auto" : fluida ? "fluida" : "caixa",
+  };
+}
+
 export const LARGURAS: { valor: Largura; rotulo: string }[] = [
   { valor: 6, rotulo: "¼" },
   { valor: 8, rotulo: "⅓" },
@@ -73,12 +98,82 @@ export interface DefinicaoWidget {
   alturaMin: number;
   // Conteúdo que preenche a altura da caixa (gráficos): não é ajustado ao conteúdo
   alturaFluida?: boolean;
+  // Blocos próprios da Visão Geral: não aparecem no Dashboard por Cliente
+  soVisaoGeral?: boolean;
+  // Busca os próprios dados na tela (não espera os do dashboard)
+  semDados?: boolean;
+  // Fora da edição aparece sem a moldura de cartão e o cabeçalho
+  semMoldura?: boolean;
+  // A altura acompanha o conteúdo (conteúdo vazio = não ocupa espaço)
+  alturaAutomatica?: boolean;
+  // O conteúdo já é um cartão: sem a moldura do dashboard, inclusive na edição (as ações vão dentro dele)
+  cartaoProprio?: boolean;
+  // Não aparece em "Adicionar componente"
+  foraDoCatalogo?: boolean;
   configPadrao: Record<string, unknown>;
   campos: CampoWidget[];
-  renderizar: (dados: unknown, widget: WidgetInstancia) => ReactNode;
+  renderizar: (dados: unknown, widget: WidgetInstancia, acoes?: ReactNode) => ReactNode;
 }
 
+const BLOCO_DA_VISAO_GERAL = {
+  soVisaoGeral: true,
+  semDados: true,
+  semMoldura: true,
+  alturaAutomatica: true,
+  larguraPadrao: 24,
+  larguraMin: 6,
+  alturaMin: 1,
+  campos: [] as CampoWidget[],
+};
+
 export const DEFINICOES: Record<string, DefinicaoWidget> = {
+  visao_numeros: {
+    ...BLOCO_DA_VISAO_GERAL,
+    tipo: "visao_numeros",
+    rotulo: "Números de hoje",
+    descricao: "Clientes, máquinas online e backups de hoje",
+    icone: BarChart3,
+    alturaPadrao: 5,
+    configPadrao: {},
+    renderizar: () => <NumerosHoje />,
+  },
+  visao_sem_backup: {
+    ...BLOCO_DA_VISAO_GERAL,
+    tipo: "visao_sem_backup",
+    rotulo: "Sem backup",
+    descricao: "Máquinas sem o backup do último horário agendado",
+    icone: Clock,
+    alturaPadrao: 8,
+    configPadrao: {},
+    renderizar: (_dados, widget) => <SemBackup widget={widget} />,
+  },
+  visao_maquinas: {
+    ...BLOCO_DA_VISAO_GERAL,
+    tipo: "visao_maquinas",
+    rotulo: "Lista de máquinas",
+    descricao: "Todas as máquinas em tabela, com os problemas primeiro",
+    icone: List,
+    alturaPadrao: 12,
+    configPadrao: {},
+    renderizar: (_dados, widget) => <ListaMaquinas widget={widget} />,
+  },
+  visao_maquina: {
+    tipo: "visao_maquina",
+    rotulo: "Máquina",
+    descricao: "O box de uma máquina, com a saúde dela",
+    icone: Server,
+    soVisaoGeral: true,
+    semDados: true,
+    cartaoProprio: true,
+    foraDoCatalogo: true,
+    larguraPadrao: 6,
+    alturaPadrao: 15,
+    larguraMin: 4,
+    alturaMin: 5,
+    configPadrao: {},
+    campos: [],
+    renderizar: (_dados, widget, acoes) => <MaquinaBox widget={widget} acoes={acoes} />,
+  },
   resumo: {
     tipo: "resumo",
     rotulo: "Resumo",

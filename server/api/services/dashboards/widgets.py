@@ -5,18 +5,21 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm.attributes import set_committed_value
 
+from auth import Contexto
 from models import Backup, Customer, Machine, NVR
 from routers.machines import check_machine_online
 from schemas import TIPOS_EQUIPAMENTO
 from services.camera_offline import segundos_offline
+from services.escopo import filtrar_maquinas as restringir_maquinas, filtrar_por_conta
 from .registro import TipoWidget, registrar
 
 
 @dataclass
 class ContextoDados:
     db: Session
-    customer: Customer
+    customer: Optional[Customer] # None na Visão Geral (junta os Clientes da conta)
     maquinas: List[Machine]      # só as máquinas ATIVAS do cliente, com equipamentos já carregados
     periodo: str                 # filtro global: "24h" | "7d" | "30d"
     agora: datetime              # utcnow naive
@@ -39,6 +42,21 @@ def carregar_contexto(db: Session, customer: Customer, periodo: str, publico: bo
         agora=datetime.utcnow(),
         publico=publico,
     )
+
+
+def carregar_contexto_visao_geral(db: Session, ctx: Contexto, periodo: str) -> ContextoDados:
+    """Máquinas ativas de todos os Clientes que o usuário vê (conta do contexto e máquinas liberadas a ele)."""
+    consulta = db.query(Machine).options(selectinload(Machine.equipamentos), selectinload(Machine.customer))
+    consulta = filtrar_por_conta(consulta.filter(Machine.active == True), Machine.conta_id, ctx)
+    # populate_existing: relê o nome original se a sessão já tinha a máquina (senão o prefixo abaixo dobraria)
+    maquinas = restringir_maquinas(consulta, Machine.id, ctx).populate_existing().all()
+    maquinas.sort(key=lambda m: ((m.customer.name if m.customer else "").lower(), m.name.lower()))
+    for m in maquinas:
+        # Com vários Clientes juntos, o nome da máquina leva o do Cliente. set_committed_value não marca a linha
+        # como alterada: nada disto vai para o banco.
+        if m.customer is not None:
+            set_committed_value(m, "name", f"{m.customer.name} · {m.name}")
+    return ContextoDados(db=db, customer=None, maquinas=maquinas, periodo=periodo, agora=datetime.utcnow())
 
 
 PERIODO_HORAS = {"24h": 24, "7d": 168, "30d": 720}
@@ -1378,3 +1396,37 @@ registrar(TipoWidget(
     altura_padrao=12,
     construir=construir_alarmes_defense,
 ))
+
+
+# ─── Blocos próprios da Visão Geral ─────────────────────────────────────
+# A tela desenha estes com /stats e /machines (atualizados a cada 10 s); aqui só se valida o que fica salvo.
+class ConfigVisaoSimples(BaseModel):
+    model_config = {"extra": "forbid"}
+
+
+class ConfigVisaoMaquina(BaseModel):
+    """Um box por máquina: cada uma é um componente solto na grade."""
+    model_config = {"extra": "forbid"}
+    maquina: UUID
+
+
+def construir_bloco_da_tela(ctx: ContextoDados, config: BaseModel) -> Dict[str, Any]:
+    return {}
+
+
+for _tipo, _rotulo, _descricao, _modelo, _altura in (
+    ("visao_numeros", "Números de hoje", "Clientes, máquinas online e backups de hoje", ConfigVisaoSimples, 5),
+    ("visao_sem_backup", "Sem backup", "Máquinas sem o backup do último horário agendado", ConfigVisaoSimples, 8),
+    ("visao_maquinas", "Lista de máquinas", "Todas as máquinas em tabela, com os problemas primeiro", ConfigVisaoSimples, 12),
+    ("visao_maquina", "Máquina", "O box de uma máquina, com a saúde dela", ConfigVisaoMaquina, 15),
+):
+    registrar(TipoWidget(
+        tipo=_tipo,
+        rotulo=_rotulo,
+        descricao=_descricao,
+        config_model=_modelo,
+        largura_padrao=6 if _tipo == "visao_maquina" else 24,
+        altura_padrao=_altura,
+        construir=construir_bloco_da_tela,
+        so_visao_geral=True,
+    ))

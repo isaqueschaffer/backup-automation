@@ -13,7 +13,7 @@ from auth import Contexto, get_contexto
 from services.escopo import filtrar_maquinas, filtrar_por_conta
 from services.agenda import inicio_do_dia_brasilia_utc, maquina_online, sem_backup_desde_o_agendado
 from config import settings
-from routers import auth_router, machines, customers, nvrs, backups, agent, settings_router, equipamentos, dashboards, public_dashboard, storage_admin, contas_admin, conta, notificacoes, auditoria, consultas
+from routers import auth_router, machines, customers, nvrs, backups, agent, settings_router, equipamentos, dashboards, public_dashboard, visao_geral, storage_admin, contas_admin, conta, notificacoes, auditoria, consultas
 from routers.agent_update import agent_router as update_agent_router, admin_router as update_admin_router
 
 # ─── Create tables on startup ──────────────────────────────────────────────
@@ -437,6 +437,7 @@ app.include_router(customers.router)     # Clientes: /api/v1/clients
 app.include_router(machines.router)      # Máquinas: /api/v1/machines
 app.include_router(equipamentos.router)  # Equipamentos: /api/v1/machines/{machine_id}/equipamentos
 app.include_router(dashboards.router)         # Dashboards (admin): /api/v1/clients/{id}/dashboard e /api/v1/dashboards
+app.include_router(visao_geral.router)        # Visão Geral de cada usuário: /api/v1/visao-geral
 app.include_router(public_dashboard.router)   # Dashboard público por link: /api/v1/public/dashboard
 app.include_router(nvrs.router, include_in_schema=False)  # mantido para compatibilidade
 app.include_router(backups.router)

@@ -1,17 +1,21 @@
+import type { ReactNode } from "react";
 import Modal from "../../components/Modal";
 import { DEFINICOES, DefinicaoWidget } from "./widgets/registry";
 
 interface Props {
   onEscolher: (def: DefinicaoWidget) => void;
   onClose: () => void;
+  visaoGeral?: boolean;
+  extra?: ReactNode;
 }
 
 // Modal de seleção para adicionar um novo componente ao dashboard
-export default function AddWidgetModal({ onEscolher, onClose }: Props) {
-  const lista = Object.values(DEFINICOES);
+export default function AddWidgetModal({ onEscolher, onClose, visaoGeral, extra }: Props) {
+  const lista = Object.values(DEFINICOES).filter((d) => !d.foraDoCatalogo && (visaoGeral || !d.soVisaoGeral));
 
   return (
     <Modal title="Adicionar componente" onClose={onClose} width={640}>
+      {extra}
       <div
         style={{
           display: "grid",

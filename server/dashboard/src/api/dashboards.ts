@@ -96,3 +96,25 @@ export const savePublicLayout = (
   version: number
 ): Promise<{ layout: DashboardLayout; version: number }> =>
   publico.put("/layout", { layout, version }, { headers: { "X-Dashboard-Token": token } }).then((r) => r.data);
+
+// ── Visão Geral de cada usuário ───────────────────────────────────────
+
+type LayoutSalvo = { layout: DashboardLayout; version: number };
+
+export const fetchVisaoGeral = (): Promise<LayoutSalvo & { salvo: boolean }> =>
+  api.get("/visao-geral/dashboard").then((r) => r.data);
+
+export const saveVisaoGeral = (layout: DashboardLayout, version: number): Promise<LayoutSalvo> =>
+  api.put("/visao-geral/dashboard", { layout, version }).then((r) => r.data);
+
+export const restoreVisaoGeral = (): Promise<LayoutSalvo> =>
+  api.post("/visao-geral/dashboard/restore-default").then((r) => r.data);
+
+export const fetchVisaoGeralData = (): Promise<DadosDashboard> =>
+  api.get("/visao-geral/dashboard/data").then((r) => r.data);
+
+export const fetchVisaoGeralPreview = (layout: DashboardLayout): Promise<DadosDashboard> =>
+  api.post("/visao-geral/dashboard/preview", { layout }).then((r) => r.data);
+
+export const fetchVisaoGeralOptions = (): Promise<OpcoesDashboard> =>
+  api.get("/visao-geral/dashboard/opcoes").then((r) => r.data);

@@ -24,6 +24,8 @@ import {
 import { DefinicaoWidget, definicaoDe } from "./widgets/registry";
 import { linhasDoConteudo } from "./medirConteudo";
 import { useDashboardDraft } from "./useDashboardDraft";
+import { EdicaoWidgetContext } from "./edicaoWidget";
+import MaquinasOcultas from "../Overview/blocos/MaquinasOcultas";
 import DashboardCanvas from "./DashboardCanvas";
 import WidgetAcoesEdicao from "./WidgetAcoesEdicao";
 import AddWidgetModal from "./AddWidgetModal";
@@ -44,6 +46,10 @@ interface Props {
   onSalvo: (r: { layout: DashboardLayout; version: number }) => void;
   onConflito: () => void;
   barraExtra?: ReactNode;
+  // Visão Geral: libera os blocos dela e o filtro por Cliente em cada componente
+  visaoGeral?: boolean;
+  // Avisa quando há um rascunho aberto (edição ou prévia)
+  onModo?: (editando: boolean) => void;
 }
 
 function extrairErro(err: unknown, fallback: string): string {
@@ -71,6 +77,8 @@ export default function DashboardWorkspace({
   onSalvo,
   onConflito,
   barraExtra,
+  visaoGeral,
+  onModo,
 }: Props) {
   const { toast } = useToast();
   const confirmar = useConfirm();
@@ -89,6 +97,7 @@ export default function DashboardWorkspace({
     dirty,
     adicionar,
     remover,
+    mostrarMaquinas,
     definirWidgets,
     atualizar,
     setPeriodo,
@@ -124,6 +133,10 @@ export default function DashboardWorkspace({
     window.addEventListener("keydown", aoTeclar);
     return () => window.removeEventListener("keydown", aoTeclar);
   }, [modo, modalAberto, desfazer, refazer]);
+
+  useEffect(() => {
+    onModo?.(modo !== "ver");
+  }, [modo, onModo]);
 
   // Carrega opções uma única vez ao entrar em edição ou prévia
   useEffect(() => {
@@ -257,7 +270,7 @@ export default function DashboardWorkspace({
       const widget = draft.widgets.find((w) => w.id === id);
       if (!widget) return;
       const def = definicaoDe(widget.tipo);
-      if (def?.alturaFluida) return;
+      if (def?.alturaFluida || def?.alturaAutomatica) return;
 
       const linhas = linhasDoConteudo(item);
       if (linhas === null || linhas === widget.altura) return;
@@ -267,7 +280,16 @@ export default function DashboardWorkspace({
     [draft.widgets, atualizar]
   );
 
+  const edicao = useMemo(
+    () => ({
+      editando: modo === "editar",
+      atualizarConfig: (id: string, config: Record<string, unknown>) => atualizar(id, { config }),
+    }),
+    [modo, atualizar]
+  );
+
   return (
+    <EdicaoWidgetContext.Provider value={edicao}>
     <div>
       {/* Barra superior de ações */}
       {modo === "ver" && (
@@ -501,6 +523,18 @@ export default function DashboardWorkspace({
       {/* Modais de adição e configuração */}
       {modalAdicionar && (
         <AddWidgetModal
+          visaoGeral={visaoGeral}
+          extra={
+            visaoGeral && draft.maquinas_ocultas?.length ? (
+              <MaquinasOcultas
+                ids={draft.maquinas_ocultas}
+                onMostrar={(ids) => {
+                  mostrarMaquinas(ids);
+                  setModalAdicionar(false);
+                }}
+              />
+            ) : undefined
+          }
           onEscolher={handleEscolherWidget}
           onClose={() => setModalAdicionar(false)}
         />
@@ -508,6 +542,7 @@ export default function DashboardWorkspace({
 
       {widgetConfigurando && (
         <WidgetConfigModal
+          visaoGeral={visaoGeral}
           widget={widgetConfigurando}
           opcoes={opcoes}
           onSalvar={(patch) => {
@@ -518,5 +553,6 @@ export default function DashboardWorkspace({
         />
       )}
     </div>
+    </EdicaoWidgetContext.Provider>
   );
 }

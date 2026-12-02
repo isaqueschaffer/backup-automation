@@ -8,8 +8,9 @@ import { useRotulos } from "../../contexts/AuthContext";
 interface Props {
   widget: WidgetInstancia;
   opcoes: OpcoesDashboard | null;
-  onSalvar: (patch: { titulo: string | null; config: Record<string, unknown> }) => void;
+  onSalvar: (patch: { titulo: string | null; config: Record<string, unknown>; clientes?: string[] }) => void;
   onClose: () => void;
+  visaoGeral?: boolean;
 }
 
 // Modal de configuração individual das propriedades e filtros de um componente
@@ -18,8 +19,11 @@ export default function WidgetConfigModal({
   opcoes,
   onSalvar,
   onClose,
+  visaoGeral,
 }: Props) {
-  const { singularMin } = useRotulos();
+  const { singularMin, plural } = useRotulos();
+  const [clientes, setClientes] = useState<string[]>(() => widget.clientes ?? []);
+  const filtraClientes = visaoGeral && widget.tipo !== "visao_numeros" && widget.tipo !== "texto";
   const def = definicaoDe(widget.tipo);
   const rotulo = def?.rotulo || "Componente";
 
@@ -42,6 +46,7 @@ export default function WidgetConfigModal({
     onSalvar({
       titulo: limpo.length > 0 ? limpo : null,
       config,
+      ...(visaoGeral ? { clientes } : {}),
     });
     onClose();
   };
@@ -106,7 +111,7 @@ export default function WidgetConfigModal({
             )}
           </div>
           <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 4 }}>
-            Nenhuma marcada = todas as máquinas do {singularMin}.
+            Nenhuma marcada = todas as máquinas{visaoGeral ? "." : ` do ${singularMin}.`}
           </div>
         </div>
       );
@@ -404,6 +409,37 @@ export default function WidgetConfigModal({
             placeholder={rotulo}
           />
         </div>
+
+        {filtraClientes && (
+          <div>
+            <label
+              style={{ display: "block", fontSize: 13, fontWeight: 500, marginBottom: 6, color: "var(--text-secondary)" }}
+            >
+              {plural} somados
+            </label>
+            {!opcoes ? (
+              <span className="spinner" />
+            ) : (
+              <div
+                style={{ maxHeight: 160, overflowY: "auto", border: "1px solid var(--border)", borderRadius: 6, padding: 8, background: "var(--surface)" }}
+              >
+                {(opcoes.clientes ?? []).map((c) => (
+                  <label key={c.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 0", cursor: "pointer", fontSize: 13 }}>
+                    <input
+                      type="checkbox"
+                      checked={clientes.includes(c.id)}
+                      onChange={() =>
+                        setClientes((a) => (a.includes(c.id) ? a.filter((x) => x !== c.id) : [...a, c.id]))
+                      }
+                    />
+                    <span>{c.nome}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+            <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 4 }}>Nenhum marcado = todos.</div>
+          </div>
+        )}
 
         {campos.map((campo) => (
           <div key={campo.chave}>

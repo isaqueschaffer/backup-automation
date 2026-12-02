@@ -199,6 +199,16 @@ def get_contexto(
     return ctx
 
 
+def get_contexto_preferencia(
+    credentials: HTTPAuthorizationCredentials = Security(bearer_scheme),
+    x_conta_id: Optional[str] = Header(None, alias="X-Conta-ID"),
+    db: Session = Depends(get_db),
+) -> Contexto:
+    """Como `get_contexto`, mas sem barrar o somente leitura. Só para preferências de tela do PRÓPRIO usuário
+    (a Visão Geral de cada um): nunca em rota que altere cadastro ou algo que outra pessoa veja."""
+    return _montar_contexto(credentials.credentials, x_conta_id, db)
+
+
 def get_contexto_teste(
     request: Request,
     credentials: HTTPAuthorizationCredentials = Security(bearer_scheme),

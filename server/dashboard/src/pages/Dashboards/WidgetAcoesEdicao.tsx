@@ -1,5 +1,6 @@
 import { ChevronsUpDown, GripVertical, Maximize2, Settings, Trash2 } from "lucide-react";
 import { WidgetInstancia } from "./types";
+import { definicaoDe } from "./widgets/registry";
 
 interface Props {
   widget: WidgetInstancia;
@@ -17,6 +18,8 @@ export default function WidgetAcoesEdicao({
   onConfigurar,
   onRemover,
 }: Props) {
+  // O box de máquina não tem o que configurar; removê-lo é tirar a máquina da tela
+  const caixa = definicaoDe(widget.tipo)?.cartaoProprio;
   return (
     <div
       style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}
@@ -77,7 +80,7 @@ export default function WidgetAcoesEdicao({
         <ChevronsUpDown size={14} style={{ flexShrink: 0 }} />
       </button>
 
-      <button
+      {!caixa && <button
         type="button"
         className="btn-icon"
         title="Configurar componente"
@@ -88,12 +91,12 @@ export default function WidgetAcoesEdicao({
         }}
       >
         <Settings size={14} style={{ flexShrink: 0 }} />
-      </button>
+      </button>}
 
       <button
         type="button"
         className="btn-icon"
-        title="Remover componente"
+        title={caixa ? "Tirar esta máquina da tela" : "Remover componente"}
         style={{ width: 26, height: 26, color: "var(--err)", flexShrink: 0 }}
         onClick={(e) => {
           e.stopPropagation();

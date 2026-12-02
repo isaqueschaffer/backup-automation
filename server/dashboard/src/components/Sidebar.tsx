@@ -15,6 +15,7 @@ import {
   Building2,
   Bell,
   History,
+  PanelLeftClose,
 } from "lucide-react";
 import pkg from "../../package.json";
 
@@ -36,9 +37,10 @@ function getPapelLabel(papel: string): string {
 interface SidebarProps {
   aberta?: boolean;
   onFechar?: () => void;
+  onOcultar?: () => void;
 }
 
-export default function Sidebar({ aberta = false, onFechar }: SidebarProps) {
+export default function Sidebar({ aberta = false, onFechar, onOcultar }: SidebarProps) {
   const { me, logout, contaSelecionadaId, escolherConta } = useAuth();
   const { plural } = useRotulos();
   const isSuperAdmin = useSuperAdmin();
@@ -103,6 +105,9 @@ export default function Sidebar({ aberta = false, onFechar }: SidebarProps) {
             </span>
           </div>
         </div>
+        <button type="button" className="menu-ocultar" onClick={onOcultar} title="Ocultar o menu" aria-label="Ocultar o menu">
+          <PanelLeftClose size={16} />
+        </button>
       </div>
 
       {isSuperAdmin && (

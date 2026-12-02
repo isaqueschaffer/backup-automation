@@ -20,6 +20,11 @@ ALTURA_MIN = 1
 ALTURA_MAX = 80
 Y_MAX = 5000
 MAX_WIDGETS = 40
+# Na Visão Geral cada máquina é um box; eles não contam no limite de componentes
+TIPO_CAIXA_MAQUINA = "visao_maquina"
+MAX_CAIXAS = 1500
+CAIXA_LARGURA = 6
+CAIXA_ALTURA = 15
 
 
 class FiltrosGlobais(BaseModel):
@@ -38,6 +43,8 @@ class WidgetInstancia(BaseModel):
     largura: int = Field(12, ge=LARGURA_MIN, le=LARGURA_MAX)
     altura: int = Field(12, ge=ALTURA_MIN, le=ALTURA_MAX)
     config: Dict[str, Any] = Field(default_factory=dict)
+    # Só na Visão Geral: Clientes que o componente soma (vazio = todos). O Dashboard por Cliente ignora.
+    clientes: List[UUID] = Field(default_factory=list, max_length=500)
 
     @model_validator(mode="after")
     def _validar_tipo_e_config(self):
@@ -140,7 +147,9 @@ class DashboardLayout(BaseModel):
     model_config = {"extra": "forbid"}
     schema_version: int = SCHEMA_ATUAL
     filtros: FiltrosGlobais = Field(default_factory=FiltrosGlobais)
-    widgets: List[WidgetInstancia] = Field(default_factory=list, max_length=MAX_WIDGETS)
+    widgets: List[WidgetInstancia] = Field(default_factory=list, max_length=MAX_CAIXAS)
+    # Só na Visão Geral: máquinas que o usuário tirou (as demais ganham um box sozinhas)
+    maquinas_ocultas: List[UUID] = Field(default_factory=list, max_length=2000)
 
     @model_validator(mode="before")
     @classmethod
@@ -161,6 +170,8 @@ class DashboardLayout(BaseModel):
 
     @model_validator(mode="after")
     def _ids_unicos(self):
+        if sum(1 for w in self.widgets if w.tipo != TIPO_CAIXA_MAQUINA) > MAX_WIDGETS:
+            raise ValueError(f"Máximo de {MAX_WIDGETS} componentes")
         ids = [w.id for w in self.widgets]
         if len(ids) != len(set(ids)):
             raise ValueError("Há widgets com id repetido")
@@ -236,6 +247,8 @@ def ids_referenciados(layout: DashboardLayout) -> Tuple[Set[UUID], Set[UUID]]:
 
 
 def validar_referencias(db: Session, customer_id: UUID, layout: DashboardLayout) -> None:
+    if any(REGISTRO[w.tipo].so_visao_geral for w in layout.widgets):
+        raise HTTPException(status_code=422, detail="Este componente só existe na Visão Geral.")
     maq_rows = db.query(Machine.id).filter(Machine.customer_id == customer_id).all()
     maq_ids = {r[0] for r in maq_rows}
     eq_ids: Set[UUID] = set()
@@ -250,9 +263,69 @@ def validar_referencias(db: Session, customer_id: UUID, layout: DashboardLayout)
         )
 
 
-def layout_do_banco(dashboard: CustomerDashboard) -> DashboardLayout:
+def layout_padrao_visao_geral() -> DashboardLayout:
+    """Os blocos fixos; os boxes das máquinas entram por completar_com_maquinas."""
+    return DashboardLayout(
+        schema_version=SCHEMA_ATUAL,
+        filtros=FiltrosGlobais(periodo="7d"),
+        widgets=[
+            WidgetInstancia(id="numeros", tipo="visao_numeros", x=0, y=0, largura=24, altura=5, config={}),
+            WidgetInstancia(id="sem_backup", tipo="visao_sem_backup", x=0, y=5, largura=24, altura=8, config={}),
+        ],
+    )
+
+
+def completar_com_maquinas(layout: DashboardLayout, maquinas: List[UUID]) -> DashboardLayout:
+    """Um box por máquina que o usuário vê: tira os de máquinas que sumiram do escopo dele e põe os que faltam
+    (máquina nova) no primeiro espaço livre a partir do fim, menos as que ele tirou da tela."""
+    visiveis = set(maquinas)
+    presentes: Set[UUID] = set()
+    widgets: List[WidgetInstancia] = []
+    for w in layout.widgets:
+        if w.tipo == TIPO_CAIXA_MAQUINA:
+            maquina = _parse_uuid(w.config.get("maquina"))
+            if maquina not in visiveis or maquina in presentes:
+                continue
+            presentes.add(maquina)
+        widgets.append(w)
+    ocultas = set(layout.maquinas_ocultas)
+    faltam = [m for m in maquinas if m not in presentes and m not in ocultas]
+    ocupado: Set[Tuple[int, int]] = set()
+    y = max((w.y + w.altura for w in widgets), default=0)
+    # Se a última fileira de boxes tem espaço, a máquina nova entra ao lado deles
+    caixas = [w for w in widgets if w.tipo == TIPO_CAIXA_MAQUINA]
+    if caixas:
+        y = max(w.y for w in caixas)
+    for w in widgets:
+        ocupado.update((lin, col) for lin in range(w.y, w.y + w.altura) for col in range(w.x, w.x + w.largura))
+    for maquina in faltam:
+        while True:
+            x = next(
+                (
+                    x for x in range(0, COLUNAS - CAIXA_LARGURA + 1)
+                    if not any((lin, col) in ocupado
+                               for lin in range(y, y + CAIXA_ALTURA) for col in range(x, x + CAIXA_LARGURA))
+                ),
+                None,
+            )
+            if x is not None:
+                break
+            y += 1
+        ocupado.update((lin, col) for lin in range(y, y + CAIXA_ALTURA) for col in range(x, x + CAIXA_LARGURA))
+        widgets.append(WidgetInstancia(
+            id=f"maq-{maquina}", tipo=TIPO_CAIXA_MAQUINA, x=x, y=y,
+            largura=CAIXA_LARGURA, altura=CAIXA_ALTURA, config={"maquina": str(maquina)},
+        ))
+    return DashboardLayout(
+        schema_version=SCHEMA_ATUAL, filtros=layout.filtros, widgets=widgets[:MAX_CAIXAS],
+        maquinas_ocultas=layout.maquinas_ocultas,
+    )
+
+
+def layout_do_banco(dashboard, padrao=layout_padrao) -> DashboardLayout:
+    """Layout salvo (de um Cliente ou da Visão Geral), migrado para o schema atual; inválido = o padrão."""
     if not dashboard.layout or not isinstance(dashboard.layout, dict):
-        return layout_padrao()
+        return padrao()
     try:
         dados = copy.deepcopy(dashboard.layout)
         schema_ver = dados.get("schema_version")
@@ -276,7 +349,7 @@ def layout_do_banco(dashboard: CustomerDashboard) -> DashboardLayout:
 
         return DashboardLayout.model_validate(dados)
     except Exception:
-        return layout_padrao()
+        return padrao()
 
 
 def catalogo() -> List[Dict[str, Any]]:
@@ -290,4 +363,5 @@ def catalogo() -> List[Dict[str, Any]]:
             "config_schema": tw.config_model.model_json_schema(),
         }
         for tw in REGISTRO.values()
+        if not tw.so_visao_geral
     ]

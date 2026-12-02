@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import { AlertCircle } from "lucide-react";
 import { DadosWidget, WidgetInstancia } from "./types";
-import { definicaoDe } from "./widgets/registry";
+import { definicaoDe, escalaDe } from "./widgets/registry";
+import Escala, { EscalaContext } from "./Escala";
 
 interface Props {
   widget: WidgetInstancia;
@@ -10,12 +11,51 @@ interface Props {
   children?: ReactNode;
   // Em edição, o cabeçalho inteiro serve de alça para arrastar o componente
   arrastavel?: boolean;
+  // Na grade o conteúdo escala com o tamanho da caixa (empilhado no celular, não)
+  escalar?: boolean;
 }
 
-export default function WidgetFrame({ widget, dados, acoes, children, arrastavel }: Props) {
+export default function WidgetFrame({ widget, dados, acoes, children, arrastavel, escalar }: Props) {
   const def = definicaoDe(widget.tipo);
   const Icone = def?.icone || AlertCircle;
   const titulo = widget.titulo || def?.rotulo || "Widget";
+  const escala = escalar && def ? escalaDe(def, widget.config || {}) : null;
+  const comEscala = (conteudo: ReactNode) => (escala ? <Escala {...escala}>{conteudo}</Escala> : conteudo);
+
+  // Box de máquina: o próprio cartão é o componente; na edição ele inteiro serve de alça
+  if (def?.cartaoProprio) {
+    return (
+      <div
+        data-widget-corpo
+        data-drag-handle={arrastavel ? "" : undefined}
+        className="widget-proprio"
+        style={{
+          height: "100%",
+          minWidth: 0,
+          cursor: arrastavel ? "grab" : undefined,
+          userSelect: arrastavel ? "none" : undefined,
+          touchAction: arrastavel ? "none" : undefined,
+        }}
+      >
+        <div data-widget-conteudo style={{ height: "100%", minWidth: 0 }}>
+          <EscalaContext.Provider value={escala}>
+            {def.renderizar(undefined, widget, acoes)}
+          </EscalaContext.Provider>
+        </div>
+      </div>
+    );
+  }
+
+  // Blocos da Visão Geral fora da edição: só o conteúdo
+  if (def?.semMoldura && !acoes) {
+    return (
+      <div data-widget-corpo className="widget-livre" style={{ height: "100%", minWidth: 0, overflow: "hidden" }}>
+        <div data-widget-conteudo style={{ minWidth: 0, display: "flow-root" }}>
+          {comEscala(def.renderizar(undefined, widget))}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -61,7 +101,7 @@ export default function WidgetFrame({ widget, dados, acoes, children, arrastavel
           />
           <span
             style={{
-              fontSize: 13,
+              fontSize: "calc(13px * var(--fator-grade, 1))",
               fontWeight: 600,
               color: "var(--text-primary)",
               whiteSpace: "nowrap",
@@ -89,7 +129,11 @@ export default function WidgetFrame({ widget, dados, acoes, children, arrastavel
           overflow: "auto",
         }}
       >
-        <div data-widget-conteudo style={{ height: "100%", minWidth: 0 }}>
+        <div
+          data-widget-conteudo
+          className={def?.semMoldura ? "widget-livre" : undefined}
+          style={{ height: def?.alturaAutomatica ? "auto" : "100%", minWidth: 0, display: "flow-root" }}
+        >
           {!def ? (
             <div
               style={{
@@ -103,6 +147,8 @@ export default function WidgetFrame({ widget, dados, acoes, children, arrastavel
             >
               Tipo de widget não disponível.
             </div>
+          ) : def.semDados ? (
+            comEscala(def.renderizar(undefined, widget))
           ) : dados === undefined ? (
             <div
               style={{
@@ -134,7 +180,7 @@ export default function WidgetFrame({ widget, dados, acoes, children, arrastavel
           ) : children ? (
             children
           ) : (
-            def.renderizar(dados.dados, widget)
+            comEscala(def.renderizar(dados.dados, widget))
           )}
         </div>
       </div>

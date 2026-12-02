@@ -173,6 +173,7 @@ trilan-nvr-backup-automation/
 │   │   │   ├── nvrs.py          <- legado: ativo (JWT) mas oculto do OpenAPI (`include_in_schema=False`), sem chamador no painel nem no agente (candidato a remoção)
 │   │   │   ├── backups.py       <- /api/v1/backups/*
 │   │   │   ├── dashboards.py    <- /api/v1/clients/{id}/dashboard/* e /api/v1/dashboards/widgets (admin, JWT)
+│   │   │   ├── visao_geral.py   <- /api/v1/visao-geral/* (Visão Geral de cada usuário)
 │   │   │   ├── public_dashboard.py <- /api/v1/public/dashboard/* (só X-Dashboard-Token)
 │   │   │   ├── settings_router.py / auth_router.py
 │   │   ├── services/            <- crypto_service, email_service, storage_service, galeria_vms, backup_runs (rodadas de backup do Cliente: abertura, fechamento, e-mail e ZIP unificado)
@@ -399,6 +400,10 @@ A tabela nasce por `Base.metadata.create_all` (`main.py`), sem migração inline
 | sha256_tray | VARCHAR(64) | str | NULL | Hash lowercase |
 | active | BOOLEAN | bool | NOT NULL | FALSE = rollback emergência |
 | created_at | TIMESTAMP WITHOUT TIME ZONE | datetime naive | NOT NULL | utcnow() |
+
+#### `visao_geral_dashboards` (Visão Geral de cada usuário, desde 02/12/2026)
+
+`id`, `chave` (único, `<usuario ou legado>:<conta>`), `usuario_id` e `conta_id` (FK com cascade, anuláveis), `layout` (JSON, mesmo schema do dashboard do Cliente, com `clientes` por widget, os blocos `visao_*`, um `visao_maquina` por máquina e `maquinas_ocultas`; a API completa os boxes que faltam ao ler), `version`, `created_at`, `updated_at`. Sem linha = layout padrão. O somente leitura grava a própria.
 
 #### `customer_dashboards` (um dashboard por Cliente, `client_groups`)
 
@@ -742,6 +747,10 @@ Todas as rotas de dados abaixo (máquinas, equipamentos, Clientes/Setores, dashb
 | GET | `/api/v1/clients/{id}/runs/{run_id}/download` | ZIP unificado da rodada (uma pasta por máquina) |
 | POST | `/api/v1/clients/{id}/runs/{run_id}/resend-email` | Reenviar e-mail da rodada (409 se aberta) |
 | GET | `/api/v1/clients/{id}/download-latest` | ZIP unificado do último backup do Cliente |
+| GET/PUT | `/api/v1/visao-geral/dashboard` | Visão Geral do usuário conectado (layout e versão; 409 em conflito) |
+| POST | `/api/v1/visao-geral/dashboard/restore-default` | Volta a Visão Geral ao padrão |
+| GET/POST | `/api/v1/visao-geral/dashboard/data`, `/preview` | Dados dos widgets (salvos ou em rascunho), no escopo do usuário |
+| GET | `/api/v1/visao-geral/dashboard/opcoes` | Clientes, máquinas e equipamentos para configurar widgets |
 | GET | `/api/v1/dashboards/widgets` | Catálogo dos tipos de widget (rótulo, tamanho padrão, schema da config) |
 | GET/PUT | `/api/v1/clients/{id}/dashboard` | Ler (cria o padrão) / salvar o layout `{layout, version}` (409 = versão antiga; 422 = layout ou referência inválida) |
 | POST | `/api/v1/clients/{id}/dashboard/restore-default` · `/preview` | Restaurar o layout padrão / dados de um rascunho sem gravar |

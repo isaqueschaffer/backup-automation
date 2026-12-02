@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { DashboardLayout, Periodo, WidgetInstancia } from "./types";
-import { DefinicaoWidget } from "./widgets/registry";
+import { DefinicaoWidget, definicaoDe } from "./widgets/registry";
 import { compactar, posicionar, primeiroLugarLivre } from "./gradeLayout";
 
 const LIMITE_HISTORICO = 100;
@@ -12,7 +12,7 @@ interface Historico {
 }
 
 type PatchWidget = Partial<
-  Pick<WidgetInstancia, "titulo" | "x" | "y" | "largura" | "altura" | "config">
+  Pick<WidgetInstancia, "titulo" | "x" | "y" | "largura" | "altura" | "config" | "clientes">
 >;
 
 const novoHistorico = (layout: DashboardLayout): Historico => ({
@@ -84,10 +84,44 @@ export function useDashboardDraft(salvo: DashboardLayout) {
 
   const remover = useCallback(
     (id: string) => {
-      aplicar((prev) => ({
-        ...prev,
-        widgets: compactar(prev.widgets.filter((w) => w.id !== id)),
-      }));
+      aplicar((prev) => {
+        const alvo = prev.widgets.find((w) => w.id === id);
+        const novo = { ...prev, widgets: compactar(prev.widgets.filter((w) => w.id !== id)) };
+        // Máquina tirada fica anotada, senão ganharia um box de novo sozinha
+        if (alvo?.tipo === "visao_maquina") {
+          novo.maquinas_ocultas = [...(prev.maquinas_ocultas ?? []), String(alvo.config.maquina)];
+        }
+        return novo;
+      });
+    },
+    [aplicar]
+  );
+
+  // Devolve à Visão Geral máquinas que tinham sido tiradas
+  const mostrarMaquinas = useCallback(
+    (ids: string[]) => {
+      aplicar((prev) => {
+        const def = definicaoDe("visao_maquina");
+        if (!def) return prev;
+        const widgets = [...prev.widgets];
+        for (const maquina of ids) {
+          if (widgets.some((w) => w.tipo === def.tipo && w.config.maquina === maquina)) continue;
+          widgets.push({
+            id: `maq-${maquina}`,
+            tipo: def.tipo,
+            titulo: null,
+            ...primeiroLugarLivre(widgets, def.larguraPadrao, def.alturaPadrao),
+            largura: def.larguraPadrao,
+            altura: def.alturaPadrao,
+            config: { maquina },
+          });
+        }
+        return {
+          ...prev,
+          widgets: compactar(widgets),
+          maquinas_ocultas: (prev.maquinas_ocultas ?? []).filter((x) => !ids.includes(x)),
+        };
+      });
     },
     [aplicar]
   );
@@ -171,6 +205,7 @@ export function useDashboardDraft(salvo: DashboardLayout) {
     dirty,
     adicionar,
     remover,
+    mostrarMaquinas,
     definirWidgets,
     atualizar,
     setPeriodo,

@@ -14,6 +14,8 @@ class TipoWidget:
     altura_padrao: int
     # construir(contexto, config_validada) -> dict serializável em JSON
     construir: Callable[[Any, BaseModel], Dict[str, Any]]
+    # Blocos que só existem na Visão Geral (a tela os desenha com os dados dela): o Dashboard por Cliente os recusa
+    so_visao_geral: bool = False
 
 
 REGISTRO: Dict[str, TipoWidget] = {}
