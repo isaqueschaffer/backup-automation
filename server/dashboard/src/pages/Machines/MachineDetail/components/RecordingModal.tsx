@@ -1,18 +1,28 @@
 import { useState } from "react";
-import { CameraRecStatus } from "../../../../api/types";
+import { CameraRecStatus, NVR } from "../../../../api/types";
 import CampoBusca from "../../../../components/CampoBusca";
 import { casaBusca } from "../../../../utils/busca";
 import Modal from "../../../../components/Modal";
 import StatusBadge from "../../../../components/StatusBadge";
 import { fmtDate } from "../../../../utils/date";
 import MiniCalendar from "./MiniCalendar";
+import BarraLeituraCameras from "./BarraLeituraCameras";
+import { useLeituraCameras } from "../useLeituraCameras";
 
-export default function RecordingModal({ nvrName, cameras, lastBackupAt, onClose }: {
-  nvrName: string;
-  cameras: CameraRecStatus[];
+export default function RecordingModal({ machineId, eq, lastBackupAt, podeLer, onDados, onClose }: {
+  machineId: string;
+  eq: NVR;
   lastBackupAt: string | null;
+  podeLer: boolean;
+  /** Chegaram câmeras novas: a tela recarrega os equipamentos */
+  onDados: () => void;
   onClose: () => void;
 }) {
+  const cameras: CameraRecStatus[] = eq.last_recording_status || [];
+  // Data do mapa de 15 dias: a da leitura/backup deste equipamento (o último backup da máquina é o plano B antigo)
+  const dataDoMapa = eq.gravacao_lida_em || eq.ultimo_backup_em || (cameras.some(c => c.mapa) ? lastBackupAt : null);
+  const semDados = !eq.gravacao_lida_em && !cameras.some(c => c.mapa);
+  const leitura = useLeituraCameras(machineId, eq.id, { semDados, podeLer, onDados });
   // Digifort com pasta de gravações configurada: o agente informa a pasta usada por cada câmera (ou nenhuma)
   const mostrarPasta = cameras.some(c => c.pasta_gravacao !== undefined);
   const [busca, setBusca] = useState("");
@@ -35,7 +45,10 @@ export default function RecordingModal({ nvrName, cameras, lastBackupAt, onClose
     ]);
   });
   return (
-    <Modal wide={true} title={`Gravação — ${nvrName} (${fmtDate(lastBackupAt)})`} onClose={onClose}>
+    <Modal wide={true} title={`Gravação — ${eq.name}${dataDoMapa ? ` (${fmtDate(dataDoMapa)})` : ""}`} onClose={onClose}>
+      <div style={{ marginBottom: 10 }}>
+        <BarraLeituraCameras {...leitura} podeLer={podeLer} onAtualizar={leitura.atualizar} />
+      </div>
       {cameras.length > 0 && (
         <div style={{ marginBottom: 10 }}>
           <CampoBusca valor={busca} onChange={setBusca} achados={visiveis.length} total={cameras.length}
@@ -43,7 +56,7 @@ export default function RecordingModal({ nvrName, cameras, lastBackupAt, onClose
         </div>
       )}
       {cameras.length === 0 ? (
-        <div className="empty-state">Sem dados de gravação disponíveis.</div>
+        <div className="empty-state">{leitura.emAndamento ? "As câmeras aparecem aqui assim que o agente ler o equipamento." : "Sem dados de gravação disponíveis."}</div>
       ) : visiveis.length === 0 ? (
         <div className="empty-state">Nenhuma câmera encontrada nesta pesquisa.</div>
       ) : (
@@ -70,18 +83,21 @@ export default function RecordingModal({ nvrName, cameras, lastBackupAt, onClose
                 } else {
                   diasTexto = `${cam.total_dias || 0}/15`;
                 }
+                // Câmera já listada, gravação ainda sendo conferida pelo agente
+                const verificando = leitura.emAndamento && !cam.mapa;
+                if (verificando) diasTexto = "Verificando…";
                 return (
                   <tr key={i}>
                     <td>{cam.nome || `Canal ${cam.canal}`}</td>
                     <td><StatusBadge status={rede} /></td>
-                    <td><StatusBadge status={gravacao} /></td>
+                    <td>{verificando ? <span className="badge muted">Verificando…</span> : <StatusBadge status={gravacao} />}</td>
                     {mostrarPasta && (
                       <td style={{ fontSize: 12, fontFamily: "monospace", color: cam.pasta_gravacao ? "inherit" : "var(--warn)" }}>
                         {cam.pasta_gravacao || "Sem pasta"}
                       </td>
                     )}
                     <td>{diasTexto}</td>
-                    <td><MiniCalendar mapStr={cam.mapa || ""} referenceDate={lastBackupAt} /></td>
+                    <td><MiniCalendar mapStr={cam.mapa || ""} referenceDate={dataDoMapa} /></td>
                   </tr>
                 );
               })}

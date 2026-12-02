@@ -23,6 +23,8 @@ import {
 } from "../hooks/useCameraImport";
 import CameraImagePanel from "./CameraImagePanel";
 import PlanilhaVmsModal from "./PlanilhaVmsModal";
+import BarraLeituraCameras from "./BarraLeituraCameras";
+import { useLeituraCameras } from "../useLeituraCameras";
 import { useCelular } from "../../../../utils/useCelular";
 import { propsClicavel } from "../../../../utils/clicavel";
 
@@ -81,8 +83,9 @@ function Chip({ ok, label, title }: { ok: boolean; label: string; title: string 
   );
 }
 
-export default function NVRCamerasGalleryModal({ machineId, nvrId, nvrName, eqTipo = "NVR", onClose }: {
+export default function NVRCamerasGalleryModal({ machineId, nvrId, nvrName, eqTipo = "NVR", onDados, onClose }: {
   machineId: string, nvrId: string, nvrName: string, eqTipo?: TipoEquipamento,
+  onDados?: () => void,
   onClose: () => void,
 }) {
   const { toast } = useToast();
@@ -178,12 +181,22 @@ export default function NVRCamerasGalleryModal({ machineId, nvrId, nvrName, eqTi
       if (!aliveRef.current) return;
       setCameras(res.data);
       if (selecionarCanal !== undefined) setSelectedCanal(selecionarCanal);
-      else if (res.data?.length && selectedCanal === null) setSelectedCanal(res.data[0].canal);
+      else if (res.data?.length) setSelectedCanal(atual => atual ?? res.data[0].canal);
     } catch (e) {
       console.error(e);
       toast("Erro ao recarregar câmeras.", "error");
     }
   };
+
+  // Sem câmeras ao abrir: o agente lê o equipamento na hora, sem esperar o backup
+  const leitura = useLeituraCameras(machineId, nvrId, {
+    semDados: loading ? null : cameras.length === 0,
+    podeLer: podeTestar,
+    onDados: () => { recarregarCameras(); onDados?.(); },
+  });
+  const barraLeitura = (
+    <BarraLeituraCameras {...leitura} podeLer={podeTestar} onAtualizar={leitura.atualizar} rotulo="Atualizar câmeras" />
+  );
 
   const mapearSituacaoCams = (camsLista: ReturnType<typeof rowsToCameras>, camerasExistentes: NvrCamera[]) => {
     return camsLista.map(c => {
@@ -659,15 +672,21 @@ ${AVISO_FORA_DA_NOITE}` : ""}`
           <div style={{ padding: 40, textAlign: "center" }}>Carregando galeria...</div>
         ) : cameras.length === 0 ? (
           <div style={{ padding: 40, textAlign: "center", color: "var(--text-muted)" }}>
+            <div style={{ marginBottom: 20, textAlign: "left" }}>{barraLeitura}</div>
             {isVms ? (
               <>
-                <div style={{ marginBottom: 16 }}>Nenhuma câmera configurada ainda. Importe a planilha do equipamento ou sincronize da máquina.</div>
+                <div style={{ marginBottom: 16 }}>Nenhuma câmera ainda. Importe a planilha do equipamento, sincronize da máquina ou atualize as câmeras.</div>
                 {!somenteLeitura && <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>{botoesImportacaoVms}</div>}
               </>
-            ) : "Nenhuma câmera sincronizada neste NVR ainda. Aguarde o próximo backup."}
+            ) : leitura.emAndamento ? "A lista de câmeras aparece aqui em instantes." : "Nenhuma câmera lida neste NVR ainda."}
           </div>
         ) : (
           <div style={celular ? { display: "flex", flexDirection: "column", margin: "0 -16px -16px" } : { display: "flex", flexDirection: "column", height: "80vh", margin: "-24px" }}>
+            {mostrarLista && (podeTestar || leitura.emAndamento) && (
+              <div style={{ padding: "10px 16px", borderBottom: "1px solid var(--border)", background: "var(--surface-50)" }}>
+                {barraLeitura}
+              </div>
+            )}
             {isVms && !somenteLeitura && mostrarLista && (
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap", padding: "10px 16px", borderBottom: "1px solid var(--border)", background: "var(--surface-50)" }}>
                 {botoesImportacaoVms}

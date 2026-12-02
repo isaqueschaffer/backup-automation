@@ -35,6 +35,7 @@ def _pyinstaller_hidden_imports():
     import src.application.status_antena  # noqa: F401
     import src.mikrotik.antenas  # noqa: F401
     import src.application.teste_conexao  # noqa: F401
+    import src.application.leitura_cameras  # noqa: F401
     import src.olt.unm_telnet  # noqa: F401
     import src.olt.unm_nomes  # noqa: F401
     import src.application.log_remoto  # noqa: F401
@@ -409,10 +410,10 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
 
     @staticmethod
     def _resumo_ping(ping_resp) -> str:
-        """Resumo do ping seguro para log (rtsp_task, conexao_task e alarme_task contem usuario/senha)."""
+        """Resumo do ping seguro para log (as tarefas *_task contem usuario/senha)."""
         if not isinstance(ping_resp, dict):
             return "<resposta invalida>"
-        resumo = {k: v for k, v in ping_resp.items() if k not in ("rtsp_task", "conexao_task", "alarme_task")}
+        resumo = {k: v for k, v in ping_resp.items() if k not in ("rtsp_task", "conexao_task", "alarme_task", "cameras_task")}
         task = ping_resp.get("rtsp_task")
         if task:
             t = task if isinstance(task, dict) else {}
@@ -421,6 +422,10 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
         if task:
             t = task if isinstance(task, dict) else {}
             resumo["conexao_task"] = {k: t.get(k) for k in ("task_id", "tipo", "name", "ip")}
+        task = ping_resp.get("cameras_task")
+        if task:
+            t = task if isinstance(task, dict) else {}
+            resumo["cameras_task"] = {k: t.get(k) for k in ("task_id", "tipo", "name", "ip")}
         task = ping_resp.get("alarme_task")
         if task:
             t = task if isinstance(task, dict) else {}
@@ -443,6 +448,25 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
                 log(f"Teste de conexao de {task.get('name')} concluido: ok={r['ok']} - {r['mensagem']}")
             except Exception as e:
                 log(f"Falha no teste de conexao: {e}", is_error=True)
+
+        threading.Thread(target=rodar, daemon=True).start()
+
+    @staticmethod
+    def _disparar_leitura_cameras(ping_resp: dict, conf: dict):
+        """Cameras e gravacoes pedidas pelo painel, sem backup: roda em thread, na hora."""
+        task = ping_resp.get("cameras_task") if isinstance(ping_resp, dict) else None
+        if not isinstance(task, dict):
+            return
+        log(f"Leitura de cameras solicitada pelo painel: {task.get('tipo')} {task.get('name')}")
+        from src.application.api_client import send_leitura_cameras
+        from src.application.leitura_cameras import executar_leitura_cameras
+
+        def rodar(task=task):
+            try:
+                r = executar_leitura_cameras(task, conf, lambda envio: send_leitura_cameras(conf, envio))
+                log(f"Leitura de cameras de {task.get('name')} concluida: ok={r['ok']} - {r['mensagem']}")
+            except Exception as e:
+                log(f"Falha na leitura de cameras: {e}", is_error=True)
 
         threading.Thread(target=rodar, daemon=True).start()
 
@@ -478,6 +502,7 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
                     # O servidor já registra cada ping: esta linha fica só no arquivo local
                     log(f"Ping recebido pelo servidor. Instrucoes: {self._resumo_ping(ping_resp)}", remoto=False)
                     self._disparar_conexao(ping_resp, conf)
+                    self._disparar_leitura_cameras(ping_resp, conf)
                     if time.monotonic() - last_successful_ping > 300:
                         log("Servidor voltou a responder apos periodo de desconexao!")
                     last_successful_ping = time.monotonic()

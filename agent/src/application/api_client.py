@@ -368,7 +368,7 @@ def ping_server(conf: dict, recursos_extra: tuple = ()) -> dict:
     # "versao": o servidor guarda e o painel mostra em Configuração da Máquina (agente >= 1.1.49)
     from src.application.updater import CURRENT_VERSION
     # `recursos_extra`: o que só o serviço do Windows executa (ex.: "comando_alarme", >= 1.1.50); o do Linux não manda
-    payload = {"telemetry": telemetry, "recursos": ["teste_conexao", *recursos_extra], "versao": CURRENT_VERSION}
+    payload = {"telemetry": telemetry, "recursos": ["teste_conexao", "leitura_cameras", *recursos_extra], "versao": CURRENT_VERSION}
     r = _post(conf, "/api/v1/agent/ping", timeout=40, json=payload)
     r.raise_for_status()
     return r.json()
@@ -390,6 +390,16 @@ def send_conexao_progresso(conf: dict, estado: dict) -> bool:
         return True
     except Exception as e:
         logging.error(f"Erro ao enviar o progresso do teste de conexao: {e}")
+        return False
+
+def send_leitura_cameras(conf: dict, envio: dict) -> bool:
+    """Câmeras lidas a pedido do painel (lista e, depois, com a gravação verificada)."""
+    try:
+        r = _post(conf, "/api/v1/agent/cameras/leitura", json=_json_safe(envio), timeout=60)
+        r.raise_for_status()
+        return True
+    except Exception as e:
+        logging.error(f"Erro ao enviar a leitura das cameras: {e}")
         return False
 
 def upload_night_image(conf: dict, payload: dict) -> bool:

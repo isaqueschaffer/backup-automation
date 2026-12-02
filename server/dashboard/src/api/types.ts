@@ -257,6 +257,7 @@ export interface NVR {
   // Agenda própria do backup; null = segue a da Máquina/Cliente
   agenda?: AgendaBackup | null;
   ultimo_backup_em?: string | null; // UTC sem fuso
+  gravacao_lida_em?: string | null; // data do mapa de gravação (backup ou leitura pelo painel), UTC sem fuso
   active: boolean;
 }
 
@@ -284,6 +285,18 @@ export interface ConexaoStatus {
   etapas: EtapaConexao[];
   segundos: number;
   testado_em: string;
+}
+
+// Leitura de câmeras e gravações pelo agente, sem backup
+export interface LeituraCameras {
+  task_id: string | null;
+  equipamento_id: string;
+  fase: "aguardando" | "lendo_cameras" | "verificando_gravacao" | "concluido";
+  lista_recebida: boolean;
+  concluido: boolean;
+  ok: boolean | null;
+  mensagem: string | null;
+  segundos: number;
 }
 
 // Alias semântico

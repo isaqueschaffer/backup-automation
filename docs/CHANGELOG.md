@@ -9,6 +9,18 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-02] — Agente 1.1.78: galeria e gravações sem esperar o backup, e "Corrigir cadastro" quando o teste falha
+
+- **Pedido do usuário**: ter Galeria e Gravações sem precisar de backup ("a pessoa entrar na galeria e aparece a lista de câmeras"); e, no cadastro de equipamento, poder voltar para corrigir quando o teste dá errado. Decisões dele: ler ao abrir a tela e depois do teste que deu certo; lista de câmeras na hora e dias gravados depois; botão "Corrigir cadastro".
+- **Problema**: câmeras e gravação do NVR/Defense/Digifort só chegavam ao painel no relatório do backup; no teste com falha só havia "Testar de novo" e "Fechar" (o formulário já tinha fechado).
+- **Agente**: `src/application/leitura_cameras.py` (tarefa `cameras_task` no ping, capacidade `leitura_cameras`), com as mesmas rotinas do backup: no NVR e no Defense manda a lista e depois a gravação; no Digifort, de uma vez. Uma verificação de gravação por vez; com backup em andamento manda só a lista. Windows e Mikrotik.
+- **Servidor**: `services/leitura_cameras.py` (estado em memória), `POST`/`GET .../equipamentos/{id}/ler-cameras`, `POST /agent/cameras/leitura`, coluna `nvrs.gravacao_lida_em`. Teste de conexão aprovado em NVR/Defense/Digifort já dispara a leitura. A leitura não conta como backup (`ultimo_backup_em` não muda).
+- **Painel**: Galeria e Gravação pedem a leitura quando abrem sem dados, mostram o andamento e têm "Atualizar" (admin e visualizador). Teste com falha ganha "Corrigir cadastro", que reabre o formulário com o que foi digitado. O mapa de 15 dias passa a usar a data da leitura do equipamento, lida como UTC.
+- **Limites**: agentes anteriores à 1.1.78 só enviam as câmeras no backup (o painel avisa). A telemetria ("Saúde" do NVR) continua chegando só no backup.
+- **Testes**: `server/api/tests/test_leitura_cameras.py` e `agent/tests/test_leitura_cameras.py`; API no container 250 OK, 2 pulados; agente 429 OK, 1 pulado; build do painel OK; fluxo conferido no ambiente local com agente simulado (sem gravador real).
+
+---
+
 ### [2026-12-02] — Histórico de cada máquina: disponibilidade, saúde do servidor, backups e equipamentos
 
 - **Pedido do usuário**: "tudo guardado com histórico" (status do agente, saúde do servidor, backups), individual por máquina, para fazer relatórios e gráficos. Decisões dele: incluir câmeras/NVRs, OLTs/ONUs, antenas e centrais de alarme; detalhe de 5 em 5 min por 90 dias, resumo por hora por 2 anos e por dia para sempre; nesta etapa gravar + aba Histórico; relatório em PDF para o cliente na etapa seguinte.

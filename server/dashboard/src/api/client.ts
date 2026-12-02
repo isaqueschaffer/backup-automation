@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 import axios from "axios";
-import { AgentLog, CameraNotificacao, CentralAlarmeNotificacao, ConexaoTeste, ConfiguracaoNotificacao, Customer, CustomerRun, EquipamentoAlarmesNotificacao, EquipamentoCamerasNotificacao, EquipamentoOltNotificacao, Machine, Notificacao, NotificacaoPersonalizada, NotificacaoPersonalizadaPayload, PaginatedAuditoria, PaginatedBackups, Stats, TipoNotificacao, UsuarioAuditoriaOpcao } from "./types";
+import { AgentLog, CameraNotificacao, CentralAlarmeNotificacao, ConexaoTeste, ConfiguracaoNotificacao, Customer, CustomerRun, EquipamentoAlarmesNotificacao, EquipamentoCamerasNotificacao, EquipamentoOltNotificacao, LeituraCameras, Machine, Notificacao, NotificacaoPersonalizada, NotificacaoPersonalizadaPayload, PaginatedAuditoria, PaginatedBackups, Stats, TipoNotificacao, UsuarioAuditoriaOpcao } from "./types";
 import type { FrequenciaBackup } from "../utils/agenda";
 import { saveBlob } from "../utils/download";
 import { marcarConexao } from "../utils/conexao";
@@ -123,6 +123,12 @@ export const iniciarTesteConexao = (machineId: string, eqId: string): Promise<Co
   api.post(`/machines/${machineId}/equipamentos/${eqId}/testar-conexao`).then((r) => r.data);
 export const obterTesteConexao = (machineId: string, eqId: string, taskId: string): Promise<ConexaoTeste> =>
   api.get(`/machines/${machineId}/equipamentos/${eqId}/testar-conexao/${taskId}`).then((r) => r.data);
+
+// Câmeras e gravações lidas pelo agente, sem backup; o painel consulta o andamento
+export const iniciarLeituraCameras = (machineId: string, eqId: string): Promise<LeituraCameras> =>
+  api.post(`/machines/${machineId}/equipamentos/${eqId}/ler-cameras`).then((r) => r.data);
+export const obterLeituraCameras = (machineId: string, eqId: string): Promise<LeituraCameras | null> =>
+  api.get(`/machines/${machineId}/equipamentos/${eqId}/ler-cameras`).then((r) => r.data || null);
 
 // ── Backups ───────────────────────────────────────────────────
 export interface BackupQuery {

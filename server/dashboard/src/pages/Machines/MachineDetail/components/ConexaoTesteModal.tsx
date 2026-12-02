@@ -1,4 +1,4 @@
-import { Cable, CheckCircle2, Circle, Loader2, MinusCircle, RotateCw, XCircle } from "lucide-react";
+import { Cable, CheckCircle2, Circle, Edit2, Loader2, MinusCircle, RotateCw, XCircle } from "lucide-react";
 import Modal from "../../../../components/Modal";
 import { EtapaConexao } from "../../../../api/types";
 import { fmtCronometro, percentualTeste, useTesteConexao } from "../useTesteConexao";
@@ -11,7 +11,7 @@ function IconeEtapa({ estado }: { estado: EtapaConexao["estado"] }) {
   return <Circle size={15} color="var(--border)" />;
 }
 
-export default function ConexaoTesteModal({ machineId, eqId, eqNome, eqTipo, origem, onConcluido, onVerOnus, onClose }: {
+export default function ConexaoTesteModal({ machineId, eqId, eqNome, eqTipo, origem, onConcluido, onVerOnus, onCorrigir, onClose }: {
   machineId: string;
   eqId: string;
   eqNome: string;
@@ -20,6 +20,8 @@ export default function ConexaoTesteModal({ machineId, eqId, eqNome, eqTipo, ori
   origem?: "salvar" | "card";
   onConcluido?: () => void;
   onVerOnus?: () => void;
+  /** Teste que falhou: voltar ao formulário do equipamento (só para quem pode editar) */
+  onCorrigir?: () => void;
   onClose: () => void;
 }) {
   const { teste, erro, terminado, segundos, iniciar } = useTesteConexao(machineId, eqId, {
@@ -105,9 +107,14 @@ export default function ConexaoTesteModal({ machineId, eqId, eqNome, eqTipo, ori
               <RotateCw size={14} /> Testar de novo
             </button>
           )}
-          <button className={terminado ? "btn btn-primary" : "btn btn-secondary"} onClick={onClose}>
+          <button className={terminado && !(falhou && onCorrigir) ? "btn btn-primary" : "btn btn-secondary"} onClick={onClose}>
             {terminado ? "Fechar" : "Fechar (o teste continua)"}
           </button>
+          {terminado && falhou && onCorrigir && (
+            <button className="btn btn-primary" onClick={onCorrigir} style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <Edit2 size={14} /> Corrigir cadastro
+            </button>
+          )}
         </div>
       </div>
     </Modal>

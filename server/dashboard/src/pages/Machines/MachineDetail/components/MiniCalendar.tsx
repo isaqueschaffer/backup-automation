@@ -11,7 +11,8 @@ const DIA_FALHOU = { rotulo: "Falhou", cor: "var(--err)" };
 
 export default function MiniCalendar({ mapStr, referenceDate }: { mapStr: string; referenceDate: string | null }) {
   if (!mapStr) return <span>—</span>;
-  const refDate = referenceDate ? new Date(referenceDate) : new Date();
+  // Data do servidor é naive em UTC (REGRA-001): sem o "Z" uma leitura feita à noite deslocaria o mapa em um dia
+  const refDate = referenceDate ? new Date(/Z|[+-]\d\d:\d\d$/.test(referenceDate) ? referenceDate : referenceDate + "Z") : new Date();
   return (
     <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: "4px", width: "fit-content" }}>
       {mapStr.split("").map((char, i) => {

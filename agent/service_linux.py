@@ -157,6 +157,16 @@ def run_connection_test(conf, task):
     except Exception:
         LOG.exception("Connection test failed")
 
+def run_camera_read(conf, task):
+    """Câmeras e gravações pedidas pelo painel, sem backup (mesma rotina do agente Windows)."""
+    try:
+        from src.application.api_client import send_leitura_cameras
+        from src.application.leitura_cameras import executar_leitura_cameras
+        result = executar_leitura_cameras(task, conf, lambda envio: send_leitura_cameras(conf, envio))
+        LOG.info("Camera read for %s: ok=%s", task.get("name"), result["ok"])
+    except Exception:
+        LOG.exception("Camera read failed")
+
 def run_rtsp_task(conf, task):
     """Teste/captura RTSP pedido pelo painel (mesma rotina do agente Windows), sempre sequencial."""
     try:
@@ -209,6 +219,8 @@ def heartbeat(conf, pending, pedidos=None):
                     threading.Thread(target=run_rtsp_task, args=(conf, response["rtsp_task"]), daemon=True).start()
                 if isinstance(response.get("conexao_task"), dict):
                     threading.Thread(target=run_connection_test, args=(conf, response["conexao_task"]), daemon=True).start()
+                if isinstance(response.get("cameras_task"), dict):
+                    threading.Thread(target=run_camera_read, args=(conf, response["cameras_task"]), daemon=True).start()
         except Exception as exc:
             LOG.warning("Heartbeat failed: %s", exc)
         STOP.wait(max(0, PING_INTERVALO_S - (time.monotonic() - started)))

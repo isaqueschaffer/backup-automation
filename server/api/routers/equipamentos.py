@@ -18,16 +18,18 @@ from database import get_db
 from models import AgentLog, Machine, NVR, NVRCamera, NVRPlanilha
 from routers.agent import equipamento_para_agente, mascarar_credenciais, pending_alarme_tasks, pending_rtsp_tasks
 from routers.machines import check_machine_online
-from services import teste_conexao
+from services import leitura_cameras, teste_conexao
 from schemas import (
     NVRCreate, NVRUpdate, NVRResponse, TIPOS_EQUIPAMENTO, NVRCameraResponse,
     NVRCameraSetPerfect, NVRCameraBulkImport, NVRCameraConfigItem, RTSPTestResponse,
     NVRPlanilhaEntrada, NVRPlanilhaResposta, ConexaoTesteResponse, ComandoAlarmeRequest, ComandoAlarmeResultado,
+    LeituraCamerasResponse,
 )
 from services.agent_logs import registrar_alteracao
 from services.agenda import agenda_de_dict, agenda_do_equipamento, descrever_agenda, faz_backup
 from services.antenas import normalizar_config as normalizar_config_antena
 from services.camera_offline import segundos_offline
+from services.contas import maquina_bloqueada
 from services.crypto_service import encrypt, decrypt
 from services.segredos_config import proteger_segredos, validar_acesso_remoto
 from services.escopo import obter_maquina
@@ -578,6 +580,49 @@ def andamento_teste_conexao(
     if estado is None or estado["equipamento_id"] != str(equipamento_id):
         raise HTTPException(status_code=404, detail="Teste não encontrado (expirou ou o servidor reiniciou).")
     return estado
+
+
+@router.post("/{equipamento_id}/ler-cameras", response_model=LeituraCamerasResponse)
+def ler_cameras(
+    machine_id: UUID,
+    equipamento_id: UUID,
+    db: Session = Depends(get_db),
+    ctx: Contexto = Depends(get_contexto_teste),
+):
+    """Pede ao agente que leia agora as câmeras e as gravações de um NVR, Digifort ou Defense, sem backup. A lista de
+    câmeras chega em segundos e a verificação dos 15 dias depois; o andamento sai em GET .../ler-cameras.
+    Pedido repetido com uma leitura em andamento devolve a mesma leitura."""
+    machine = _get_machine_or_404(machine_id, db, ctx)
+    eq = db.query(NVR).filter(NVR.id == equipamento_id, NVR.machine_id == machine_id).first()
+    if not eq:
+        raise HTTPException(status_code=404, detail="Equipamento não encontrado")
+    if (eq.tipo or "NVR").upper() not in leitura_cameras.TIPOS_COM_LEITURA:
+        raise HTTPException(status_code=400, detail="Este tipo de equipamento não tem câmeras para ler.")
+    if not eq.active:
+        return leitura_cameras.falha_imediata(str(eq.id), "O equipamento está pausado: retome para ler as câmeras.")
+    if maquina_bloqueada(machine):
+        return leitura_cameras.falha_imediata(str(eq.id), "Conta bloqueada: leitura suspensa até a renovação.")
+    if not check_machine_online(machine):
+        return leitura_cameras.falha_imediata(
+            str(eq.id), "A máquina está offline: o agente precisa estar em comunicação com o servidor para ler.")
+    resposta, nova = leitura_cameras.criar(str(machine_id), str(eq.id), equipamento_para_agente(machine, eq).model_dump())
+    if nova:
+        registrar_alteracao(db, machine_id, ctx.feito_por,
+                            f"pediu a leitura das câmeras e gravações do equipamento '{eq.name}'.", eq.name)
+        db.commit()
+    return resposta
+
+
+@router.get("/{equipamento_id}/ler-cameras", response_model=Optional[LeituraCamerasResponse])
+def andamento_leitura_cameras(
+    machine_id: UUID,
+    equipamento_id: UUID,
+    db: Session = Depends(get_db),
+    ctx: Contexto = Depends(get_contexto),
+):
+    """Leitura de câmeras e gravações em andamento (ou terminada há pouco) do equipamento; null se não há."""
+    _get_machine_or_404(machine_id, db, ctx)
+    return leitura_cameras.estado(str(machine_id), str(equipamento_id))
 
 
 def _config_antena(config: Optional[dict]) -> Optional[dict]:

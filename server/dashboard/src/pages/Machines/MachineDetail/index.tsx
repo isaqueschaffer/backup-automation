@@ -5,7 +5,7 @@ import {
   deleteEquipamento, updateMachine, rotateMachineKey, fetchBackups, restartMachineAgent, triggerMachineBackup,
   triggerEquipamentoBackup,
 } from "../../../api/client";
-import { AgentLog, Backup, CameraRecStatus, Machine, EqForm, NVR, NVRTelemetry, TipoEquipamento } from "../../../api/types";
+import { AgentLog, Backup, Machine, EqForm, NVR, NVRTelemetry, TipoEquipamento } from "../../../api/types";
 import { useToast } from "../../../components/Toast";
 import { useConfirm } from "../../../components/ConfirmDialog";
 import { apiErrorMessage } from "../../../utils/errors";
@@ -84,7 +84,7 @@ export default function MachineDetail() {
 
   const [showEqModal, setShowEqModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
-  const [showRecordingModal, setShowRecordingModal] = useState<{ show: boolean, nvrName: string, cameras: CameraRecStatus[] }>({ show: false, nvrName: "", cameras: [] });
+  const [showRecordingModal, setShowRecordingModal] = useState<string | null>(null); // id do equipamento
   const [showNVRCamerasModal, setShowNVRCamerasModal] = useState<{ show: boolean, nvrId: string, nvrName: string, eqTipo: TipoEquipamento }>({ show: false, nvrId: "", nvrName: "", eqTipo: "NVR" });
   const [showTelemetryModal, setShowTelemetryModal] = useState<{ show: boolean, nvrName: string, telemetry: NVRTelemetry | null | undefined }>({ show: false, nvrName: "", telemetry: null });
   const [showOltModal, setShowOltModal] = useState<{ nvrId: string, nvrName: string } | null>(null);
@@ -93,7 +93,8 @@ export default function MachineDetail() {
   const [rotatedKey, setRotatedKey] = useState<string | null>(null);
   const [eqForm, setEqForm] = useState<EqForm>(emptyEqForm());
   // "Testar conexão" aberto (depois de salvar o equipamento ou pelo botão do card)
-  const [testeConexao, setTesteConexao] = useState<{ eqId: string; eqNome: string; eqTipo: string; origem: "salvar" | "card" } | null>(null);
+  // `formDigitado`: o que foi digitado no cadastro, para "Corrigir cadastro" reabrir como estava (só em memória)
+  const [testeConexao, setTesteConexao] = useState<{ eqId: string; eqNome: string; eqTipo: string; origem: "salvar" | "card"; formDigitado?: EqForm } | null>(null);
   const [editingEqId, setEditingEqId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<EditMachineForm>({
     name: "", agenda: normalizarAgenda({ hora: 2, minuto: 0 }), email_to: "", zip_password: "", agente_tipo: "WINDOWS",
@@ -263,18 +264,20 @@ export default function MachineDetail() {
     let salvo: NVR | undefined;
     try {
       if (editingEqId) {
-        await updateEquipamento(id!, editingEqId, { ...payload });
+        salvo = await updateEquipamento(id!, editingEqId, { ...payload });
         toast("Equipamento atualizado!", "success");
       } else {
         salvo = await createEquipamento(id!, { ...payload });
         toast("Equipamento adicionado!", "success");
       }
+      let planilhaPendente = eqForm.planilhaNova;
       // Digifort: a planilha lida no formulário vai para a Galeria do equipamento já salvo
       if (eqForm.tipo === "DIGIFORT" && eqForm.planilhaNova) {
         const nvrId = editingEqId || salvo?.id;
         try {
           if (!nvrId) throw new Error("equipamento sem id");
           await enviarPlanilhaVms(id!, nvrId, eqForm.planilhaNova);
+          planilhaPendente = null;
           toast(`Planilha importada: ${eqForm.planilhaNova.cams.length} câmera(s).`, "success");
         } catch (err) {
           toast(`Equipamento salvo, mas a planilha não foi importada (${mensagemDeErro(err, "erro ao importar")}). Importe pela Galeria.`, "error");
@@ -287,7 +290,10 @@ export default function MachineDetail() {
       // Logo depois de salvar, o agente confere IP e login (feedback do cadastro)
       const eqSalvoId = editingEqId || salvo?.id;
       if (eqSalvoId) {
-        setTesteConexao({ eqId: eqSalvoId, eqNome: eqForm.name, eqTipo: eqForm.tipo, origem: "salvar" });
+        setTesteConexao({
+          eqId: eqSalvoId, eqNome: eqForm.name, eqTipo: eqForm.tipo, origem: "salvar",
+          formDigitado: { ...eqForm, planilhaNova: planilhaPendente },
+        });
       }
     } catch { toast("Erro ao salvar equipamento.", "error"); }
     finally { setSaving(false); }
@@ -517,7 +523,7 @@ export default function MachineDetail() {
                           somenteLeitura={somenteLeitura}
                           podeTestar={podeTestar}
                           onDelete={() => handleDeleteEquipamento(eq.id, eq.name)}
-                          onViewRecording={() => setShowRecordingModal({ show: true, nvrName: eq.name, cameras: eq.last_recording_status || [] })}
+                          onViewRecording={() => setShowRecordingModal(eq.id)}
                           onViewCameras={() => setShowNVRCamerasModal({ show: true, nvrId: eq.id, nvrName: eq.name, eqTipo: eq.tipo })}
                           onViewTelemetry={() => setShowTelemetryModal({ show: true, nvrName: eq.name, telemetry: eq.last_telemetry_status })}
                           onViewOlt={() => setShowOltModal({ nvrId: eq.id, nvrName: eq.name })}
@@ -600,12 +606,15 @@ export default function MachineDetail() {
       )}
 
       {/* ── Modal: Status de Gravação ── */}
-      {showRecordingModal.show && (
+      {showRecordingModal && equipamentos.find(e => e.id === showRecordingModal) && (
         <RecordingModal
-          nvrName={showRecordingModal.nvrName}
-          cameras={showRecordingModal.cameras}
+          key={showRecordingModal}
+          machineId={id!}
+          eq={equipamentos.find(e => e.id === showRecordingModal)!}
           lastBackupAt={machine.last_backup_at}
-          onClose={() => setShowRecordingModal({ show: false, nvrName: "", cameras: [] })}
+          podeLer={podeTestar}
+          onDados={() => load(true)}
+          onClose={() => setShowRecordingModal(null)}
         />
       )}
 
@@ -616,6 +625,7 @@ export default function MachineDetail() {
           nvrId={showNVRCamerasModal.nvrId}
           nvrName={showNVRCamerasModal.nvrName}
           eqTipo={showNVRCamerasModal.eqTipo}
+          onDados={() => load(true)}
           onClose={() => setShowNVRCamerasModal({ show: false, nvrId: "", nvrName: "", eqTipo: "NVR" })}
         />
       )}
@@ -632,6 +642,13 @@ export default function MachineDetail() {
           onVerOnus={() => {
             setShowOltModal({ nvrId: testeConexao.eqId, nvrName: testeConexao.eqNome });
             setTesteConexao(null);
+          }}
+          onCorrigir={somenteLeitura ? undefined : () => {
+            const salvo = equipamentos.find(e => e.id === testeConexao.eqId);
+            const form = testeConexao.formDigitado ?? (salvo ? eqToForm(salvo) : undefined);
+            if (!form) return;
+            setTesteConexao(null);
+            openEqModal(form, testeConexao.eqId);
           }}
           onClose={() => setTesteConexao(null)}
         />

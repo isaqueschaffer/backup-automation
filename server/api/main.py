@@ -252,6 +252,8 @@ _MIGRACOES_COLUNAS = [
     ("clients", "backup_equipamentos", "ALTER TABLE clients ADD COLUMN backup_equipamentos JSON;"),
     ("nvrs", "agenda", "ALTER TABLE nvrs ADD COLUMN agenda JSON;"),
     ("nvrs", "ultimo_backup_em", "ALTER TABLE nvrs ADD COLUMN ultimo_backup_em TIMESTAMP WITHOUT TIME ZONE;"),
+    # Câmeras e gravações sem backup (02/12/2026)
+    ("nvrs", "gravacao_lida_em", "ALTER TABLE nvrs ADD COLUMN gravacao_lida_em TIMESTAMP WITHOUT TIME ZONE;"),
     ("customer_backup_runs", "agendado_para", "ALTER TABLE customer_backup_runs ADD COLUMN agendado_para TIMESTAMP WITHOUT TIME ZONE;"),
 ]
 

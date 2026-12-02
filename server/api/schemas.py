@@ -62,6 +62,8 @@ class NVRResponse(NVRBase):
     machine_id: UUID
     # Último relatório de backup que trouxe o equipamento (UTC)
     ultimo_backup_em: Optional[datetime] = None
+    # Data do mapa de gravação das câmeras (backup ou leitura pedida pelo painel; UTC)
+    gravacao_lida_em: Optional[datetime] = None
     last_recording_status: Optional[Any] = None
     last_telemetry_status: Optional[Any] = None
     conexao_status: Optional[Any] = None
@@ -381,6 +383,30 @@ class PingResponse(BaseModel):
     conexao_task: Optional[dict] = None
     # Armar/desarmar central do DEFENSE (agente >= 1.1.50; os antigos não recebem)
     alarme_task: Optional[dict] = None
+    # Ler câmeras e gravações sem backup (agente >= 1.1.78; os antigos não recebem)
+    cameras_task: Optional[dict] = None
+
+
+class LeituraCamerasResponse(BaseModel):
+    task_id: Optional[str] = None
+    equipamento_id: str
+    fase: str  # aguardando | lendo_cameras | verificando_gravacao | concluido
+    lista_recebida: bool = False
+    concluido: bool = False
+    ok: Optional[bool] = None
+    mensagem: Optional[str] = None
+    segundos: int = 0
+
+
+class LeituraCamerasEnvio(BaseModel):
+    """Andamento da leitura enviado pelo agente."""
+    task_id: str = Field(..., max_length=64)
+    # "lista": só nomes e online/offline (rápido); "final": com a verificação de gravação
+    etapa: str = Field("final", pattern="^(lista|final)$")
+    cameras: Optional[List[Dict[str, Any]]] = Field(None, max_length=2000)
+    concluido: bool = False
+    ok: Optional[bool] = None
+    mensagem: Optional[str] = Field(None, max_length=1000)
 
 
 class EtapaConexao(BaseModel):

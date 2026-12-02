@@ -25,6 +25,7 @@ from schemas import (
     BackupReportResponse,
     ConexaoProgresso,
     ComandoAlarmeResultado,
+    LeituraCamerasEnvio,
     LogsAgenteReport,
     NVRCameraNightImage,
     PingResponse,
@@ -52,7 +53,7 @@ from services.contas import maquina_bloqueada
 from services.segredos_config import config_extra_para_agente
 from services.camera_offline import aplicar_presenca, atualizar_presenca
 from services import historico
-from services import teste_conexao
+from services import leitura_cameras, teste_conexao
 from config import settings
 
 logger = logging.getLogger(__name__)
@@ -276,6 +277,7 @@ async def ping_agent(
     telemetria_ping = (body.telemetry or {}) if body else {}
     suporta_teste_conexao = bool(body and "teste_conexao" in (body.recursos or []))
     suporta_comando_alarme = bool(body and "comando_alarme" in (body.recursos or []))
+    suporta_leitura_cameras = bool(body and "leitura_cameras" in (body.recursos or []))
     em_backup = bool(telemetria_ping.get("backup_em_andamento"))
     ha_min = telemetria_ping.get("backup_ha_min")
     if em_backup and isinstance(ha_min, (int, float)) and not isinstance(ha_min, bool) and ha_min >= BACKUP_TRAVADO_MIN:
@@ -317,6 +319,14 @@ async def ping_agent(
             comando["result"] = ComandoAlarmeResultado(
                 sucesso=False, mensagem="O agente desta máquina é anterior à 1.1.50 e não executa comandos de alarme.")
             comando["event"].set()
+
+        # Ler câmeras e gravações sem backup: só para o agente que declara saber (>= 1.1.78)
+        if suporta_leitura_cameras:
+            cameras_task = leitura_cameras.proxima_para(machine_id_str)
+            if cameras_task is not None:
+                return PingResponse(status="ok", restart=False, backup=False, cameras_task=cameras_task)
+        else:
+            leitura_cameras.recusar_pendentes(machine_id_str)
 
         # Flags normais de restart/backup: só retorna imediatamente se estiverem marcadas
         restart_flag, backup_flag = await asyncio.to_thread(_read_request_flags, machine_id)
@@ -450,8 +460,65 @@ def receive_conexao_progresso(
                 "testado_em": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S"),  # naive em UTC (REGRA-001)
             }
             db.commit()
+            # Conexão confirmada: o agente já lê as câmeras e as gravações, sem esperar o backup
+            if (final["ok"] and nvr.active and (nvr.tipo or "NVR").upper() in leitura_cameras.TIPOS_COM_LEITURA
+                    and not maquina_bloqueada(machine)):
+                leitura_cameras.criar(str(machine.id), str(nvr.id), equipamento_para_agente(machine, nvr).model_dump())
     return {"status": "ok"}
 
+
+@router.post("/cameras/leitura")
+def receive_leitura_cameras(
+    body: LeituraCamerasEnvio,
+    machine: Machine = Depends(get_current_machine),
+    db: Session = Depends(get_db),
+):
+    """Agente envia as câmeras lidas a pedido do painel: primeiro a lista, depois com a verificação de gravação.
+    Grava no equipamento como o relatório de backup faria, sem contar como backup."""
+    if maquina_bloqueada(machine):
+        raise HTTPException(status_code=403, detail="Conta bloqueada: backups suspensos até a renovação.")
+    eq_id = leitura_cameras.registrar(str(machine.id), body.task_id, body.concluido, body.ok,
+                                      mascarar_credenciais(body.mensagem), bool(body.cameras))
+    if eq_id is None:
+        return {"status": "ignorado"}
+    nvr = db.query(NVR).filter(NVR.id == UUID(eq_id), NVR.machine_id == machine.id).first()
+    if nvr is not None and body.cameras:
+        _aplicar_leitura(db, nvr, _limpar_motivos(body.cameras), body.etapa, datetime.utcnow())  # REGRA-001
+        db.commit()
+    return {"status": "ok"}
+
+
+def _aplicar_leitura(db: Session, nvr: NVR, cameras: list, etapa: str, agora: datetime) -> None:
+    """Etapa "lista": atualiza nomes e online/offline sem apagar a gravação já conhecida (câmera nova entra sem ela).
+    Etapa "final": substitui a lista, com a gravação verificada agora."""
+    vms = (nvr.tipo or "NVR").upper() in ("DIGIFORT", "DEFENSE")
+    anteriores = nvr.last_recording_status if isinstance(nvr.last_recording_status, list) else []
+    if etapa == "lista":
+        def chave(st):
+            return (st.get("nome") or "").strip().lower() if vms else _canal_chave(st.get("canal"))
+
+        conhecidas = {chave(st): st for st in anteriores if isinstance(st, dict)}
+        novas = []
+        for st in cameras:
+            antiga = conhecidas.get(chave(st))
+            if antiga is None:
+                novas.append(st)
+                continue
+            presenca = {}
+            if st.get("online") is not None:
+                presenca = {k: st[k] for k in ("online", "status_comunicacao") if k in st}
+            identificacao = {k: st[k] for k in ("nome", "ip", "canal_guid") if st.get(k)}
+            novas.append({**antiga, **identificacao, **presenca})
+    else:
+        novas = _manter_imagem_noite(anteriores, cameras, por_nome=vms)
+    novas = aplicar_presenca(anteriores, novas, agora, por_nome=vms)
+    nvr.last_recording_status = novas
+    if etapa == "final":
+        nvr.gravacao_lida_em = agora
+        if vms:
+            aprender_pastas(list(nvr.cameras_status), novas)
+    historico.com_seguranca(db, "leitura das câmeras", lambda: historico.registrar_cameras(
+        db, nvr, novas, agora, gravacao_verificada=etapa == "final"))
 
 
 @router.post("/defense/alarmes/comando-resultado")
@@ -707,6 +774,8 @@ def receive_backup_report(
                 )
                 novas = aplicar_presenca(anteriores, novas, server_finished_at, por_nome=vms)
                 nvr.last_recording_status = novas
+                if r.status != "ERRO" or novas:
+                    nvr.gravacao_lida_em = server_finished_at
                 if vms:
                     aprender_pastas(list(nvr.cameras_status), novas)
                 historico.com_seguranca(db, "câmeras do backup", lambda: historico.registrar_cameras(

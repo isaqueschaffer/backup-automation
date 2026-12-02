@@ -278,6 +278,8 @@ class NVR(Base):
     agenda = Column(JSON, nullable=True)
     # Último relatório de backup que trouxe este equipamento (UTC naive): base do "backup perdido" por equipamento
     ultimo_backup_em = Column(DateTime, nullable=True)
+    # Quando a gravação em last_recording_status foi verificada (backup ou leitura pelo painel; UTC naive)
+    gravacao_lida_em = Column(DateTime, nullable=True)
     active = Column(Boolean, default=True, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
