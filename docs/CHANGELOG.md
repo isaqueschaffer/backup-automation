@@ -9,6 +9,16 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-03] — Agente 1.1.82: ping sempre aberto e OLT de 30 s em 30 s
+
+- **Pedido do usuário**: respostas mais rápidas nas consultas de ONUs e câmeras (pensou em ping a cada 5 s) e leitura das OLTs de 30 em 30 s em vez de 5 min, sem atrapalhar os pedidos manuais e do MCP. Foi recomendado e aceito o ping longo no lugar do ping de 5 s.
+- **Ping longo**: o agente declara `ping_longo`; o servidor segura o ping até 13 s e responde no mesmo instante em que alguém cria um pedido para a máquina (`services/aviso_ping.py`, chamado por `teste_conexao.criar`, `leitura_cameras.criar`, RTSP e alarme). O agente emenda o ping seguinte (mínimo 2 s entre inícios), então sempre há um ping esperando: a espera pelo próximo ping (até ~10 s) sumiu, com a mesma quantidade de pings de antes (~1 a cada 14 s). Restart/backup passam a ser conferidos a cada 3 s nesse modo. Servidor sem a confirmação `ping_longo` = cadência antiga de 15 s.
+- **OLT de 30 s em 30 s** (`agent/src/application/status_olt.py`, Windows e Mikrotik): intervalo = o dobro do tempo da última leitura, entre 30 s e 5 min (medido em 03/12: as OLTs levam de ~15 s a ~55 s; uma com ~200 ONUs, ~30 s); a leitura pedida (painel ou IA) tem prioridade: a periódica pula o equipamento lido há menos de 30 s ou em leitura, e o pedido que chega durante uma leitura usa o resultado dela, sem logar de novo na OLT. Nomes das ONUs (banco da UNM2000) guardados por 10 min na periódica; o cadastro (`/agent/config`) é relido no máximo a cada 2 min; máquina sem OLT só confere a cada 5 min. Cada OLT manda `duracao_s`.
+- **Servidor**: `consultar_onus` responde na hora com lista de menos de 45 s (`lido_ha_s`); status de câmeras "só status" concluído há menos de 30 s é reaproveitado; o sinal diário de cada ONU continua somado no máximo a cada 5 min (`historico._somar_onus_do_dia`), para não multiplicar as gravações. O alerta de ONU continua exigindo 10 min no problema (`LIMIAR_OLT_MIN`).
+- **Painel**: a janela de status da OLT recarrega a cada 15 s e calcula a próxima leitura pelo `duracao_s`; textos de "a cada 5 minutos" atualizados.
+- **Limites**: o servidor continua precisando de 1 worker (filas e avisos em memória). A lista inteira da OLT é regravada no banco a cada leitura (antes a cada 5 min). Presença das câmeras continua a cada 5 min (o status na hora vem pelo pedido do MCP). Sessão Telnet/SSH com a OLT não fica aberta entre leituras.
+- **Testes**: `server/api/tests/test_ping_longo.py`, `agent/tests/test_ping_longo_olt.py`.
+
 ### [2026-12-03] — Agente 1.1.81: inventário de hardware e placas de vídeo
 
 - **Pedido do usuário**: saber processador, memória (DDR, geração) e placa de vídeo das máquinas dos clientes.

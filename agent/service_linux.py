@@ -137,15 +137,29 @@ def iniciar_coletas(conf):
     from src.application.presenca_cameras import INTERVALO_PRESENCA_S, coletar_presenca
     from src.application.status_alarmes_defense import INTERVALO_ALARMES_S, coletar_status_alarmes
     from src.application.status_antena import INTERVALO_ANTENA_S, coletar_status_antenas
-    from src.application.status_olt import INTERVALO_OLT_S, coletar_status_olts
     coletas = (
         ("presença de câmeras", 90, INTERVALO_PRESENCA_S, coletar_presenca, api.send_presenca_cameras, True),
-        ("status das OLTs", 150, INTERVALO_OLT_S, coletar_status_olts, api.send_status_olts, False),
         ("status das antenas", 90, INTERVALO_ANTENA_S, coletar_status_antenas, api.send_status_antenas, False),
         ("alarmes do DEFENSE", 150, INTERVALO_ALARMES_S, coletar_status_alarmes, api.send_status_alarmes, False),
     )
     for args in coletas:
         threading.Thread(target=ciclo_loop, args=(conf, *args), daemon=True).start()
+    threading.Thread(target=olt_loop, args=(conf,), daemon=True).start()
+
+def olt_loop(conf):
+    """Status das OLTs de 30 s em 30 s, ou mais em OLT lenta (mesma rotina do agente Windows)."""
+    from src.application import api_client as api
+    from src.application.status_olt import ESPERA_INICIAL_S, INTERVALO_SEM_OLT_S, CadastroGuardado, ciclo_periodico
+    if STOP.wait(ESPERA_INICIAL_S):
+        return
+    cadastro = CadastroGuardado(lambda: _equipamentos(conf))
+    while not STOP.is_set():
+        espera = INTERVALO_SEM_OLT_S
+        try:
+            espera = ciclo_periodico(cadastro, lambda lista: api.send_status_olts(conf, lista))
+        except Exception as exc:
+            LOG.error("Falha no ciclo de status das OLTs: %s", exc)
+        STOP.wait(espera)
 
 def run_connection_test(conf, task):
     """Teste de conexão pedido pelo painel (mesma rotina do agente Windows)."""
@@ -195,8 +209,10 @@ def noite_loop(conf):
         STOP.wait(INTERVALO_CICLO_S)
 
 def heartbeat(conf, pending, pedidos=None):
+    from src.application.api_client import espera_ate_o_proximo_ping
     while not STOP.is_set():
         started = time.monotonic()
+        response = None
         try:
             response = ping_server(conf, recursos_extra=RECURSOS_EXTRA)
             if isinstance(response, dict):
@@ -224,7 +240,7 @@ def heartbeat(conf, pending, pedidos=None):
                         threading.Thread(target=run_camera_read, args=(conf, task), daemon=True).start()
         except Exception as exc:
             LOG.warning("Heartbeat failed: %s", exc)
-        STOP.wait(max(0, PING_INTERVALO_S - (time.monotonic() - started)))
+        STOP.wait(espera_ate_o_proximo_ping(started, response, time.monotonic()))
 
 def logs_loop(conf):
     """Envia ao servidor, a cada 20 s, o log do agente (1.1.56; antes o agente do Mikrotik não mandava log):

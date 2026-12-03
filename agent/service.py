@@ -43,7 +43,8 @@ def _pyinstaller_hidden_imports():
 
 DIRETORIO = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
 EVENTO_BACKUP_MANUAL = r"Global\TrilanAgentNVR_RunNow"
-# O dashboard estima o "Próximo contato" como last_seen + este intervalo (AGENT_PING_INTERVAL_MS)
+# O dashboard estima o "Próximo contato" como last_seen + este intervalo (AGENT_PING_INTERVAL_MS). Com o ping longo
+# (>= 1.1.82) o intervalo real fica parecido (~14 s), mas um ping está sempre aberto esperando pedidos.
 PING_INTERVAL_S = 15
 # Releitura da config para a agenda por equipamento (1.1.75): mudar a agenda no painel não exige reiniciar o agente
 INTERVALO_AGENDA_S = 300
@@ -498,14 +499,15 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
         threading.Thread(target=executar, daemon=True).start()
 
     def _ping_loop(self, conf: dict):
-        """Pinga em cadência fixa (início a início), independente de backups em andamento no loop principal."""
-        from src.application.api_client import ping_server, send_eventos_sistema
+        """Pinga independente de backups em andamento no loop principal: um a cada 15 s (início a início) ou, se o
+        servidor segura o ping ("ping_longo", >= 1.1.82), um logo depois do outro."""
+        from src.application.api_client import espera_ate_o_proximo_ping, ping_server, send_eventos_sistema
         from src.application import eventos_windows
 
         last_successful_ping = time.monotonic()
-        proximo_ping = time.monotonic()
         while not self.stop_requested:
-            proximo_ping += PING_INTERVAL_S
+            inicio = time.monotonic()
+            ping_resp = None
             try:
                 # "comando_alarme": o servidor só entrega o alarme_task (leva a senha do DEFENSE) a quem declara
                 ping_resp = ping_server(conf, recursos_extra=("comando_alarme",))
@@ -532,11 +534,7 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
             except Exception as e:
                 log(f"Falha ao enviar ping para o servidor (tentara novamente em {PING_INTERVAL_S}s): {e}", is_error=True)
 
-            espera = proximo_ping - time.monotonic()
-            if espera < 0:
-                # Ping demorou mais que o intervalo (timeout de rede): realinha a partir de agora
-                proximo_ping = time.monotonic()
-                espera = 0
+            espera = espera_ate_o_proximo_ping(inicio, ping_resp, time.monotonic())
             if win32event.WaitForSingleObject(self.hWaitStop, int(espera * 1000)) == win32event.WAIT_OBJECT_0:
                 return
 
@@ -612,24 +610,29 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
                 return
 
     def _olt_loop(self, conf: dict):
-        """Status das OLTs das UNM2000 (ONUs, PONs, placas) por SNMP, independente do backup diário."""
+        """Status das OLTs (ONUs e sinal), independente do backup diário: de 30 s em 30 s, ou mais em OLT lenta
+        (`status_olt.proxima_espera`); a leitura pedida pelo painel ou pela IA tem prioridade."""
         from src.application.api_client import fetch_server_config, send_status_olts
-        from src.application.status_olt import INTERVALO_OLT_S, coletar_status_olts
+        from src.application.status_olt import (
+            ESPERA_INICIAL_S, INTERVALO_SEM_OLT_S, CadastroGuardado, ciclo_periodico,
+        )
 
-        if win32event.WaitForSingleObject(self.hWaitStop, 150 * 1000) == win32event.WAIT_OBJECT_0:
+        if win32event.WaitForSingleObject(self.hWaitStop, ESPERA_INICIAL_S * 1000) == win32event.WAIT_OBJECT_0:
             return
 
+        def buscar():
+            server_cfg = fetch_server_config(conf)
+            return server_cfg.get("equipamentos") or server_cfg.get("nvrs") or []
+
+        cadastro = CadastroGuardado(buscar)
         while not self.stop_requested:
+            espera = INTERVALO_SEM_OLT_S
             try:
-                server_cfg = fetch_server_config(conf)
-                equipamentos = server_cfg.get("equipamentos") or server_cfg.get("nvrs") or []
-                lista = coletar_status_olts(equipamentos)
-                if lista:
-                    send_status_olts(conf, lista)
+                espera = ciclo_periodico(cadastro, lambda lista: send_status_olts(conf, lista))
             except Exception as e:
                 log(f"Falha no ciclo de status das OLTs: {e}", is_error=True)
 
-            if win32event.WaitForSingleObject(self.hWaitStop, INTERVALO_OLT_S * 1000) == win32event.WAIT_OBJECT_0:
+            if win32event.WaitForSingleObject(self.hWaitStop, espera * 1000) == win32event.WAIT_OBJECT_0:
                 return
 
     def _antena_loop(self, conf: dict):

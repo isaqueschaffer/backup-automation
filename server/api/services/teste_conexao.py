@@ -11,6 +11,8 @@ import time
 import uuid
 from typing import Optional
 
+from services import aviso_ping
+
 ESPERA_ENTREGA_S = 45     # o agente não buscou o pedido: máquina offline ou sem comunicação
 ESPERA_RESPOSTA_S = 25    # entregue e sem nenhuma resposta (agente reiniciando ou thread do teste travada)
 LIMITE_TESTE_S = 300      # teste que não termina (a leitura das ONUs de várias OLTs pode levar alguns minutos)
@@ -97,7 +99,9 @@ def criar(machine_id: str, equipamento_id: str, task: dict) -> dict:
             "ok": None,
             "mensagem": None,
         }
-        return _publico(_tarefas[task_id], agora)
+        resposta = _publico(_tarefas[task_id], agora)
+    aviso_ping.acordar(machine_id)
+    return resposta
 
 
 def falha_imediata(equipamento_id: str, mensagem: str) -> dict:

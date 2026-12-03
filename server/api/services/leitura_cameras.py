@@ -15,12 +15,15 @@ import time
 import uuid
 from typing import Optional, Tuple
 
+from services import aviso_ping
+
 TIPOS_COM_LEITURA = ("NVR", "DIGIFORT", "DEFENSE")
 
 ESPERA_ENTREGA_S = 45       # o agente não buscou o pedido: máquina offline ou sem comunicação
 ESPERA_LISTA_S = 300        # entregue e sem a lista de câmeras (agente reiniciando ou equipamento travado)
 ESPERA_STATUS_S = 120       # pedido "só status" entregue e sem resposta
 LIMITE_LEITURA_S = 3600     # a verificação de gravação de um gravador grande (com novas tentativas) demora
+STATUS_RECENTE_S = 30      # "só status" concluído há menos que isso é reaproveitado (sem pedir de novo ao agente)
 GUARDA_S = 600              # quanto tempo o resultado fica disponível para o painel consultar
 
 VERSAO_MINIMA_STATUS = "1.1.79"
@@ -95,6 +98,10 @@ def criar(machine_id: str, equipamento_id: str, task: dict, somente_status: bool
         atual = _tarefas.get(chave)
         if atual is not None and not atual["concluido"]:
             return _publico(atual, agora), False
+        # Status lido com sucesso há pouco (ex.: a IA perguntou de novo): vale como leitura de agora
+        if (somente_status and atual is not None and atual["ok"]
+                and agora - atual["terminado_em"] <= STATUS_RECENTE_S):
+            return _publico(atual, agora), False
         task_id = uuid.uuid4().hex
         _tarefas[chave] = {
             "task_id": task_id,
@@ -111,7 +118,9 @@ def criar(machine_id: str, equipamento_id: str, task: dict, somente_status: bool
             "ok": None,
             "mensagem": None,
         }
-        return _publico(_tarefas[chave], agora), True
+        resposta = _publico(_tarefas[chave], agora)
+    aviso_ping.acordar(machine_id)
+    return resposta, True
 
 
 def falha_imediata(equipamento_id: str, mensagem: str) -> dict:

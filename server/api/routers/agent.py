@@ -54,7 +54,7 @@ from services.contas import maquina_bloqueada
 from services.segredos_config import config_extra_para_agente
 from services.camera_offline import aplicar_presenca, atualizar_presenca
 from services import historico
-from services import discos_gravador, eventos_sistema, hardware, leitura_cameras, teste_conexao
+from services import aviso_ping, discos_gravador, eventos_sistema, hardware, leitura_cameras, teste_conexao
 from config import settings
 
 logger = logging.getLogger(__name__)
@@ -242,6 +242,13 @@ def _manter_imagem_noite(anterior, novo, por_nome=False):
     return saida
 
 
+# Espera do ping por pedidos. Agente >= 1.1.82 declara "ping_longo": o ping fica aberto até ESPERA_LONGA_S e o
+# agente manda o próximo logo em seguida (sempre há um ping esperando: o pedido sai na hora). Os demais: 5 s, como antes.
+ESPERA_CURTA_S = 5
+ESPERA_LONGA_S = 13
+# Com o ping longo, restart/backup (marcados no banco) são conferidos a cada tanto, e não a cada 1 s
+PASSO_LONGO_S = 3
+
 BACKUP_TRAVADO_MIN = 120  # backup em andamento há mais que isso: o painel pode reiniciar o agente mesmo assim
 # Horário agendado e fuso da máquina: services/agenda.py (também usado pela Visão Geral)
 from services.agenda import (  # noqa: E402
@@ -262,7 +269,8 @@ async def ping_agent(
     machine: Machine = Depends(get_current_machine),
     db: Session = Depends(get_db)
 ):
-    """Heartbeat do agente. Usa long-polling (5 iterações de 1s) para entregar comandos de teste RTSP rapidamente.
+    """Heartbeat do agente. Usa long-polling: o ping espera até 5 s (13 s no agente >= 1.1.82, que declara "ping_longo"
+    e manda o ping seguinte logo depois) e responde na hora em que aparece um pedido para a máquina (`aviso_ping`).
 
     Todo acesso ao banco roda em thread (asyncio.to_thread): consulta síncrona aqui dentro bloqueava o laço de
     eventos, e com o pool cheio o laço ficava 30 s parado esperando conexão enquanto as conexões presas só seriam
@@ -280,6 +288,7 @@ async def ping_agent(
     suporta_comando_alarme = bool(body and "comando_alarme" in (body.recursos or []))
     suporta_leitura_cameras = bool(body and "leitura_cameras" in (body.recursos or []))
     suporta_status_cameras = bool(body and "status_cameras" in (body.recursos or []))
+    ping_longo = bool(body and "ping_longo" in (body.recursos or []))
     em_backup = bool(telemetria_ping.get("backup_em_andamento"))
     ha_min = telemetria_ping.get("backup_ha_min")
     if em_backup and isinstance(ha_min, (int, float)) and not isinstance(ha_min, bool) and ha_min >= BACKUP_TRAVADO_MIN:
@@ -290,62 +299,95 @@ async def ping_agent(
     # sessão é reutilizada (nova transação) logo após o polling.
     await asyncio.to_thread(db.close)
 
-    # ── Espera por tarefas (long-polling: 5 iterações de 1s) ──
-    for _ in range(5):
-        # Há tarefa RTSP pendente (ainda não entregue) para esta máquina?
-        task_data = pending_rtsp_tasks.get(machine_id_str)
-        if task_data is not None and not task_data.get("sent", False):
-            task_data["sent"] = True
-            return PingResponse(
-                status="ok",
-                restart=False,
-                backup=False,
-                rtsp_task=task_data["task"]
-            )
+    resposta = await _esperar_pedidos(machine_id, machine_id_str, em_backup, ping_longo, suporta_teste_conexao,
+                                      suporta_comando_alarme, suporta_status_cameras, suporta_leitura_cameras)
+    if resposta is None:
+        resposta = await asyncio.to_thread(_concluir_ping, db, machine_id, body, em_backup)
+    if ping_longo:
+        resposta.ping_longo = True  # o agente só emenda os pings se o servidor confirmar que segura cada um
+    return resposta
 
-        # "Testar conexão" pedido pelo painel: só para o agente que declara saber executá-lo (>= 1.1.44)
-        if suporta_teste_conexao:
-            conexao_task = teste_conexao.proxima_para(machine_id_str)
-            if conexao_task is not None:
-                return PingResponse(status="ok", restart=False, backup=False, conexao_task=conexao_task)
-        else:
-            teste_conexao.recusar_pendentes(machine_id_str)
 
-        # Armar/desarmar central (DEFENSE): o pedido leva a senha do equipamento e os agentes até 1.1.49 gravam no log
-        # o que não reconhecem no ping; só vai a quem declara "comando_alarme" (>= 1.1.50). Os demais: recusa na hora.
-        comando = pending_alarme_tasks.get(machine_id_str)
-        if comando is not None and not comando.get("sent", False):
-            comando["sent"] = True
-            if suporta_comando_alarme:
-                return PingResponse(status="ok", restart=False, backup=False, alarme_task=comando["task"])
-            comando["result"] = ComandoAlarmeResultado(
-                sucesso=False, mensagem="O agente desta máquina é anterior à 1.1.50 e não executa comandos de alarme.")
-            comando["event"].set()
+async def _esperar_pedidos(machine_id, machine_id_str: str, em_backup: bool, ping_longo: bool,
+                           suporta_teste_conexao: bool, suporta_comando_alarme: bool, suporta_status_cameras: bool,
+                           suporta_leitura_cameras: bool) -> PingResponse | None:
+    """Long-polling: devolve o pedido assim que ele aparece, ou None (prazo vencido ou restart/backup marcado)."""
+    laco = asyncio.get_running_loop()
+    fim = laco.time() + (ESPERA_LONGA_S if ping_longo else ESPERA_CURTA_S)
+    passo = PASSO_LONGO_S if ping_longo else 1
+    evento = aviso_ping.registrar(machine_id_str)
+    try:
+        while True:
+            # Limpo antes de conferir: um pedido criado durante a conferência deixa o evento marcado
+            evento.clear()
+            resposta = await _pedido_pendente(machine_id, machine_id_str, em_backup, suporta_teste_conexao,
+                                              suporta_comando_alarme, suporta_status_cameras, suporta_leitura_cameras)
+            if resposta is not False:
+                return resposta
+            restante = fim - laco.time()
+            if restante <= 0:
+                return None
+            await aviso_ping.esperar(evento, min(passo, restante))
+    finally:
+        aviso_ping.remover(machine_id_str, evento)
 
-        # Status das câmeras na hora (consultas das IAs): todos os pedidos da máquina no mesmo ping
-        if suporta_status_cameras:
-            status_tasks = leitura_cameras.proximas_status(machine_id_str)
-            if status_tasks:
-                return PingResponse(status="ok", restart=False, backup=False, status_cameras_tasks=status_tasks)
-        else:
-            leitura_cameras.recusar_pendentes(machine_id_str, somente_status=True)
 
-        # Ler câmeras e gravações sem backup: só para o agente que declara saber (>= 1.1.78)
-        if suporta_leitura_cameras:
-            cameras_task = leitura_cameras.proxima_para(machine_id_str)
-            if cameras_task is not None:
-                return PingResponse(status="ok", restart=False, backup=False, cameras_task=cameras_task)
-        else:
-            leitura_cameras.recusar_pendentes(machine_id_str)
+async def _pedido_pendente(machine_id, machine_id_str: str, em_backup: bool, suporta_teste_conexao: bool,
+                           suporta_comando_alarme: bool, suporta_status_cameras: bool,
+                           suporta_leitura_cameras: bool) -> PingResponse | None | bool:
+    """Uma conferência das filas: PingResponse = entregar já; None = restart/backup marcado (encerrar o ping);
+    False = nada ainda."""
+    # Há tarefa RTSP pendente (ainda não entregue) para esta máquina?
+    task_data = pending_rtsp_tasks.get(machine_id_str)
+    if task_data is not None and not task_data.get("sent", False):
+        task_data["sent"] = True
+        return PingResponse(
+            status="ok",
+            restart=False,
+            backup=False,
+            rtsp_task=task_data["task"]
+        )
 
-        # Flags normais de restart/backup: só retorna imediatamente se estiverem marcadas
-        restart_flag, backup_flag = await asyncio.to_thread(_read_request_flags, machine_id)
-        if (restart_flag and not em_backup) or backup_flag:
-            break
+    # "Testar conexão" pedido pelo painel: só para o agente que declara saber executá-lo (>= 1.1.44)
+    if suporta_teste_conexao:
+        conexao_task = teste_conexao.proxima_para(machine_id_str)
+        if conexao_task is not None:
+            return PingResponse(status="ok", restart=False, backup=False, conexao_task=conexao_task)
+    else:
+        teste_conexao.recusar_pendentes(machine_id_str)
 
-        await asyncio.sleep(1)
+    # Armar/desarmar central (DEFENSE): o pedido leva a senha do equipamento e os agentes até 1.1.49 gravam no log
+    # o que não reconhecem no ping; só vai a quem declara "comando_alarme" (>= 1.1.50). Os demais: recusa na hora.
+    comando = pending_alarme_tasks.get(machine_id_str)
+    if comando is not None and not comando.get("sent", False):
+        comando["sent"] = True
+        if suporta_comando_alarme:
+            return PingResponse(status="ok", restart=False, backup=False, alarme_task=comando["task"])
+        comando["result"] = ComandoAlarmeResultado(
+            sucesso=False, mensagem="O agente desta máquina é anterior à 1.1.50 e não executa comandos de alarme.")
+        comando["event"].set()
 
-    return await asyncio.to_thread(_concluir_ping, db, machine_id, body, em_backup)
+    # Status das câmeras na hora (consultas das IAs): todos os pedidos da máquina no mesmo ping
+    if suporta_status_cameras:
+        status_tasks = leitura_cameras.proximas_status(machine_id_str)
+        if status_tasks:
+            return PingResponse(status="ok", restart=False, backup=False, status_cameras_tasks=status_tasks)
+    else:
+        leitura_cameras.recusar_pendentes(machine_id_str, somente_status=True)
+
+    # Ler câmeras e gravações sem backup: só para o agente que declara saber (>= 1.1.78)
+    if suporta_leitura_cameras:
+        cameras_task = leitura_cameras.proxima_para(machine_id_str)
+        if cameras_task is not None:
+            return PingResponse(status="ok", restart=False, backup=False, cameras_task=cameras_task)
+    else:
+        leitura_cameras.recusar_pendentes(machine_id_str)
+
+    # Flags normais de restart/backup: só retorna imediatamente se estiverem marcadas
+    restart_flag, backup_flag = await asyncio.to_thread(_read_request_flags, machine_id)
+    if (restart_flag and not em_backup) or backup_flag:
+        return None
+    return False
 
 
 def _iniciar_ping(db: Session, machine: Machine, body: PingRequest | None) -> None:

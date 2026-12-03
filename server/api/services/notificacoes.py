@@ -29,7 +29,7 @@ LIMIAR_CAMERA_OFFLINE_MIN = 15    # câmera marcada para notificar, offline por 
 LIMIAR_ALARME_SEM_DADOS_MIN = 20  # status dos alarmes mais velho que isso (agente coleta a cada 5 min) não abre nem fecha alerta
 LIMIAR_ANTENA_OFFLINE_MIN = 10    # antena marcada para notificar, fora do ar por mais que isso = notificação (o agente coleta a cada 3 min)
 LIMIAR_ANTENA_SEM_DADOS_MIN = 20  # status das antenas mais velho que isso não abre nem fecha alerta
-LIMIAR_OLT_MIN = 10              # ONU offline/sinal crítico por mais que isso entra no alerta da OLT (o agente coleta a cada 5 min)
+LIMIAR_OLT_MIN = 10              # ONU offline/sinal crítico por mais que isso entra no alerta da OLT (o agente coleta a cada 30 s a 5 min)
 LIMIAR_OLT_SEM_DADOS_MIN = 20    # status da OLT mais velho que isso não abre nem fecha alerta
 LIMIAR_DISCO_SEM_DADOS_MIN = 90  # SMART lido há mais que isso (agente lê a cada 30 min) ou máquina sem ping: não abre nem fecha
 REFERENCIA_EVENTOS_WINDOWS = "eventos-windows"  # notificação DISCO_SERVIDOR dos erros no log do Windows

@@ -12,7 +12,12 @@ import { fmtDate } from "../../../../utils/date";
 import { fmtCronometro, percentualTeste, useTesteConexao } from "../useTesteConexao";
 import { serverUtcMs } from "../utils";
 
-const INTERVALO_COLETA_S = 300; // o agente lê as OLTs a cada 5 min (INTERVALO_OLT_S no agente)
+// O agente lê as OLTs de 30 s em 30 s, ou o dobro do tempo da leitura em OLT lenta, até 5 min (status_olt.proxima_espera).
+// Agentes até 1.1.81 (sem `duracao_s`): a cada 5 min.
+function intervaloColetaS(olts: { duracao_s?: number }[]): number {
+  const duracoes = olts.map((o) => o.duracao_s).filter((d): d is number => typeof d === "number");
+  return duracoes.length ? Math.min(300, Math.max(30, 2 * Math.max(...duracoes))) : 300;
+}
 
 // "há 3 min" / "há 1 h 05 min", a partir de segundos
 function fmtIdade(seg: number): string {
@@ -240,7 +245,7 @@ export default function OltStatusModal({ machineId, nvrId, nvrName, onClose }: {
 
   useEffect(() => {
     carregar();
-    const t = setInterval(carregar, 60_000);
+    const t = setInterval(carregar, 15_000);
     return () => clearInterval(t);
   }, [carregar]);
 
@@ -261,7 +266,7 @@ export default function OltStatusModal({ machineId, nvrId, nvrName, onClose }: {
     return () => clearInterval(t);
   }, []);
   const idadeS = dados?.atualizado_em ? (agoraMs - serverUtcMs(dados.atualizado_em)) / 1000 : null;
-  const proximaS = idadeS === null ? null : INTERVALO_COLETA_S - idadeS;
+  const proximaS = idadeS === null ? null : intervaloColetaS(dados?.olts || []) - idadeS;
   const rotuloLeitura = leitura.teste?.etapas.find(e => e.estado === "andamento")?.rotulo || "Pedindo ao agente da máquina...";
 
   const olts = dados?.olts || [];
@@ -314,7 +319,7 @@ export default function OltStatusModal({ machineId, nvrId, nvrName, onClose }: {
         <div className="empty-state" style={{ color: "var(--err)" }}>{erro}</div>
       ) : !olt ? (
         <div className="empty-state">
-          {carregando ? "Carregando..." : "Ainda sem dados. O agente envia o status a cada 5 minutos; para ler agora e ver onde a conexão falha, use \"Testar\" no card do equipamento."}
+          {carregando ? "Carregando..." : "Ainda sem dados. O agente envia o status de 30 s em 30 s (5 min nos agentes até 1.1.81); para ler agora e ver onde a conexão falha, use \"Testar\" no card do equipamento."}
         </div>
       ) : (
         <OltPainel key={olt.ip} olt={olt} licenca={dados?.licenca} />

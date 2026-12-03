@@ -304,11 +304,21 @@ def _sinal(onu: dict) -> Optional[float]:
     return None
 
 
+# O agente 1.1.82 lê as OLTs de 30 s em 30 s: o sinal de cada ONU (uma linha por ONU por dia) só é somado a cada
+# INTERVALO_SOMA_ONUS, como antes, para não multiplicar por 10 as gravações de milhares de linhas.
+INTERVALO_SOMA_ONUS = timedelta(minutes=5)
+_ultima_soma_onus: Dict[str, datetime] = {}
+
+
 def _somar_onus_do_dia(db: Session, nvr: NVR, leituras: Dict[str, Tuple[str, Dict[str, float]]],
                        agora: datetime) -> None:
     """Sinal de cada ONU, só no resumo por dia (5 em 5 min de milhares de ONUs não caberia no banco)."""
     if not leituras:
         return
+    anterior = _ultima_soma_onus.get(str(nvr.id))
+    if anterior is not None and anterior <= agora < anterior + INTERVALO_SOMA_ONUS:
+        return
+    _ultima_soma_onus[str(nvr.id)] = agora
     em = balde(agora, "DIA")
     existentes = {l.alvo: l for l in db.query(HistoricoLeitura).filter(
         HistoricoLeitura.machine_id == nvr.machine_id, HistoricoLeitura.categoria == "ONU",

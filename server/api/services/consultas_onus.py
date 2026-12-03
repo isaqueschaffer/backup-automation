@@ -1,10 +1,13 @@
 """Consulta das ONUs para as IAs (MCP): pede ao agente a leitura da OLT NA HORA (o mesmo pedido do "Testar conexão",
 entregue no ping) e espera até ESPERA_MAXIMA_S. Se não vier a tempo (máquina offline, agente antigo, OLT sem
 resposta), devolve a última lista guardada, com a hora dela e o motivo. Sem isso a IA respondia com a lista que o
-agente manda sozinho a cada 5 min."""
+agente manda sozinho (a cada 5 min até o agente 1.1.81; a partir do 1.1.82, de 30 s em 30 s ou mais em OLT lenta).
+
+Lista recebida há menos de LEITURA_RECENTE_S, sem erro, já vale como leitura de agora: responde na hora, sem pedir
+outra leitura à OLT."""
 import time
 import unicodedata
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Callable, Dict, List, Optional
 from uuid import UUID
 
@@ -18,6 +21,7 @@ from services import teste_conexao
 from services.consultas import _maquinas, resolver_cliente
 
 ESPERA_MAXIMA_S = 90
+LEITURA_RECENTE_S = 45
 INTERVALO_CONSULTA_S = 1.0
 LIMITE_PADRAO_ONUS = 500
 SITUACOES = ("TODAS", "PROBLEMAS", "ONLINE", "OFFLINE", "SEM_ENERGIA", "FALHA", "SINAL_RUIM")
@@ -71,11 +75,27 @@ def _olts_do_escopo(db: Session, ctx: Contexto, cliente: Optional[str], machine_
     return pares
 
 
+def idade_da_lista(status: Optional[dict], agora: Optional[datetime] = None) -> Optional[float]:
+    """Segundos desde a última lista recebida da OLT, ou None se não houver lista completa (sem erro)."""
+    status = status or {}
+    olts = [o for o in status.get("olts") or [] if isinstance(o, dict)]
+    if not olts or any(o.get("erro") for o in olts):
+        return None
+    try:
+        recebida = datetime.strptime(str(status.get("atualizado_em"))[:19], "%Y-%m-%dT%H:%M:%S")
+    except ValueError:
+        return None
+    return max(0.0, ((agora or datetime.utcnow()) - recebida) / timedelta(seconds=1))
+
+
 def _pedir_leituras(pares: List[tuple], pode_testar: bool, montar_tarefa: Callable) -> Dict[str, Dict[str, Any]]:
-    """Cria um pedido de leitura por OLT cuja máquina está online. {equipamento_id: {"task_id"|"motivo"}}."""
+    """Cria um pedido de leitura por OLT cuja máquina está online. {equipamento_id: {"task_id"|"motivo"|"ok"}}."""
     pedidos: Dict[str, Dict[str, Any]] = {}
     for m, e in pares:
-        if not pode_testar:
+        idade = idade_da_lista(e.olt_status)
+        if idade is not None and idade <= LEITURA_RECENTE_S:
+            pedidos[str(e.id)] = {"ok": True, "lido_ha_s": int(idade)}
+        elif not pode_testar:
             pedidos[str(e.id)] = {"motivo": "o seu perfil não pode pedir leituras ao agente; lista guardada"}
         elif not check_machine_online(m):
             pedidos[str(e.id)] = {"motivo": "a máquina está offline; lista guardada da última leitura"}
@@ -145,6 +165,8 @@ def consultar_onus(db: Session, ctx: Contexto, cliente: Optional[str] = None, ma
             "dados_de": status.get("atualizado_em"),
             "lido_agora": bool(pedido.get("ok")),
         }
+        if "lido_ha_s" in pedido:
+            item["lido_ha_s"] = pedido["lido_ha_s"]
         if atualizar and not pedido.get("ok"):
             item["aviso"] = pedido.get("motivo") or "lista guardada da última leitura"
         olts = []
@@ -187,7 +209,8 @@ def consultar_onus(db: Session, ctx: Contexto, cliente: Optional[str] = None, ma
                    "busca": busca, "olts": len(pares)},
         "totais": totais_gerais,
         "equipamentos": saida,
-        "observacao": ("'lido_agora'=true: lista lida da OLT nesta consulta. false: veja 'aviso' e 'dados_de' (hora da "
+        "observacao": ("'lido_agora'=true: lista lida da OLT nesta consulta (ou há menos de "
+                       f"{LEITURA_RECENTE_S} s, indicado em 'lido_ha_s'). false: veja 'aviso' e 'dados_de' (hora da "
                        "lista guardada). Diga ao usuário de quando são os dados. 'fora_do_ar' = offline + sem energia + "
                        "fibra desconectada (FALHA)."),
         "consultado_em": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),

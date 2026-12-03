@@ -387,6 +387,8 @@ class PingResponse(BaseModel):
     cameras_task: Optional[dict] = None
     # Só online/offline das câmeras, na hora, para as consultas das IAs (agente >= 1.1.79): todos de uma vez
     status_cameras_tasks: Optional[List[dict]] = None
+    # Agente >= 1.1.82 ("ping_longo" nos recursos): o servidor segurou o ping até 13 s; pode mandar o próximo já
+    ping_longo: Optional[bool] = None
 
 
 class LeituraCamerasResponse(BaseModel):

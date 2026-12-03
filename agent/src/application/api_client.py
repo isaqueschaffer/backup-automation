@@ -375,6 +375,19 @@ def _json_safe(obj):
         return [_json_safe(v) for v in obj]
     return obj
 
+# Cadência do ping. Servidor que confirma "ping_longo" (>= 1.1.82) segura o ping até ~13 s esperando pedidos e responde
+# na hora em que um aparece: o agente manda o seguinte logo depois (sempre há um ping aberto, então o pedido do painel
+# ou da IA chega sem esperar). Sem a confirmação (servidor antigo ou falha), um ping a cada PING_INTERVALO_S, como antes.
+PING_INTERVALO_S = 15
+PING_LONGO_MIN_S = 2  # intervalo mínimo entre pings emendados (proteção contra laço apertado)
+
+
+def espera_ate_o_proximo_ping(inicio: float, resposta, agora: float) -> float:
+    """Segundos até o próximo ping. `inicio` = time.monotonic() do começo do ping anterior."""
+    longo = isinstance(resposta, dict) and resposta.get("ping_longo") is True
+    return max(0.0, inicio + (PING_LONGO_MIN_S if longo else PING_INTERVALO_S) - agora)
+
+
 def ping_server(conf: dict, recursos_extra: tuple = ()) -> dict:
     """Envia um ping para o servidor para manter o status online. Usa long-polling."""
     try:
@@ -386,7 +399,8 @@ def ping_server(conf: dict, recursos_extra: tuple = ()) -> dict:
     # "versao": o servidor guarda e o painel mostra em Configuração da Máquina (agente >= 1.1.49)
     from src.application.updater import CURRENT_VERSION
     # `recursos_extra`: o que só o serviço do Windows executa (ex.: "comando_alarme", >= 1.1.50); o do Linux não manda
-    payload = {"telemetry": telemetry, "recursos": ["teste_conexao", "leitura_cameras", "status_cameras", *recursos_extra], "versao": CURRENT_VERSION}
+    # "ping_longo" (>= 1.1.82): ver espera_ate_o_proximo_ping
+    payload = {"telemetry": telemetry, "recursos": ["teste_conexao", "leitura_cameras", "status_cameras", "ping_longo", *recursos_extra], "versao": CURRENT_VERSION}
     r = _post(conf, "/api/v1/agent/ping", timeout=40, json=payload)
     r.raise_for_status()
     return r.json()

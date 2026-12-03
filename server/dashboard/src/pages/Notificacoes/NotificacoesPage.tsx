@@ -425,7 +425,7 @@ export default function NotificacoesPage() {
           <p className="text-sm text-muted" style={{ marginBottom: 10 }}>
             Escolha, em cada OLT, se quer aviso de ONU offline (sem energia, fibra desconectada ou offline) e/ou de sinal óptico
             crítico (-27 dBm ou pior). Uma ONU entra no aviso depois de 10 minutos no problema; vem um alerta por OLT, com a lista
-            das ONUs, e o e-mail sai quando o alerta abre e quando entram ONUs novas. O agente lê as ONUs a cada 5 minutos. OLTs
+            das ONUs, e o e-mail sai quando o alerta abre e quando entram ONUs novas. O agente lê as ONUs de 30 s em 30 s (5 min nos agentes até 1.1.81). OLTs
             novas começam com os dois avisos desativados.
           </p>
           {oltPorMaquina.length === 0 ? (
@@ -492,7 +492,7 @@ export default function NotificacoesPage() {
                         )}
                         {!eq.atualizado_em && (
                           <div style={{ fontSize: 12, color: "var(--text-muted)", padding: "4px 4px 8px" }}>
-                            Ainda sem leitura das ONUs. O agente envia o status a cada 5 minutos (OLT com monitoramento configurado).
+                            Ainda sem leitura das ONUs. O agente envia o status de 30 s em 30 s (OLT com monitoramento configurado).
                           </div>
                         )}
                         <div style={{ display: "flex", flexDirection: "column" }}>

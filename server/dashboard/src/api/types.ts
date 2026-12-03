@@ -682,6 +682,7 @@ export interface OltStatus {
   erro?: string;
   fabricante?: string | null;
   coletado_em?: string;
+  duracao_s?: number; // tempo da leitura (agente >= 1.1.82)
   firmware?: string | null;
   hardware?: string | null;
   nomes?: { com_nome: number; sem_nome: number; erro?: string } | null;

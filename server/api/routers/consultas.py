@@ -97,7 +97,8 @@ def consultar_onus(
 ):
     """USE PARA QUALQUER PERGUNTA SOBRE ONUs/OLTs ("como estão as ONUs do X?", "a ONU do quarto 229 está online?",
     "quais ONUs sem energia?"). Por padrão pede ao agente da máquina a leitura da OLT NA HORA e espera até 90 s
-    (uma OLT com ~200 ONUs leva ~30 s); se não der (máquina offline, OLT sem resposta, agente antigo), devolve a
+    (uma OLT com ~200 ONUs leva ~30 s; se o agente mandou a lista há menos de 45 s, responde na hora com ela e
+    'lido_ha_s'); se não der (máquina offline, OLT sem resposta, agente antigo), devolve a
     última lista guardada com 'aviso' e 'dados_de'. Traz totais por OLT (online, fora do ar, sinal ruim) e a lista
     filtrada (nome, serial/MAC, índice, modelo, estado, sinal em dBm). Sempre diga ao usuário se os dados são de
     agora ('lido_agora') ou de quando ('dados_de')."""

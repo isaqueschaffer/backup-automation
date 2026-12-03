@@ -25,7 +25,7 @@ from schemas import (
     NVRPlanilhaEntrada, NVRPlanilhaResposta, ConexaoTesteResponse, ComandoAlarmeRequest, ComandoAlarmeResultado,
     LeituraCamerasResponse, PosicaoDisco,
 )
-from services import discos_gravador, historico
+from services import aviso_ping, discos_gravador, historico
 from services.agent_logs import registrar_alteracao
 from services.agenda import agenda_de_dict, agenda_do_equipamento, descrever_agenda, faz_backup
 from services.antenas import normalizar_config as normalizar_config_antena
@@ -326,6 +326,7 @@ async def test_equipamento_rtsp(
         "sent": False
     }
     pending_rtsp_tasks[machine_id_str] = entry
+    aviso_ping.acordar(machine_id_str)
     try:
         # Libera a conexão do banco durante a espera (a captura pela gravação pode levar ~2 min)
         await asyncio.to_thread(db.close)
@@ -684,7 +685,7 @@ def get_olt_status(
     db: Session = Depends(get_db),
     ctx: Contexto = Depends(get_contexto),
 ):
-    """Último status GUARDADO das OLTs/ONUs (o agente manda a cada 5 min). Para o status de agora, use
+    """Último status GUARDADO das OLTs/ONUs (o agente manda a cada 30 s a 5 min). Para o status de agora, use
     GET /api/v1/consultas/onus (consultar_onus), que pede a leitura da OLT na hora. Vazio se ainda não chegou."""
     _get_machine_or_404(machine_id, db, ctx)
     nvr = db.query(NVR).filter(NVR.id == id, NVR.machine_id == machine_id).first()
@@ -747,6 +748,7 @@ async def comandar_central_alarme(
         raise HTTPException(status_code=409, detail="Já existe um comando de alarme em andamento nesta máquina. Aguarde.")
     entry = {"task": task, "event": asyncio.Event(), "result": None, "sent": False}
     pending_alarme_tasks[machine_id_str] = entry
+    aviso_ping.acordar(machine_id_str)
     try:
         await asyncio.to_thread(db.close)  # não segura a conexão do banco durante a espera
 

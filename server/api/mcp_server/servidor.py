@@ -62,8 +62,8 @@ REGRAS PARA NÃO ERRAR:
    não os use para dizer se uma câmera está online agora.
    Para a conta inteira ("como estão os clientes?") use panorama_da_conta. Para achar ids por nome, buscar_no_sistema.
    Para ONUs/OLTs (status, sem energia, sinal, "a ONU X está online?") use SEMPRE consultar_onus: ela manda o agente
-   ler a OLT na hora (pode levar até 90 s) e diz se os dados são de agora; não use get_olt_status (lista guardada,
-   atualizada só a cada 5 min).
+   ler a OLT na hora (pode levar até 90 s; lista recebida há menos de 45 s já vale e volta na hora) e diz se os
+   dados são de agora; não use get_olt_status (lista guardada, sem dizer se é de agora).
    Para o hardware dos computadores (processador, geração, memória DDR, slots, placa de vídeo, Windows) use
    consultar_hardware.
 2. Prefira essas consultas (categoria Consultas) às rotas de listagem crua: list_equipamentos e get_nvr_cameras

@@ -342,7 +342,7 @@ def _testar_olt(t: _Teste, eq: dict, cfg: dict, conf: dict) -> str:
         t.ok("envio", "Status atualizado no painel")
     else:
         t.erro("envio", "O servidor não aceitou o status")
-        raise _Falha("A OLT respondeu, mas o envio do status ao painel falhou; o ciclo normal tenta de novo em 5 min.")
+        raise _Falha("A OLT respondeu, mas o envio do status ao painel falhou; o ciclo automático tenta de novo em instantes.")
     if erros:
         nomes = ", ".join(str(o.get("nome") or o.get("ip")) for o in erros)
         raise _Falha(f"{detalhe}. Sem resposta de: {nomes}.")
