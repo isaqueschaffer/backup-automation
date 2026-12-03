@@ -62,6 +62,25 @@ def consultar_cameras(
         consultas.consultar_cameras(db, ctx, cliente, machine_id, equipamento_id, situacao, busca, limite), leituras)
 
 
+@router.get("/hardware")
+def consultar_hardware(
+    cliente: Optional[str] = Query(None, description="Id ou nome do Cliente (vazio = todas as máquinas da conta)"),
+    machine_id: Optional[UUID] = Query(None, description="Só esta máquina"),
+    busca: Optional[str] = Query(None, description=(
+        "Parte do nome da máquina, processador, geração, placa de vídeo, Windows, fabricante, modelo ou disco")),
+    tipo_memoria: Optional[str] = Query(None, description="DDR2, DDR3, DDR4, DDR5, LPDDR4..."),
+    memoria_ate_gb: Optional[float] = Query(None, gt=0, description="Só máquinas com até esta memória total (GB)"),
+    db: Session = Depends(get_db),
+    ctx: Contexto = Depends(get_contexto),
+):
+    """USE PARA PERGUNTAS SOBRE O HARDWARE DOS COMPUTADORES ("qual o processador do servidor X?", "quais máquinas
+    usam DDR3 ou têm pouca memória?", "tem placa de vídeo?", "qual Windows?"). Inventário por máquina: processador e
+    geração, memória (tipo, velocidade, pentes, slots livres, máximo), placas de vídeo e driver, sistema, fabricante,
+    placa-mãe, BIOS e discos físicos. Vem do agente 1.1.81 ou mais novo; 'sem_dados' diz por que falta. Máquina
+    virtual mostra o hardware virtual (sem pentes nem slots). Dados da última comunicação ('visto_em')."""
+    return consultas.consultar_hardware(db, ctx, cliente, machine_id, busca, tipo_memoria, memoria_ate_gb)
+
+
 @router.get("/onus")
 def consultar_onus(
     cliente: Optional[str] = Query(None, description="Id ou nome do Cliente (vazio = todas as OLTs da conta)"),

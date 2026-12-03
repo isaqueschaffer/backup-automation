@@ -360,7 +360,7 @@ export default function ServerHealthCard({
                   icon={<Gauge size={11} />}
                   label="GPU"
                   percent={t.gpu.percent}
-                  caption={t.gpu.name}
+                  caption={t.gpu.temperatura !== null ? `${Math.round(t.gpu.temperatura)} °C · ${t.gpu.name}` : t.gpu.name}
                 />
               )}
             </div>

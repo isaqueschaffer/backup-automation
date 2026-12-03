@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 from auth import Contexto
 from models import NVR, Customer, Machine
 from routers.machines import check_machine_online
+from services import hardware
 from services.camera_offline import formatar_offline_ha, segundos_offline
 from services.dashboards.widgets import (
     alarme_publico,
@@ -498,6 +499,90 @@ def buscar(db: Session, ctx: Contexto, termo: str, limite: int = 50) -> Dict[str
         "cameras": achou_cam[:limite],
         "totais": {"clientes": len(clientes), "maquinas": len(achou_maq), "equipamentos": len(achou_eq),
                    "cameras": len(achou_cam)},
+    }
+
+
+# ─── Inventário de hardware ─────────────────────────────────────────────
+AGENTE_COM_HARDWARE = (1, 1, 81)
+
+
+def _sem_hardware(m: Machine) -> str:
+    """Por que a máquina ainda não tem inventário."""
+    if m.last_seen is None:
+        return "o agente nunca se comunicou"
+    try:
+        versao = tuple(int(p) for p in str(m.agent_version or "0").split("."))
+    except ValueError:
+        versao = (0,)
+    if versao < AGENTE_COM_HARDWARE:
+        return f"agente {m.agent_version or 'antigo'}: o inventário começa na 1.1.81"
+    return "ainda não enviado pelo agente"
+
+
+def _ficha_hardware(m: Machine) -> Dict[str, Any]:
+    inv = hardware.da_maquina(m.telemetry)
+    ficha: Dict[str, Any] = {
+        "cliente": m.customer.name if m.customer else None, "maquina": m.name, "machine_id": str(m.id),
+        "maquina_online": check_machine_online(m), "maquina_ativa": bool(m.active),
+        "tipo_agente": m.agente_tipo, "versao_agente": m.agent_version, "visto_em": _iso(m.last_seen),
+        "sem_dados": None if inv else _sem_hardware(m),
+    }
+    if inv:
+        ficha.update({k: inv.get(k) for k in ("virtual", "sistema", "equipamento", "placa_mae", "bios",
+                                              "processador", "memoria", "videos")})
+        ficha["discos"] = hardware.discos_da_maquina(m.telemetry)
+    return ficha
+
+
+def _texto_hardware(f: Dict[str, Any]) -> str:
+    """Tudo o que a busca livre olha numa ficha."""
+    cpu, mem, so, eq = (f.get(k) or {} for k in ("processador", "memoria", "sistema", "equipamento"))
+    partes = [f.get("cliente"), f.get("maquina"), cpu.get("nome"), cpu.get("geracao"), mem.get("tipo"),
+              mem.get("formato"), so.get("nome"), eq.get("fabricante"), eq.get("modelo"),
+              (f.get("placa_mae") or {}).get("modelo")]
+    partes += [v.get("nome") for v in f.get("videos") or []]
+    partes += [d.get("modelo") for d in f.get("discos") or []]
+    return " ".join(str(p) for p in partes if p).lower()
+
+
+def consultar_hardware(db: Session, ctx: Contexto, cliente: Optional[str] = None, machine_id: Optional[UUID] = None,
+                       busca: Optional[str] = None, tipo_memoria: Optional[str] = None,
+                       memoria_ate_gb: Optional[float] = None) -> Dict[str, Any]:
+    customer = resolver_cliente(db, ctx, cliente) if cliente else None
+    if machine_id is not None:
+        obter_maquina(db, ctx, machine_id)
+    fichas = [_ficha_hardware(m) for m in _maquinas(db, ctx, customer.id if customer else None, machine_id)]
+    com = [f for f in fichas if not f["sem_dados"]]
+
+    def contar(valores):
+        saida: Dict[str, int] = {}
+        for v in valores:
+            saida[v or "não informado"] = saida.get(v or "não informado", 0) + 1
+        return dict(sorted(saida.items(), key=lambda t: -t[1]))
+
+    totais = {
+        "maquinas": len(fichas), "com_inventario": len(com), "sem_inventario": len(fichas) - len(com),
+        "maquinas_virtuais": sum(1 for f in com if f["virtual"]),
+        "por_tipo_de_memoria": contar((f["memoria"] or {}).get("tipo") for f in com if not f["virtual"]),
+        "por_sistema": contar((f["sistema"] or {}).get("nome") for f in com),
+        "por_geracao_de_processador": contar((f["processador"] or {}).get("geracao") for f in com),
+    }
+
+    achadas = fichas
+    termo = (busca or "").strip().lower()
+    if termo:
+        achadas = [f for f in achadas if termo in _texto_hardware(f)]
+    if tipo_memoria:
+        alvo = tipo_memoria.strip().upper()
+        achadas = [f for f in achadas if alvo in str((f.get("memoria") or {}).get("tipo") or "").upper().split(" + ")]
+    if memoria_ate_gb is not None:
+        # O Windows desconta a memória reservada (vídeo integrado): "8 GB" aparece como 7,8
+        achadas = [f for f in achadas
+                   if (total := (f.get("memoria") or {}).get("total_gb")) is not None and total <= memoria_ate_gb + 0.3]
+    return {
+        "escopo": {"cliente": customer.name if customer else None, "machine_id": str(machine_id) if machine_id else None,
+                   "busca": busca or None, "tipo_memoria": tipo_memoria or None, "memoria_ate_gb": memoria_ate_gb},
+        "totais": totais, "maquinas_encontradas": len(achadas), "maquinas": achadas,
     }
 
 

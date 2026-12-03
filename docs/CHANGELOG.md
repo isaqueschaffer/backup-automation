@@ -9,6 +9,15 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-03] — Agente 1.1.81: inventário de hardware e placas de vídeo
+
+- **Pedido do usuário**: saber processador, memória (DDR, geração) e placa de vídeo das máquinas dos clientes.
+- **Agente**: no Windows lê, em segundo plano e uma vez por dia, sistema, fabricante e modelo, placa-mãe, BIOS, processadores, pentes de memória e todas as placas de vídeo (`agent/src/application/hardware.py`); no Mikrotik, só o processador e a memória do próprio roteador. Manda a temperatura da placa NVIDIA e passa a medir o uso de placas Intel e AMD pelo contador de GPU do Windows (`gpu_uso.py`); com mais de uma placa, as demais vêm em `gpus`.
+- **Servidor**: `services/hardware.py` interpreta os dados crus (geração do processador, tipo DDR, slots livres, máquina virtual), para corrigir sem atualizar agente, e mantém o último inventário. Nova consulta `GET /api/v1/consultas/hardware` (MCP: `consultar_hardware`). Temperatura da placa entra no histórico (`gpu_temp`).
+- **Painel**: quadro "Hardware" na tela da máquina com a tabela dos pentes; temperatura e placas adicionais em "Saúde do servidor"; gráfico de temperatura no Histórico; botão "Exportar inventário" na tela Máquinas (abas Máquinas, Memória, Vídeo e Discos).
+- **Limites**: o inventário só aparece depois que a máquina atualiza para a 1.1.81. Máquina virtual mostra o hardware virtual (sem pentes nem slots). Temperatura só em NVIDIA. O que o Windows informa depende do fabricante (pente sem nome, por exemplo). Não há alerta sobre memória ou driver. O dashboard público não mostra o inventário.
+- **Testes**: `server/api/tests/test_hardware.py`, `agent/tests/test_hardware.py`, caso novo em `test_isolamento_contas.py` (só roda no container; Docker desligado nesta rodada); API 290 OK, 2 pulados; agente 443 OK, 1 pulado; build do painel OK; teste local de ponta a ponta com a telemetria real de um notebook (API com SQLite, painel e planilha).
+
 ### [2026-12-03] — Agente 1.1.80: erros de disco do Windows, SMART mais completo e HD de gravador sem falso alarme
 
 - **Origem**: um cliente com falhas repetidas de armazenamento (SSD e HD com setores danificados) pediu uma análise que o sistema só respondia em parte; usuário pediu para melhorar três pontos e decidiu o comportamento de cada um.

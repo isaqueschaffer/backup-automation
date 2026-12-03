@@ -20,6 +20,7 @@ import { enviarPlanilhaVms, mensagemDeErro } from "./planilhaVms";
 import { useRtspTest } from "./hooks/useRtspTest";
 import MachineHeader from "./components/MachineHeader";
 import MachineInfoCards from "./components/MachineInfoCards";
+import HardwareCard from "./components/HardwareCard";
 import EqCard from "./components/EqCard";
 import { EQ_TIPO_ORDEM, eqCor, eqIcone, eqRotulo } from "./components/eqTipos";
 import BackupHistory from "./components/BackupHistory";
@@ -464,6 +465,7 @@ export default function MachineDetail() {
       {abaHistorico ? <HistoricoAba key={id} machineId={id!} /> : (<>
       {/* ── Configuração, status do agente e saúde do servidor (primeiro, a pedido do usuário) ── */}
       <MachineInfoCards machine={machine} customerEmails={customerEmails} isAgentOnline={isAgentOnline} nextPingStr={nextPingStr} onCopy={copyText} nowMs={now + serverSkewMs} />
+      <HardwareCard machine={machine} />
 
       {/* ── Equipamentos ── */}
       <div style={{ marginBottom: 24 }}>

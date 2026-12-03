@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 import axios from "axios";
-import { AgentLog, CameraNotificacao, CentralAlarmeNotificacao, ConexaoTeste, ConfiguracaoNotificacao, Customer, CustomerRun, EquipamentoAlarmesNotificacao, EquipamentoCamerasNotificacao, EquipamentoOltNotificacao, LeituraCameras, Machine, NVR, Notificacao, NotificacaoPersonalizada, NotificacaoPersonalizadaPayload, PaginatedAuditoria, PaginatedBackups, Stats, TipoNotificacao, UsuarioAuditoriaOpcao } from "./types";
+import { AgentLog, CameraNotificacao, CentralAlarmeNotificacao, ConexaoTeste, ConfiguracaoNotificacao, Customer, CustomerRun, EquipamentoAlarmesNotificacao, EquipamentoCamerasNotificacao, EquipamentoOltNotificacao, LeituraCameras, Machine, NVR, Notificacao, NotificacaoPersonalizada, NotificacaoPersonalizadaPayload, PaginatedAuditoria, PaginatedBackups, Stats, TipoNotificacao, UsuarioAuditoriaOpcao, FichaHardware, } from "./types";
 import type { FrequenciaBackup } from "../utils/agenda";
 import { saveBlob } from "../utils/download";
 import { marcarConexao } from "../utils/conexao";
@@ -67,6 +67,8 @@ export const fetchStats = (): Promise<Stats> => api.get("/stats").then((r) => r.
 // ── Máquinas (computadores com o agente) ──────────────────────
 export const fetchMachines = (params?: { customer_id?: string; unassigned?: boolean }): Promise<Machine[]> =>
   api.get("/machines", { params }).then((r) => r.data);
+export const fetchInventarioHardware = (params?: { cliente?: string }): Promise<{ maquinas: FichaHardware[] }> =>
+  api.get("/consultas/hardware", { params }).then((r) => r.data);
 export const fetchMachine = (id: string): Promise<Machine> =>
   api.get(`/machines/${id}`).then((r) => r.data);
 export const createMachine = (data: Record<string, unknown>): Promise<Machine> =>

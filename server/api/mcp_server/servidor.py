@@ -64,6 +64,8 @@ REGRAS PARA NÃO ERRAR:
    Para ONUs/OLTs (status, sem energia, sinal, "a ONU X está online?") use SEMPRE consultar_onus: ela manda o agente
    ler a OLT na hora (pode levar até 90 s) e diz se os dados são de agora; não use get_olt_status (lista guardada,
    atualizada só a cada 5 min).
+   Para o hardware dos computadores (processador, geração, memória DDR, slots, placa de vídeo, Windows) use
+   consultar_hardware.
 2. Prefira essas consultas (categoria Consultas) às rotas de listagem crua: list_equipamentos e get_nvr_cameras
    trazem o histórico de cada câmera e podem passar do limite e chegar CORTADAS.
 3. Se uma resposta vier com "[RESPOSTA CORTADA" ou com erro, os dados estão INCOMPLETOS: não conte nem conclua a

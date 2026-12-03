@@ -2,7 +2,7 @@ import { useAutoAtualizar } from "../../utils/useAutoAtualizar";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
-  fetchMachines, fetchCustomers, createMachine, deleteMachine, restartAgentAll, triggerBackupAll,
+  fetchMachines, fetchCustomers, createMachine, deleteMachine, restartAgentAll, triggerBackupAll, fetchInventarioHardware,
 } from "../../api/client";
 import { Customer, Machine } from "../../api/types";
 import StatusBadge from "../../components/StatusBadge";
@@ -12,7 +12,8 @@ import { fmtDate } from "../../utils/date";
 import { agendaDosCampos, camposDaAgenda, fmtAgenda, fmtAgendaCurta } from "../../utils/agenda";
 import { apiErrorMessage } from "../../utils/errors";
 import { lerFiltro, useFiltrosNaUrl } from "../../utils/filtrosNaUrl";
-import { Plus, Trash2, Eye, RotateCcw, Play } from "lucide-react";
+import { Plus, Trash2, Eye, RotateCcw, Play, FileSpreadsheet } from "lucide-react";
+import { exportarInventario } from "./inventario";
 import MenuAcoes from "../../components/MenuAcoes";
 import NewMachineModal, { NewMachineForm } from "./components/NewMachineModal";
 import NewMachineKeyModal from "./components/NewMachineKeyModal";
@@ -34,6 +35,7 @@ export default function MachinesPage() {
   const [newKey, setNewKey] = useState<{ id: string; name: string; api_key: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [exportando, setExportando] = useState(false);
   const navigate = useNavigate();
   const { toast } = useToast();
   const confirmar = useConfirm();
@@ -111,6 +113,21 @@ export default function MachinesPage() {
     finally { setBulkBusy(false); }
   };
 
+  // Inventário de hardware em planilha; respeita o filtro da tela
+  const handleExportar = async () => {
+    setExportando(true);
+    try {
+      const filtro = customerFilter && customerFilter !== NO_CUSTOMER ? { cliente: customerFilter } : undefined;
+      const { maquinas } = await fetchInventarioHardware(filtro);
+      const ids = new Set(visible.map((m) => m.id));
+      const fichas = maquinas.filter((f) => ids.has(f.machine_id));
+      await exportarInventario(fichas, singular);
+      const sem = fichas.filter((f) => f.sem_dados).length;
+      toast(`Planilha com ${fichas.length} máquina(s)` + (sem ? ` (${sem} ainda sem inventário).` : "."), "success");
+    } catch (e) { toast(apiErrorMessage(e, "Erro ao exportar o inventário."), "error"); }
+    finally { setExportando(false); }
+  };
+
   const copyKey = (key: string) => {
     navigator.clipboard.writeText(key).then(
       () => toast("Copiado!", "success"),
@@ -125,8 +142,12 @@ export default function MachinesPage() {
           <h1 className="page-title">Máquinas</h1>
           <p className="page-subtitle">{machines.length} máquina(s) cadastrada(s)</p>
         </div>
-        {!somenteLeitura && (
-          <div className="flex gap-2">
+        <div className="flex gap-2" style={{ flexWrap: "wrap" }}>
+          <button className="btn btn-secondary" onClick={handleExportar} disabled={exportando || visible.length === 0}
+            title="Planilha com processador, memória, placa de vídeo, sistema e discos de cada máquina da lista">
+            <FileSpreadsheet size={15} /> {exportando ? "Gerando…" : "Exportar inventário"}
+          </button>
+          {!somenteLeitura && (<>
             <button className="btn btn-secondary" onClick={() => handleBulk("restart")} disabled={bulkBusy}
               title="Reinicia o agente de todas as máquinas online">
               <RotateCcw size={15} /> Reiniciar todas
@@ -138,8 +159,8 @@ export default function MachinesPage() {
             <button className="btn btn-primary" onClick={() => setShowCreate(true)}>
               <Plus size={15} /> Nova Máquina
             </button>
-          </div>
-        )}
+          </>)}
+        </div>
       </div>
 
       <div className="filters-bar">

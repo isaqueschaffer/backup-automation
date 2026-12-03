@@ -340,6 +340,65 @@ export interface Machine {
   email_from_customer: boolean;
 }
 
+// Inventário de hardware (agente >= 1.1.81), já interpretado pelo servidor (services/hardware.py)
+export interface PenteMemoria {
+  slot: string | null;
+  gb: number | null;
+  tipo: string | null;
+  formato: string | null;
+  velocidade_mhz: number | null;
+  velocidade_nominal_mhz: number | null;
+  fabricante: string | null;
+  modelo: string | null;
+}
+
+export interface PlacaVideo {
+  nome: string;
+  fabricante: string | null;
+  memoria_mb: number | null;
+  memoria_compartilhada: boolean;
+  driver_versao: string | null;
+  driver_data: string | null; // AAAA-MM-DD
+  resolucao: string | null;
+}
+
+export interface InventarioHardware {
+  v: number;
+  virtual: boolean;
+  sistema: { nome: string | null; versao: string | null; arquitetura: string | null; instalado_em: string | null };
+  equipamento: { fabricante: string | null; modelo: string | null };
+  placa_mae: { fabricante: string | null; modelo: string | null };
+  bios: { versao: string | null; data: string | null };
+  processador: {
+    nome: string | null; geracao: string | null; nucleos: number | null; threads: number | null;
+    mhz: number | null; quantidade: number;
+  } | null;
+  memoria: {
+    total_gb: number | null; tipo: string | null; formato: string | null; velocidade_mhz: number | null;
+    slots_total: number | null; slots_livres: number | null; maximo_gb: number | null; pentes: PenteMemoria[];
+  };
+  videos: PlacaVideo[];
+}
+
+export interface DiscoInventario {
+  modelo: string | null;
+  tipo: string | null;
+  tamanho_gb: number | null;
+  nivel: string | null;
+}
+
+export interface FichaHardware extends Partial<Omit<InventarioHardware, "v">> {
+  cliente: string | null;
+  maquina: string;
+  machine_id: string;
+  maquina_online: boolean;
+  tipo_agente: string | null;
+  versao_agente: string | null;
+  visto_em: string | null;
+  sem_dados: string | null; // por que a máquina ainda não tem inventário
+  discos?: DiscoInventario[];
+}
+
 export interface NVRResult {
   nome: string;
   status: string;

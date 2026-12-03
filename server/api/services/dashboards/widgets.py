@@ -162,7 +162,7 @@ def telemetria_publica(raw: Any) -> Optional[Dict[str, Any]]:
     chaves_escalares = (
         "cpu_percent", "ram_percent", "ram_used_gb", "ram_total_gb",
         "disk_percent", "disk_free_gb", "disk_total_gb",
-        "gpu_percent", "gpu_memory_used", "gpu_memory_total",
+        "gpu_percent", "gpu_memory_used", "gpu_memory_total", "gpu_temperature",
     )
     for k in chaves_escalares:
         v = raw.get(k)

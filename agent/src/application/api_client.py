@@ -328,9 +328,27 @@ def _get_telemetry() -> dict:
             telemetry["gpu_memory_total"] = gpu.memoryTotal
             telemetry["gpu_memory_used"] = gpu.memoryUsed
             telemetry["gpu_name"] = gpu.name
+            telemetry["gpu_temperature"] = gpu.temperature
+            if len(gpus) > 1:
+                telemetry["gpus"] = [{"nome": g.name, "uso_percent": round(g.load * 100, 1), "temperatura": g.temperature,
+                                      "mem_usada_mb": g.memoryUsed, "mem_total_mb": g.memoryTotal} for g in gpus[1:]]
     except Exception as e:
         pass # Ignora se nao tiver GPUtil ou GPU
-        
+
+    # Placas Intel/AMD (contadores do Windows) e inventário de hardware (agente >= 1.1.81)
+    try:
+        from src.application import gpu_uso
+        gpu_uso.completar(telemetry)
+    except Exception as e:
+        logging.warning(f"Uso das placas de vídeo ignorado neste ping: {e}")
+    try:
+        from src.application import hardware
+        inventario = hardware.obter()
+        if inventario is not None:
+            telemetry["hardware"] = inventario
+    except Exception as e:
+        logging.warning(f"Inventário de hardware ignorado neste ping: {e}")
+
     # SMART dos discos físicos (só Windows; lido em segundo plano a cada 30 min, agente >= 1.1.76)
     try:
         from src.application import discos_fisicos

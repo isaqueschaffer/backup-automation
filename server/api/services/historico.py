@@ -170,7 +170,8 @@ def metricas_do_servidor(telemetria: Optional[dict]) -> Dict[str, float]:
     """Números da telemetria do ping que vão para o gráfico. `ping` conta as leituras do intervalo."""
     t = telemetria if isinstance(telemetria, dict) else {}
     saida: Dict[str, Any] = {"ping": 1, "cpu": t.get("cpu_percent"), "ram": t.get("ram_percent"),
-                             "ram_gb": t.get("ram_used_gb"), "gpu": t.get("gpu_percent")}
+                             "ram_gb": t.get("ram_used_gb"), "gpu": t.get("gpu_percent"),
+                             "gpu_temp": t.get("gpu_temperature")}
     redes = [n for n in t.get("networks") or [] if isinstance(n, dict) and not re.search(
         r"vEthernet|VMware|VirtualBox|Hyper-V|Loopback|isatap|Teredo|Bluetooth|TAP-|WireGuard|Npcap|ZeroTier|Tailscale|Docker|WSL",
         str(n.get("name") or ""), re.IGNORECASE)]

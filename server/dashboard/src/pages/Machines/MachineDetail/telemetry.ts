@@ -24,6 +24,7 @@ export interface TelemetryGpu {
   percent: number | null;
   memUsedMb: number | null;
   memTotalMb: number | null;
+  temperatura: number | null; // só NVIDIA (agente >= 1.1.81)
 }
 
 // SMART dos discos físicos do servidor (agente >= 1.1.76, só Windows). O agente já classifica cada disco.
@@ -71,6 +72,7 @@ export interface Telemetry {
   disks: TelemetryDisk[];
   networks: TelemetryNet[];
   gpu: TelemetryGpu | null;
+  otherGpus: TelemetryGpu[]; // demais placas de vídeo (agente >= 1.1.81)
   physical: PhysicalDisks | null;
 }
 
@@ -266,8 +268,18 @@ export function parseTelemetry(raw: Record<string, any> | null | undefined): Tel
       percent: num(raw.gpu_percent),
       memUsedMb: num(raw.gpu_memory_used),
       memTotalMb: num(raw.gpu_memory_total),
+      temperatura: num(raw.gpu_temperature),
     };
   }
+  const otherGpus: TelemetryGpu[] = (Array.isArray(raw.gpus) ? raw.gpus : [])
+    .filter((g: any) => g && typeof g.nome === "string" && g.nome.trim())
+    .map((g: any) => ({
+      name: g.nome.trim(),
+      percent: num(g.uso_percent),
+      memUsedMb: num(g.mem_usada_mb),
+      memTotalMb: num(g.mem_total_mb),
+      temperatura: num(g.temperatura),
+    }));
 
   const cpuPercent = num(raw.cpu_percent);
   const ramPercent = num(raw.ram_percent);
@@ -288,6 +300,7 @@ export function parseTelemetry(raw: Record<string, any> | null | undefined): Tel
     disks,
     networks,
     gpu,
+    otherGpus,
     physical,
   };
 }

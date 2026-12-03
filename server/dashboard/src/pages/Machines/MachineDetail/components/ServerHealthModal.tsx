@@ -295,19 +295,26 @@ export default function ServerHealthModal({
             <div style={{ ...cardTitleStyle, marginBottom: 10 }}>
               <Gauge size={13} /> GPU
             </div>
-            <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 8 }}>
-              {t.gpu.name}
-            </div>
-            <TelemetryBar
-              label="Uso"
-              percent={t.gpu.percent}
-              info={fmtPct(t.gpu.percent)}
-            />
-            {(t.gpu.memUsedMb !== null || t.gpu.memTotalMb !== null) && (
-              <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 8 }}>
-                {"Memória: " + fmtMb(t.gpu.memUsedMb) + " de " + fmtMb(t.gpu.memTotalMb)}
+            {[t.gpu, ...t.otherGpus].map((gpu, i) => (
+              <div key={gpu.name + i} style={{ marginTop: i ? 14 : 0 }}>
+                <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 8 }}>
+                  {gpu.name}
+                </div>
+                <TelemetryBar
+                  label="Uso"
+                  percent={gpu.percent}
+                  info={fmtPct(gpu.percent)}
+                />
+                {(gpu.memTotalMb !== null || gpu.temperatura !== null) && (
+                  <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 8 }}>
+                    {[
+                      gpu.memTotalMb !== null ? "Memória: " + fmtMb(gpu.memUsedMb) + " de " + fmtMb(gpu.memTotalMb) : null,
+                      gpu.temperatura !== null ? "Temperatura: " + Math.round(gpu.temperatura) + " °C" : null,
+                    ].filter(Boolean).join(" · ")}
+                  </div>
+                )}
               </div>
-            )}
+            ))}
           </div>
         )}
 

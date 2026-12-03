@@ -54,7 +54,7 @@ from services.contas import maquina_bloqueada
 from services.segredos_config import config_extra_para_agente
 from services.camera_offline import aplicar_presenca, atualizar_presenca
 from services import historico
-from services import discos_gravador, eventos_sistema, leitura_cameras, teste_conexao
+from services import discos_gravador, eventos_sistema, hardware, leitura_cameras, teste_conexao
 from config import settings
 
 logger = logging.getLogger(__name__)
@@ -353,7 +353,7 @@ def _iniciar_ping(db: Session, machine: Machine, body: PingRequest | None) -> No
     visto_antes = machine.last_seen
     machine.last_seen = agora
     if body and body.telemetry:
-        machine.telemetry = body.telemetry
+        machine.telemetry = hardware.aplicar(body.telemetry, machine.telemetry)
     if body and body.versao and body.versao.strip():
         machine.agent_version = body.versao.strip()[:20]
     telemetria = body.telemetry if body else None

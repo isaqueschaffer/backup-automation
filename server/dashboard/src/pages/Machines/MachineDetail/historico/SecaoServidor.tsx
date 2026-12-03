@@ -22,6 +22,8 @@ export default function SecaoServidor({ dados }: { dados: ResumoHistorico }) {
     { titulo: "Setores ruins dos discos", series: seriesPorPrefixo(p, "setores:"), formato: (v: number) => numeroBr(v, 0), contagem: true },
     { titulo: "Erros de cabo dos discos (CRC)", series: seriesPorPrefixo(p, "crc:"), formato: (v: number) => numeroBr(v, 0), contagem: true },
     { titulo: "Placa de vídeo (GPU)", series: [serieDe(p, "gpu", "GPU")], formato: pct, yMax: 100 },
+    { titulo: "Temperatura da placa de vídeo", series: [serieDe(p, "gpu_temp", "GPU")],
+      formato: (v: number) => `${numeroBr(v, 0)} °C` },
   ].filter((g) => g.sempre || temDado(g.series));
 
   return (
