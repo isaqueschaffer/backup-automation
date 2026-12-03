@@ -57,7 +57,7 @@ REGRAS PARA NÃO ERRAR:
    Use visao_geral_cliente (aceita o nome, ex.: cliente="Navarro"): uma chamada já percorre tudo e traz totais e
    problemas. Para câmeras (quantas/quais offline, sem gravação, onde está a câmera X) use consultar_cameras.
    STATUS DAS CÂMERAS: consultar_cameras e visao_geral_cliente mandam os agentes ler o online/offline NA HORA (pode
-   levar até 90 s; deixe atualizar=true). Consulte de novo a cada pergunta e diga se algum equipamento não pôde ser
+   levar até 45 s; deixe atualizar=true). Consulte de novo a cada pergunta e diga se algum equipamento não pôde ser
    lido agora ('leitura_na_hora'). panorama_da_conta, buscar_no_sistema e get_nvr_cameras mostram dados guardados:
    não os use para dizer se uma câmera está online agora.
    Para a conta inteira ("como estão os clientes?") use panorama_da_conta. Para achar ids por nome, buscar_no_sistema.

@@ -17,7 +17,7 @@ router = APIRouter(prefix="/api/v1/consultas", tags=["Consultas"])
 def visao_geral_cliente(
     cliente: str = Query(..., description="Id do Cliente ou o nome (inteiro ou parte; ex.: 'Navarro')"),
     atualizar: bool = Query(True, description=(
-        "true (padrão): os agentes leem AGORA o online/offline das câmeras antes de responder (até 90 s)")),
+        "true (padrão): os agentes leem AGORA o online/offline das câmeras antes de responder (até 45 s)")),
     db: Session = Depends(get_db),
     ctx: Contexto = Depends(get_contexto),
 ):
@@ -42,12 +42,12 @@ def consultar_cameras(
     busca: Optional[str] = Query(None, description="Parte do nome ou o IP da câmera"),
     limite: int = Query(consultas.LIMITE_PADRAO_CAMERAS, ge=1, le=5000, description="Máximo de câmeras na lista"),
     atualizar: bool = Query(True, description=(
-        "true (padrão): os agentes leem AGORA o online/offline das câmeras antes de responder (até 90 s)")),
+        "true (padrão): os agentes leem AGORA o online/offline das câmeras antes de responder (até 45 s)")),
     db: Session = Depends(get_db),
     ctx: Contexto = Depends(get_contexto),
 ):
     """USE PARA QUALQUER PERGUNTA SOBRE O STATUS DAS CÂMERAS: por padrão pede aos agentes a leitura do online/offline
-    NA HORA (NVR, DIGIFORT e DEFENSE; sem verificar gravação) e espera até 90 s. Diga ao usuário se os dados são de
+    NA HORA (NVR, DIGIFORT e DEFENSE; sem verificar gravação) e espera até 45 s. Diga ao usuário se os dados são de
     agora ('lido_agora') e, quando não, o motivo ('leitura_na_hora.sem_leitura'). A situação de gravação
     (SEM_GRAVACAO) é a da última verificação, não é relida aqui.
     Câmeras de TODOS os gravadores/VMS (NVR, DIGIFORT, DEFENSE, HIKCENTRAL) de todas as máquinas do escopo, numa

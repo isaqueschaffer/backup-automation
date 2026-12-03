@@ -9,6 +9,10 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-03] — Consulta de câmeras pela IA também espera até 45 s (era 90 s)
+
+- **Pedido do usuário**: igualar a consulta de câmeras à de ONUs (entrada abaixo). `ESPERA_MAXIMA_S` em `server/api/services/consultas_cameras_agora.py` caiu para 45 s; vale para `consultar_cameras` e `visao_geral_cliente`. Gravador que passar disso volta com o status guardado e o motivo em `leitura_na_hora`. Textos do MCP, da rota e do `PROJECT_SPEC.md` atualizados. Só servidor. Branch `isaque`.
+
 ### [2026-12-03] — Consulta de ONUs pela IA espera até 45 s (era 90 s)
 
 - **Problema**: `consultar_onus` (MCP) esperava até 90 s pela leitura na hora; o cliente MCP desistia antes e a IA ficava sem resposta.

@@ -16,7 +16,7 @@ from services.consultas import TIPOS_COM_CAMERAS, _maquinas, cameras_do_equipame
 from services.contas import maquina_bloqueada
 from services.escopo import obter_maquina
 
-ESPERA_MAXIMA_S = 90
+ESPERA_MAXIMA_S = 45  # 03/12/2026: era 90 s; o cliente MCP desistia antes
 INTERVALO_CONSULTA_S = 1.0
 
 
