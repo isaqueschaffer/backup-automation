@@ -20,7 +20,7 @@ from routers.machines import check_machine_online
 from services import teste_conexao
 from services.consultas import _maquinas, resolver_cliente
 
-ESPERA_MAXIMA_S = 90
+ESPERA_MAXIMA_S = 45  # 03/12/2026: era 90 s; o cliente MCP desistia antes
 LEITURA_RECENTE_S = 45
 INTERVALO_CONSULTA_S = 1.0
 LIMITE_PADRAO_ONUS = 500

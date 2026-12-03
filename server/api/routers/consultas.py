@@ -90,13 +90,13 @@ def consultar_onus(
         "TODAS (padrão), PROBLEMAS (fora do ar + sinal ruim), ONLINE, OFFLINE, SEM_ENERGIA, FALHA (fibra "
         "desconectada) ou SINAL_RUIM")),
     busca: Optional[str] = Query(None, description="Nome, serial, MAC, índice slot/PON/ONU (ex.: 1/2/14) ou modelo"),
-    atualizar: bool = Query(True, description="true (padrão): o agente lê a OLT AGORA antes de responder (até 90 s)"),
+    atualizar: bool = Query(True, description="true (padrão): o agente lê a OLT AGORA antes de responder (até 45 s)"),
     limite: int = Query(consultas_onus.LIMITE_PADRAO_ONUS, ge=1, le=5000, description="Máximo de ONUs na lista"),
     db: Session = Depends(get_db),
     ctx: Contexto = Depends(get_contexto),
 ):
     """USE PARA QUALQUER PERGUNTA SOBRE ONUs/OLTs ("como estão as ONUs do X?", "a ONU do quarto 229 está online?",
-    "quais ONUs sem energia?"). Por padrão pede ao agente da máquina a leitura da OLT NA HORA e espera até 90 s
+    "quais ONUs sem energia?"). Por padrão pede ao agente da máquina a leitura da OLT NA HORA e espera até 45 s
     (uma OLT com ~200 ONUs leva ~30 s; se o agente mandou a lista há menos de 45 s, responde na hora com ela e
     'lido_ha_s'); se não der (máquina offline, OLT sem resposta, agente antigo), devolve a
     última lista guardada com 'aviso' e 'dados_de'. Traz totais por OLT (online, fora do ar, sinal ruim) e a lista

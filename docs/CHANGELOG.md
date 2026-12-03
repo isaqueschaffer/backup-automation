@@ -9,6 +9,12 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-03] — Consulta de ONUs pela IA espera até 45 s (era 90 s)
+
+- **Problema**: `consultar_onus` (MCP) esperava até 90 s pela leitura na hora; o cliente MCP desistia antes e a IA ficava sem resposta.
+- **Correção**: `ESPERA_MAXIMA_S` em `server/api/services/consultas_onus.py` caiu para 45 s. A OLT que passar disso volta com a lista guardada (com a hora em `dados_de` e o motivo em `aviso`); a leitura continua no agente e atualiza o painel quando terminar. Com o agente 1.1.82 a lista guardada tem no máximo ~30 s a 2 min. Textos do MCP, da rota e do `PROJECT_SPEC.md` atualizados. A consulta de câmeras continua com 90 s.
+- **Só servidor** (sem versão nova do agente). Branch `isaque`.
+
 ### [2026-12-03] — Agente 1.1.82: ping sempre aberto e OLT de 30 s em 30 s
 
 - **Pedido do usuário**: respostas mais rápidas nas consultas de ONUs e câmeras (pensou em ping a cada 5 s) e leitura das OLTs de 30 em 30 s em vez de 5 min, sem atrapalhar os pedidos manuais e do MCP. Foi recomendado e aceito o ping longo no lugar do ping de 5 s.
