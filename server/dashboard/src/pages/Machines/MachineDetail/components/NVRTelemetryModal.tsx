@@ -6,10 +6,14 @@ import RingGauge from "../../../Overview/RingGauge";
 import Thermometer from "../../../Overview/Thermometer";
 import { fmtGb, fmtIdade, fmtMbps, fmtUptime } from "../telemetry";
 
-export default function NVRTelemetryModal({ nvrName, telemetry, onClose }: {
+const SEM_DISCO = ["SEM_DISCO", "NOTEXIST"];
+
+export default function NVRTelemetryModal({ nvrName, telemetry, onClose, onMarcarVazio }: {
   nvrName: string;
   telemetry: NVRTelemetry | null | undefined;
   onClose: () => void;
+  // Ausente = quem vê não pode alterar
+  onMarcarVazio?: (posicao: string) => void;
 }) {
   const disks = telemetry?.disks || [];
   const networks = telemetry?.networks || [];
@@ -176,20 +180,24 @@ export default function NVRTelemetryModal({ nvrName, telemetry, onClose }: {
               >
                 {disks.map((d, i) => {
                   const nomeDisco = d.device || `Disco ${i + 1}`;
-                  const temAneis = d.percent != null || d.temperature_c != null;
+                  const status = (d.status || "").toUpperCase();
+                  const semDisco = SEM_DISCO.includes(status);
+                  const sumiu = status === "SUMIU";
+                  const temAneis = !semDisco && !sumiu && (d.percent != null || d.temperature_c != null);
 
                   return (
                     <div
                       key={i}
                       style={{
                         background: "var(--surface-2)",
-                        border: "1px solid var(--border)",
+                        border: `1px solid var(${sumiu ? "--err" : "--border"})`,
                         borderRadius: "var(--radius-sm)",
                         padding: "10px 12px",
                         display: "flex",
                         flexDirection: "column",
                         gap: 8,
                         minWidth: 0,
+                        opacity: semDisco ? 0.65 : 1,
                       }}
                     >
                       <div
@@ -227,7 +235,8 @@ export default function NVRTelemetryModal({ nvrName, telemetry, onClose }: {
                           }}
                         >
                           {d.percent != null && (
-                            <RingGauge percent={d.percent} label="Uso" size={64} />
+                            // Neutro: gravador com sobrescrita vive cheio, não é alerta
+                            <RingGauge percent={d.percent} label="Uso" size={64} nivel={null} />
                           )}
                           {d.temperature_c != null && (
                             <Thermometer
@@ -239,23 +248,37 @@ export default function NVRTelemetryModal({ nvrName, telemetry, onClose }: {
                         </div>
                       )}
 
-                      <div
-                        style={{
-                          display: "flex",
-                          flexDirection: "column",
-                          fontSize: 11,
-                          color: "var(--text-muted)",
-                          gap: 2,
-                        }}
-                      >
-                        <div>
-                          {`Capacidade: ${fmtGb(d.total_gb ?? null)}`}
-                          {d.free_gb != null && ` · ${fmtGb(d.free_gb)} livres`}
+                      {!semDisco && !sumiu && (
+                        <div
+                          style={{
+                            display: "flex",
+                            flexDirection: "column",
+                            fontSize: 11,
+                            color: "var(--text-muted)",
+                            gap: 2,
+                          }}
+                        >
+                          <div>
+                            {`Capacidade: ${fmtGb(d.total_gb ?? null)}`}
+                            {d.free_gb != null && ` · ${fmtGb(d.free_gb)} livres`}
+                          </div>
+                          <div>
+                            {`Idade: ${fmtIdade(d.power_on_days ?? null)}`}
+                          </div>
                         </div>
-                        <div>
-                          {`Idade: ${fmtIdade(d.power_on_days ?? null)}`}
+                      )}
+
+                      {sumiu && (
+                        <div style={{ display: "flex", flexDirection: "column", gap: 8, fontSize: 11, color: "var(--text-muted)" }}>
+                          <div>Esta posição já teve um HD e o gravador não o enxerga mais.</div>
+                          {onMarcarVazio && d.device && (
+                            <button className="btn btn-secondary btn-sm" style={{ alignSelf: "flex-start" }}
+                              onClick={() => onMarcarVazio(d.device!)}>
+                              Marcar posição como vazia
+                            </button>
+                          )}
                         </div>
-                      </div>
+                      )}
                     </div>
                   );
                 })}

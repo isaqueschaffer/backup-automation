@@ -438,6 +438,27 @@ class ConexaoTesteResponse(BaseModel):
     segundos: int = 0
 
 
+class EventoSistema(BaseModel):
+    """Grupo de eventos iguais do log do Windows dentro de uma hora (datas em UTC)."""
+    chave: str = Field(min_length=1, max_length=200)
+    categoria: str = Field(max_length=20)  # "disco" | "energia"
+    titulo: str = Field(max_length=255)
+    grave: bool = False
+    primeiro: datetime
+    ultimo: datetime
+    quantidade: int = Field(ge=1, le=1_000_000)
+    mensagem: str = Field("", max_length=1000)
+
+
+class EventosSistemaReport(BaseModel):
+    eventos: List[EventoSistema] = Field(default_factory=list, max_length=1000)
+
+
+class PosicaoDisco(BaseModel):
+    """Posição (baia) de HD de um gravador, como vem na telemetria ("HD 13")."""
+    device: str = Field(min_length=1, max_length=60)
+
+
 class PingRequest(BaseModel):
     telemetry: Optional[Dict[str, Any]] = None
     # O que o agente sabe executar (>= 1.1.44: "teste_conexao"). Agentes antigos não mandam: o servidor não lhes

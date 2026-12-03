@@ -18,6 +18,9 @@ const map: Record<string, { cls: string; dot: string; label: string }> = {
   NAO_INICIALIZADO: { cls: "warn", dot: "warn", label: "Não Inicializado" },
   NAO_FORMATADO: { cls: "warn", dot: "warn", label: "Não Formatado" },
   REPOUSO: { cls: "muted", dot: "muted", label: "Repouso" },
+  SEM_DISCO: { cls: "muted", dot: "muted", label: "Sem disco" },
+  NOTEXIST: { cls: "muted", dot: "muted", label: "Sem disco" },  // telemetria gravada antes de SEM_DISCO/SUMIU
+  SUMIU: { cls: "err", dot: "err", label: "Disco sumiu" },
   SOMENTE_LEITURA: { cls: "warn", dot: "warn", label: "Somente leitura" },
   SAUDE_BAIXA: { cls: "warn", dot: "warn", label: "Saúde baixa" },
   SEM_ENERGIA: { cls: "warn", dot: "warn", label: "Sem energia" },

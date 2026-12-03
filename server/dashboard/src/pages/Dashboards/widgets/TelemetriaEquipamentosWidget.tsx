@@ -278,7 +278,7 @@ export default function TelemetriaEquipamentosWidget({
                                   )}
                                   {temUso && (
                                     d.percent != null ? (
-                                      <RingGauge percent={d.percent} size={40} />
+                                      <RingGauge percent={d.percent} size={40} nivel={null} />
                                     ) : (
                                       <span />
                                     )

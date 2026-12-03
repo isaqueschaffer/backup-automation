@@ -44,6 +44,11 @@ export interface PhysicalDisk {
   setoresRealocados: number | null;
   setoresPendentes: number | null;
   setoresIncorrigiveis: number | null;
+  // Contadores desde a fábrica, só informativos (agente >= 1.1.80; só discos com tabela SMART)
+  errosCrc: number | null;
+  comandosExpirados: number | null;
+  errosNaoCorrigidos: number | null;
+  desligamentosBruscos: number | null;
   errosLeitura: number | null;
   errosEscrita: number | null;
   raid: boolean;
@@ -114,6 +119,10 @@ export function parsePhysicalDisks(raw: unknown): PhysicalDisks | null {
       setoresRealocados: num(d.setores_realocados),
       setoresPendentes: num(d.setores_pendentes),
       setoresIncorrigiveis: num(d.setores_incorrigiveis),
+      errosCrc: num(d.erros_crc),
+      comandosExpirados: num(d.comandos_expirados),
+      errosNaoCorrigidos: num(d.erros_nao_corrigidos_smart),
+      desligamentosBruscos: num(d.desligamentos_bruscos),
       raid: d.raid === true || String(d.barramento ?? "").toUpperCase() === "RAID",
       virtual: d.virtual === true,
       unidades: Array.isArray(d.unidades)

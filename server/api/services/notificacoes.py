@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, selectinload
 from models import ConfiguracaoNotificacao, Conta, Machine, NotificacaoPersonalizada, NVR, Notificacao, Usuario
 from services.email_service import _clean_recipients
 from database import encerrar_transacao
+from services import eventos_sistema
 from services.camera_offline import formatar_offline_ha, opcoes_cameras_sem_fotos, segundos_offline
 from services.datas import para_utc_naive
 from services.email_service import _smtp_config, _smtp_send
@@ -31,6 +32,7 @@ LIMIAR_ANTENA_SEM_DADOS_MIN = 20  # status das antenas mais velho que isso não 
 LIMIAR_OLT_MIN = 10              # ONU offline/sinal crítico por mais que isso entra no alerta da OLT (o agente coleta a cada 5 min)
 LIMIAR_OLT_SEM_DADOS_MIN = 20    # status da OLT mais velho que isso não abre nem fecha alerta
 LIMIAR_DISCO_SEM_DADOS_MIN = 90  # SMART lido há mais que isso (agente lê a cada 30 min) ou máquina sem ping: não abre nem fecha
+REFERENCIA_EVENTOS_WINDOWS = "eventos-windows"  # notificação DISCO_SERVIDOR dos erros no log do Windows
 
 
 def tipo_ativo(db: Session, conta_id, tipo: str) -> bool:
@@ -758,9 +760,10 @@ def _enviar_email_disco(db: Session, conta: Conta, titulo: str, mensagem: str, m
 
 
 def verificar_discos_maquina(db: Session, m: Machine, agora: Optional[datetime] = None) -> int:
-    """Abre/atualiza/resolve as notificações DISCO_SERVIDOR de uma máquina (uma por disco, `referencia` = nº de série)
-    e manda o e-mail ao abrir e depois uma vez por dia enquanto continuar. Máquina sem ping recente não muda nada (a
-    queda do agente tem a própria notificação). Retorna quantos e-mails saíram."""
+    """Abre/atualiza/resolve as notificações DISCO_SERVIDOR de uma máquina (uma por disco, `referencia` = nº de série,
+    e uma para os erros graves de disco no log do Windows) e manda o e-mail ao abrir e depois uma vez por dia enquanto
+    continuar. Máquina sem ping recente não muda nada (a queda do agente tem a própria notificação) e, sem leitura do
+    SMART, os alertas de disco abertos ficam como estão. Retorna quantos e-mails saíram."""
     agora = agora or datetime.utcnow()
     abertas = db.query(Notificacao).filter(
         Notificacao.conta_id == m.conta_id, Notificacao.tipo == "DISCO_SERVIDOR", Notificacao.machine_id == m.id,
@@ -772,11 +775,15 @@ def verificar_discos_maquina(db: Session, m: Machine, agora: Optional[datetime] 
         return 0
     if m.last_seen is None or para_utc_naive(m.last_seen) < agora - timedelta(minutes=LIMIAR_DISCO_SEM_DADOS_MIN):
         return 0
-    situacoes = situacoes_discos(m)
-    if situacoes is None:
-        return 0
+    smart = situacoes_discos(m)
+    situacoes = dict(smart or {})
+    alerta_windows = eventos_sistema.alerta_de_disco(db, m, agora)
+    if alerta_windows:
+        situacoes[REFERENCIA_EVENTOS_WINDOWS] = alerta_windows
     for notif in abertas:
-        if notif.referencia not in situacoes:
+        # Os eventos do Windows estão no banco (sempre dá para avaliar); o SMART só quando veio leitura
+        avaliavel = notif.referencia == REFERENCIA_EVENTOS_WINDOWS or smart is not None
+        if avaliavel and notif.referencia not in situacoes:
             notif.resolvido_em = agora
     enviados = 0
     for referencia, (titulo, mensagem) in situacoes.items():

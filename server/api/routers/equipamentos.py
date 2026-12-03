@@ -23,8 +23,9 @@ from schemas import (
     NVRCreate, NVRUpdate, NVRResponse, TIPOS_EQUIPAMENTO, NVRCameraResponse,
     NVRCameraSetPerfect, NVRCameraBulkImport, NVRCameraConfigItem, RTSPTestResponse,
     NVRPlanilhaEntrada, NVRPlanilhaResposta, ConexaoTesteResponse, ComandoAlarmeRequest, ComandoAlarmeResultado,
-    LeituraCamerasResponse,
+    LeituraCamerasResponse, PosicaoDisco,
 )
+from services import discos_gravador, historico
 from services.agent_logs import registrar_alteracao
 from services.agenda import agenda_de_dict, agenda_do_equipamento, descrever_agenda, faz_backup
 from services.antenas import normalizar_config as normalizar_config_antena
@@ -623,6 +624,32 @@ def andamento_leitura_cameras(
     """Leitura de câmeras e gravações em andamento (ou terminada há pouco) do equipamento; null se não há."""
     _get_machine_or_404(machine_id, db, ctx)
     return leitura_cameras.estado(str(machine_id), str(equipamento_id))
+
+
+@router.post("/{equipamento_id}/discos/vazio", response_model=NVRResponse)
+def marcar_disco_vazio(
+    machine_id: UUID,
+    equipamento_id: UUID,
+    body: PosicaoDisco,
+    db: Session = Depends(get_db),
+    ctx: Contexto = Depends(get_contexto),
+):
+    """Marca como vazia, de propósito, uma posição de HD do gravador que aparece como "disco sumiu"."""
+    _get_machine_or_404(machine_id, db, ctx)
+    eq = db.query(NVR).filter(NVR.id == equipamento_id, NVR.machine_id == machine_id).first()
+    if not eq:
+        raise HTTPException(status_code=404, detail="Equipamento não encontrado")
+    telemetria = discos_gravador.marcar_posicao_vazia(eq.last_telemetry_status, body.device)
+    if telemetria is None:
+        raise HTTPException(status_code=400, detail="Esta posição não está sem disco: atualize a tela e confira.")
+    eq.last_telemetry_status = telemetria
+    historico.sincronizar_estados(db, machine_id, "HD", {body.device: (body.device, "OK", None)}, datetime.utcnow(),
+                                  equipamento=eq, prefixos_completos=[])
+    registrar_alteracao(db, machine_id, ctx.feito_por,
+                        f"marcou a posição '{body.device}' do equipamento '{eq.name}' como sem disco.", eq.name)
+    db.commit()
+    db.refresh(eq)
+    return eq
 
 
 def _config_antena(config: Optional[dict]) -> Optional[dict]:

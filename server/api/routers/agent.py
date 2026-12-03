@@ -25,6 +25,7 @@ from schemas import (
     BackupReportResponse,
     ConexaoProgresso,
     ComandoAlarmeResultado,
+    EventosSistemaReport,
     LeituraCamerasEnvio,
     LogsAgenteReport,
     NVRCameraNightImage,
@@ -53,7 +54,7 @@ from services.contas import maquina_bloqueada
 from services.segredos_config import config_extra_para_agente
 from services.camera_offline import aplicar_presenca, atualizar_presenca
 from services import historico
-from services import leitura_cameras, teste_conexao
+from services import discos_gravador, eventos_sistema, leitura_cameras, teste_conexao
 from config import settings
 
 logger = logging.getLogger(__name__)
@@ -802,9 +803,10 @@ def receive_backup_report(
                         for orig, nova in zip(r_dict["cameras"], novas)
                     ]
             if r.telemetria is not None:
-                nvr.last_telemetry_status = r.telemetria
+                telemetria_gravador = discos_gravador.normalizar_telemetria(nvr.last_telemetry_status, r.telemetria)
+                nvr.last_telemetry_status = telemetria_gravador
                 historico.com_seguranca(db, "gravador", lambda: historico.registrar_gravador(
-                    db, nvr, r.telemetria, server_finished_at))
+                    db, nvr, telemetria_gravador, server_finished_at))
         else:
             r_dict["tipo"] = "NVR" # default fallback se foi excluido
         nvr_results_with_type.append(r_dict)
@@ -1108,6 +1110,18 @@ def corrigir_resultado_equipamento(
         machine.last_backup_status = geral
     db.commit()
     return {"status": "ok", "geral": geral}
+
+
+@router.post("/eventos-sistema")
+def receber_eventos_sistema(
+    body: EventosSistemaReport,
+    machine: Machine = Depends(get_current_machine),
+    db: Session = Depends(get_db),
+):
+    """Recebe do agente Windows os eventos de disco, NTFS e desligamento inesperado, agrupados por hora."""
+    gravados = eventos_sistema.registrar(db, machine.id, body.eventos, datetime.utcnow())
+    db.commit()
+    return {"status": "ok", "gravados": gravados}
 
 
 @router.post("/logs")

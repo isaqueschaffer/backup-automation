@@ -574,6 +574,17 @@ def corrigir_resultado(conf: dict, backup_id: str, nome: str, status: str) -> bo
         return False
 
 
+def send_eventos_sistema(conf: dict, eventos: list) -> bool:
+    """Eventos de disco, NTFS e energia do log do Windows (agrupados por hora)."""
+    try:
+        r = _post(conf, "/api/v1/agent/eventos-sistema", json={"eventos": eventos}, timeout=60)
+        r.raise_for_status()
+        return True
+    except Exception as e:
+        logging.warning(f"Eventos do Windows nao enviados (tenta de novo): {e}")
+        return False
+
+
 def send_logs(conf: dict, logs: list) -> bool:
     """Envia lote de logs do agente para a API do servidor."""
     try:

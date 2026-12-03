@@ -31,7 +31,7 @@ def historico_da_maquina(machine_id: UUID, periodo: str = _PERIODO, de: Optional
 @router.get("/ocorrencias")
 def ocorrencias_da_maquina(machine_id: UUID, periodo: str = _PERIODO, de: Optional[date] = _DE,
                            ate: Optional[date] = _ATE,
-                           categoria: Optional[str] = Query(None, description="AGENTE, SISTEMA, DISCO, CAMERA, GRAVACAO, HD, ONU, SINAL, ANTENA, CENTRAL, PARTICAO, DISPARO ou LEITURA"),
+                           categoria: Optional[str] = Query(None, description="AGENTE, SISTEMA, DISCO, EVENTO_DISCO (erro de disco no log do Windows), ENERGIA (desligamento inesperado), CAMERA, GRAVACAO, HD, ONU, SINAL, ANTENA, CENTRAL, PARTICAO, DISPARO ou LEITURA"),
                            limite: int = Query(300, ge=1, le=consulta.MAX_EVENTOS),
                            db: Session = Depends(get_db), ctx: Contexto = Depends(get_contexto)):
     """Períodos em que algo esteve fora do normal na máquina (quedas, câmeras offline, ONUs, antenas, alarmes, discos)."""

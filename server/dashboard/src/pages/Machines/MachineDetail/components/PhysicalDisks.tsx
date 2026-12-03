@@ -71,11 +71,18 @@ export function diskFacts(d: PhysicalDisk): string[] {
   if (d.vidaRestante !== null) fatos.push(`vida útil restante ${Math.round(d.vidaRestante)}%`);
   const ruins = setoresRuins(d);
   if (ruins !== null) fatos.push(ruins === 0 ? "nenhum setor ruim" : `${ruins.toLocaleString("pt-BR")} setor(es) ruim(ns)`);
+  const contadores: [number | null, string][] = [
+    [d.errosCrc, "erro(s) de cabo (CRC)"],
+    [d.comandosExpirados, "comando(s) expirado(s)"],
+    [d.errosNaoCorrigidos, "erro(s) não corrigível(is)"],
+    [d.desligamentosBruscos, "desligamento(s) brusco(s)"],
+  ];
+  for (const [n, texto] of contadores) if (n) fatos.push(`${n.toLocaleString("pt-BR")} ${texto}`);
   return fatos;
 }
 
 export const LEGENDA_SMART =
-  "Atenção: aviso do Windows, setores realocados/pendentes, erros não corrigidos, temperatura alta, SSD com 20% ou menos de vida útil ou HD com mais de 5 anos ligado (vida útil típica). Crítico: falha prevista pelo SMART, disco não íntegro, muitos setores ruins, temperatura muito alta ou SSD com 10% ou menos de vida útil. HD não tem medida de vida útil em %: o que indica desgaste é a idade e os setores ruins.";
+  "Atenção: aviso do Windows, setores realocados/pendentes, erros não corrigidos, temperatura alta, SSD com 20% ou menos de vida útil ou HD com mais de 5 anos ligado (vida útil típica). Crítico: falha prevista pelo SMART, disco não íntegro, muitos setores ruins, temperatura muito alta ou SSD com 10% ou menos de vida útil. HD não tem medida de vida útil em %: o que indica desgaste é a idade e os setores ruins. Erros de cabo (CRC), comandos expirados, erros não corrigíveis e desligamentos bruscos são contadores desde a fábrica, só informativos: preocupa quando sobem (CRC costuma ser cabo ou porta SATA; acompanhe no Histórico).";
 
 // Cabeçalho de um disco físico dentro do agrupamento (modelo, tipo, tamanho, estado e fatos)
 function DiskGroupHeader({ g, compact }: { g: DiskGroup; compact: boolean }) {

@@ -12,6 +12,7 @@ from models import Backup, Customer, Machine, NVR
 from routers.machines import check_machine_online
 from schemas import TIPOS_EQUIPAMENTO
 from services.camera_offline import segundos_offline
+from services.discos_gravador import STATUS_SEM_DISCO
 from services.escopo import filtrar_maquinas as restringir_maquinas, filtrar_por_conta
 from .registro import TipoWidget, registrar
 
@@ -250,16 +251,14 @@ def discos_fisicos_publicos(raw: Any) -> Optional[Dict[str, Any]]:
     }
 
 
-STATUS_DISCO_OK = ("OK", "REPOUSO")
-LIMITE_DISCO_CHEIO = 90
+# Posição sem disco não é problema (a que perdeu o disco chega como SUMIU: services/discos_gravador.py)
+STATUS_DISCO_OK = ("OK", "REPOUSO") + STATUS_SEM_DISCO
 
 
 def disco_com_problema(d: Dict[str, Any]) -> bool:
+    """HD de gravador com defeito ou sumido. Disco cheio não conta: gravador com sobrescrita vive cheio."""
     status = str(d.get("status") or "").upper()
-    status_ruim = bool(status and status not in STATUS_DISCO_OK)
-    pct = d.get("percent")
-    pct_cheio = isinstance(pct, (int, float)) and not isinstance(pct, bool) and pct >= LIMITE_DISCO_CHEIO
-    return status_ruim or pct_cheio
+    return bool(status and status not in STATUS_DISCO_OK)
 
 
 def telemetria_equipamento_publica(raw: Any) -> Optional[Dict[str, Any]]:
@@ -413,7 +412,8 @@ def construir_resumo(ctx: ContextoDados, config: ConfigResumo) -> Dict[str, Any]
             t = telemetria_equipamento_publica(e.last_telemetry_status)
             if t is not None:
                 gravadores_com_telemetria += 1
-                disks = t.get("disks") or []
+                disks = [d for d in t.get("disks") or []
+                         if str(d.get("status") or "").upper() not in STATUS_SEM_DISCO]
                 discos_total += len(disks)
                 for d in disks:
                     if disco_com_problema(d):

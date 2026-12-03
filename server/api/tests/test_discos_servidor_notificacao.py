@@ -23,7 +23,8 @@ from models import ConfiguracaoNotificacao, Conta, Machine, Notificacao
 from services import notificacoes as servico
 
 AGORA = datetime(2026, 12, 1, 12, 0, 0)
-_TABELAS = [Base.metadata.tables[n] for n in ("contas", "clients", "notificacoes", "configuracoes_notificacao")]
+_TABELAS = [Base.metadata.tables[n] for n in ("contas", "clients", "notificacoes", "configuracoes_notificacao",
+                                             "historico_eventos")]
 
 
 def _db():

@@ -1,6 +1,6 @@
 import type { Ocorrencia } from "../../../../api/historico";
 import { fmtDate } from "../../../../utils/date";
-import { CATEGORIAS, fmtDuracao, rotuloEstado } from "./formatos";
+import { CATEGORIAS, CATEGORIAS_SEM_DURACAO, fmtDuracao, rotuloEstado } from "./formatos";
 
 export default function TabelaOcorrencias({ itens, comEquipamento = true }: { itens: Ocorrencia[]; comEquipamento?: boolean }) {
   if (!itens.length) return <div className="grafico-vazio" style={{ height: 60 }}>Nada fora do normal neste período.</div>;
@@ -28,7 +28,7 @@ export default function TabelaOcorrencias({ itens, comEquipamento = true }: { it
               {comEquipamento && <td data-label="Equipamento">{o.equipamento || "—"}</td>}
               <td data-label="Começou">{fmtDate(o.inicio)}</td>
               <td data-label="Terminou">{o.em_aberto ? <span className="badge warn">em andamento</span> : fmtDate(o.fim)}</td>
-              <td data-label="Duração">{fmtDuracao(o.duracao_s)}</td>
+              <td data-label="Duração">{CATEGORIAS_SEM_DURACAO.includes(o.categoria) ? "—" : fmtDuracao(o.duracao_s)}</td>
             </tr>
           ))}
         </tbody>

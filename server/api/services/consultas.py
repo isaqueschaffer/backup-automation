@@ -348,7 +348,7 @@ def resumo_equipamento(e: NVR, agora: datetime) -> Tuple[Dict[str, Any], List[st
 
     tele = telemetria_equipamento_publica(e.last_telemetry_status)
     if tele and equipamento_tem_problema(tele):
-        problemas.append("telemetria com alerta (CPU/RAM alta ou disco cheio/com defeito)")
+        problemas.append("telemetria com alerta (CPU/RAM alta ou HD com defeito/sumido)")
 
     if problemas:
         item["problemas"] = problemas

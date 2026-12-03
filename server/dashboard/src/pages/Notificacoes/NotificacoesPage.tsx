@@ -38,7 +38,7 @@ const DESCRICAO_TIPO: Record<TipoNotificacao, string> = {
   ANTENA_OFFLINE: "",
   ONU_OFFLINE: "",
   SINAL_OPTICO: "",
-  DISCO_SERVIDOR: "Avisa quando o SMART de um disco físico de um servidor com o agente indica problema (falha prevista, disco não íntegro ou com aviso, temperatura alta, erros não corrigidos ou SSD gasto). Envia um e-mail ao abrir e um por dia enquanto continuar.",
+  DISCO_SERVIDOR: "Avisa quando o SMART de um disco físico de um servidor com o agente indica problema (falha prevista, disco não íntegro ou com aviso, temperatura alta, erros não corrigidos ou SSD gasto) ou quando o Windows registra nas últimas 24 h bloco defeituoso, erro de controladora ou corrupção do sistema de arquivos. Envia um e-mail ao abrir e um por dia enquanto continuar.",
 };
 
 const TIPOS_AUTOMATICOS: TipoNotificacao[] = ["LICENCA_UNM2000", "BACKUP_FALHOU", "AGENTE_OFFLINE", "DISCO_SERVIDOR"];

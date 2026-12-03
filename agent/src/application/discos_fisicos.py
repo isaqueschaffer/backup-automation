@@ -5,7 +5,8 @@ Lê pelo próprio Windows, sem instalar nada:
 - `Get-StorageReliabilityCounter`: temperatura, horas ligado, desgaste do SSD e erros não corrigidos;
 - `MSStorageDriver_FailurePredictStatus` (root\\wmi): o aviso de falha iminente do próprio SMART;
 - `MSStorageDriver_FailurePredictData` (root\\wmi): a tabela crua de atributos SMART (discos SATA). Dela saem os setores
-  realocados/pendentes/incorrigíveis, a vida restante do SSD informada pelo fabricante e, quando o contador do Windows
+  realocados/pendentes/incorrigíveis, os erros de CRC (cabo/porta), comandos expirados e desligamentos bruscos (só
+  informativos), a vida restante do SSD informada pelo fabricante e, quando o contador do Windows
   vem vazio, as horas ligado e a temperatura. O `Wear` do Windows só é confiável em NVMe (nos SATA vem 0);
 - `Get-Partition`: quais letras (C:, D:) ficam em cada disco físico, para o painel agrupar as partições por disco.
 
@@ -143,6 +144,13 @@ def _aplicar_tabela(d: dict, tipo: str) -> None:
     d["setores_realocados"] = _contador(attrs, 5)
     d["setores_pendentes"] = _contador(attrs, 197)
     d["setores_incorrigiveis"] = _contador(attrs, 198)
+    # Contadores desde a fábrica, só informativos: não entram em `nivel` (senão um cabo trocado há um ano geraria
+    # alerta e e-mail para sempre). 188 junta três contadores de 16 bits em alguns fabricantes: vale o primeiro.
+    d["erros_crc"] = _contador(attrs, 199)
+    d["comandos_expirados"] = (attrs[188][1] & 0xFFFF) if 188 in attrs else None
+    d["erros_nao_corrigidos_smart"] = _contador(attrs, 187)
+    bruscos = _contador(attrs, 174) if tipo == "SSD" else None     # 174: perda de energia inesperada (SSD)
+    d["desligamentos_bruscos"] = bruscos if bruscos is not None else _contador(attrs, 192)
     if _num(d.get("horas_ligado")) is None and 9 in attrs:
         horas = attrs[9][1] & 0xFFFFFFFF
         d["horas_ligado"] = horas if horas < 1_000_000 else None

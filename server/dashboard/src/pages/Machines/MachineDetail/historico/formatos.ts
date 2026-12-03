@@ -20,6 +20,8 @@ export const CATEGORIAS: Record<string, string> = {
   CAMERA: "Câmera offline",
   GRAVACAO: "Câmera sem gravação",
   HD: "HD do gravador",
+  EVENTO_DISCO: "Erro de disco (Windows)",
+  ENERGIA: "Desligamento inesperado",
   ONU: "ONU fora do ar",
   SINAL: "Sinal óptico ruim",
   ANTENA: "Antena fora do ar",
@@ -48,7 +50,14 @@ const ESTADOS: Record<string, string> = {
   SOMENTE_LEITURA: "Somente leitura",
   NAO_FORMATADO: "Não formatado",
   NAO_INICIALIZADO: "Não inicializado",
+  SUMIU: "Disco sumiu",
+  GRAVE: "Grave",
+  AVISO: "Aviso",
+  INESPERADO: "Sem desligar o Windows",
 };
+
+// Registros do log do Windows: marcam quando aconteceu, não um período fora do normal
+export const CATEGORIAS_SEM_DURACAO = ["EVENTO_DISCO", "ENERGIA"];
 
 export const rotuloEstado = (estado: string) => ESTADOS[estado] ?? estado;
 

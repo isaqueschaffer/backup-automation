@@ -499,7 +499,8 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
 
     def _ping_loop(self, conf: dict):
         """Pinga em cadência fixa (início a início), independente de backups em andamento no loop principal."""
-        from src.application.api_client import ping_server
+        from src.application.api_client import ping_server, send_eventos_sistema
+        from src.application import eventos_windows
 
         last_successful_ping = time.monotonic()
         proximo_ping = time.monotonic()
@@ -513,6 +514,8 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
                     log(f"Ping recebido pelo servidor. Instrucoes: {self._resumo_ping(ping_resp)}", remoto=False)
                     self._disparar_conexao(ping_resp, conf)
                     self._disparar_leitura_cameras(ping_resp, conf)
+                    # Erros de disco/NTFS e desligamentos inesperados do log do Windows (a cada 15 min, em 2º plano)
+                    eventos_windows.disparar(lambda eventos: send_eventos_sistema(conf, eventos))
                     if time.monotonic() - last_successful_ping > 300:
                         log("Servidor voltou a responder apos periodo de desconexao!")
                     last_successful_ping = time.monotonic()

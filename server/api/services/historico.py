@@ -15,6 +15,7 @@ from models import NVR, HistoricoEvento, HistoricoLeitura, Machine, Setting
 from services.agenda import ONLINE_LIMITE_S, inicio_do_dia_brasilia_utc
 from services.camera_offline import chave_camera, comunicacao_camera
 from services.datas import para_utc_naive
+from services.discos_gravador import STATUS_SEM_DISCO
 
 logger = logging.getLogger("trilan.historico")
 
@@ -26,7 +27,7 @@ CHAVE_INICIO = "historico_inicio"
 CHAVE_SINAL = "historico_sinal_servidor"
 FORMATO_DATA = "%Y-%m-%dT%H:%M:%S"
 
-_DISCO_GRAVADOR_OK = {"OK", "REPOUSO", "UP", "NORMAL", "ONLINE", "HEALTHY", "GOOD"}
+_DISCO_GRAVADOR_OK = {"OK", "REPOUSO", "UP", "NORMAL", "ONLINE", "HEALTHY", "GOOD", *STATUS_SEM_DISCO}
 _DISCO_GRAVADOR_INCERTO = {"", "DESCONHECIDO", "UNKNOWN"}
 _ONU_FORA = ("OFFLINE", "SEM_ENERGIA", "FALHA")
 
@@ -191,6 +192,7 @@ def metricas_do_servidor(telemetria: Optional[dict]) -> Dict[str, float]:
             rotulo = _rotulo_disco(d)
             saida[f"temp:{rotulo}"] = d.get("temperatura")
             saida[f"vida:{rotulo}"] = d.get("vida_restante")
+            saida[f"crc:{rotulo}"] = d.get("erros_crc") or None   # só quando há erro: cabo/controladora
             ruins = [n for c in ("setores_realocados", "setores_pendentes", "setores_incorrigiveis")
                      if (n := numero(d.get(c))) is not None]
             if ruins:

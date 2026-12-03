@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 import axios from "axios";
-import { AgentLog, CameraNotificacao, CentralAlarmeNotificacao, ConexaoTeste, ConfiguracaoNotificacao, Customer, CustomerRun, EquipamentoAlarmesNotificacao, EquipamentoCamerasNotificacao, EquipamentoOltNotificacao, LeituraCameras, Machine, Notificacao, NotificacaoPersonalizada, NotificacaoPersonalizadaPayload, PaginatedAuditoria, PaginatedBackups, Stats, TipoNotificacao, UsuarioAuditoriaOpcao } from "./types";
+import { AgentLog, CameraNotificacao, CentralAlarmeNotificacao, ConexaoTeste, ConfiguracaoNotificacao, Customer, CustomerRun, EquipamentoAlarmesNotificacao, EquipamentoCamerasNotificacao, EquipamentoOltNotificacao, LeituraCameras, Machine, NVR, Notificacao, NotificacaoPersonalizada, NotificacaoPersonalizadaPayload, PaginatedAuditoria, PaginatedBackups, Stats, TipoNotificacao, UsuarioAuditoriaOpcao } from "./types";
 import type { FrequenciaBackup } from "../utils/agenda";
 import { saveBlob } from "../utils/download";
 import { marcarConexao } from "../utils/conexao";
@@ -129,6 +129,10 @@ export const iniciarLeituraCameras = (machineId: string, eqId: string): Promise<
   api.post(`/machines/${machineId}/equipamentos/${eqId}/ler-cameras`).then((r) => r.data);
 export const obterLeituraCameras = (machineId: string, eqId: string): Promise<LeituraCameras | null> =>
   api.get(`/machines/${machineId}/equipamentos/${eqId}/ler-cameras`).then((r) => r.data || null);
+
+// Posição de HD do gravador esvaziada de propósito (deixa de contar como "disco sumiu")
+export const marcarDiscoVazio = (machineId: string, eqId: string, device: string): Promise<NVR> =>
+  api.post(`/machines/${machineId}/equipamentos/${eqId}/discos/vazio`, { device }).then((r) => r.data);
 
 // ── Backups ───────────────────────────────────────────────────
 export interface BackupQuery {

@@ -9,6 +9,15 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-03] — Agente 1.1.80: erros de disco do Windows, SMART mais completo e HD de gravador sem falso alarme
+
+- **Origem**: um cliente com falhas repetidas de armazenamento (SSD e HD com setores danificados) pediu uma análise que o sistema só respondia em parte; usuário pediu para melhorar três pontos e decidiu o comportamento de cada um.
+- **HD de gravador**: o `NOTEXIST` do gravador aparecia como defeito e disco cheio contava como problema (gravador com sobrescrita vive cheio). Agora posição que nunca teve HD aparece como "Sem disco" (cinza) e não conta; posição que já teve e deixou de aparecer vira "Disco sumiu" (problema), até voltar ou alguém usar "Marcar posição como vazia" (`services/discos_gravador.py`, `POST .../equipamentos/{id}/discos/vazio`). O uso do disco do gravador perdeu a cor de alerta. As posições vazias de antes desta versão entram como vazias (o histórico começou em 02/12). No Intelbras, `notexist` deixou de virar "Desconhecido" (agente).
+- **SMART do servidor** (agente): erros de cabo (CRC, 199), comandos expirados (188), erros não corrigíveis (187) e desligamentos bruscos (174/192) aparecem no disco quando maiores que zero, com gráfico de CRC no Histórico. São contadores desde a fábrica: só informativos, não mudam o estado nem mandam e-mail.
+- **Eventos do Windows** (agente, só Windows): erros de disco, NTFS e controladora e desligamento sem encerrar o Windows, agrupados por hora, com 90 dias retroativos (`agent/src/application/eventos_windows.py`, `POST /agent/eventos-sistema`, `services/eventos_sistema.py`; categorias `EVENTO_DISCO` e `ENERGIA` no histórico). Erro grave (bloco defeituoso, controladora, paginação, NTFS corrompido) nas últimas 24 h abre a notificação `DISCO_SERVIDOR`, com e-mail ao abrir e um por dia; também vale para máquina virtual sem SMART. Desligamento inesperado e avisos ficam só no painel. O dashboard público continua mostrando só o estado do disco.
+- **Limites**: SMART e eventos só no agente do Windows. Disco que desaparece da lista do gravador (em vez de vir como `NOTEXIST`) ainda não gera alerta. NVMe não tem os contadores novos.
+- **Testes**: `server/api/tests/test_discos_gravador.py`, `test_eventos_sistema.py`, `agent/tests/test_eventos_windows.py` e `test_discos_fisicos.py`; API (venv local, Python 3.12) 264 OK, 2 pulados; agente 437 OK, 1 pulado; build do painel OK.
+
 ### [2026-12-02] — Agente 1.1.79: status das câmeras lido na hora quando a IA pergunta (MCP)
 
 - **Pedido do usuário**: quando o MCP for verificar as câmeras, ler na mesma hora, sem dado antigo; só online/offline, sem gravação.

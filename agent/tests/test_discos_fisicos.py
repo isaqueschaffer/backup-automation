@@ -28,6 +28,15 @@ def _disco(**kw):
 
 
 class TestDiscosFisicos(unittest.TestCase):
+    def test_contadores_informativos_nao_mudam_o_estado(self):
+        hd = _disco(tabela_smart=_tabela(a199=(200, 12), a188=(100, (7 << 16) | 3), a187=(100, 2), a192=(200, 41)))
+        ssd = _disco(id="1", midia="SSD", tabela_smart=_tabela(a174=(100, 5), a192=(100, 900)))
+        a, b = montar({"discos": [hd, ssd]})["discos"]
+        self.assertEqual((a["erros_crc"], a["comandos_expirados"], a["erros_nao_corrigidos_smart"],
+                          a["desligamentos_bruscos"]), (12, 3, 2, 41))
+        self.assertEqual((a["nivel"], a["motivos"]), ("ok", []))
+        self.assertEqual((b["desligamentos_bruscos"], b["erros_crc"]), (5, None))
+
     def test_disco_saudavel(self):
         r = montar({"discos": [_disco()], "modelo_maquina": "OptiPlex 7090"})
         self.assertTrue(r["disponivel"])

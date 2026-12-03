@@ -3,7 +3,7 @@ import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import {
   fetchCustomer, fetchMachine, fetchMachineLogs, fetchEquipamentos, createEquipamento, updateEquipamento,
   deleteEquipamento, updateMachine, rotateMachineKey, fetchBackups, restartMachineAgent, triggerMachineBackup,
-  triggerEquipamentoBackup,
+  triggerEquipamentoBackup, marcarDiscoVazio,
 } from "../../../api/client";
 import { AgentLog, Backup, Machine, EqForm, NVR, NVRTelemetry, TipoEquipamento } from "../../../api/types";
 import { useToast } from "../../../components/Toast";
@@ -86,7 +86,7 @@ export default function MachineDetail() {
   const [showEditModal, setShowEditModal] = useState(false);
   const [showRecordingModal, setShowRecordingModal] = useState<string | null>(null); // id do equipamento
   const [showNVRCamerasModal, setShowNVRCamerasModal] = useState<{ show: boolean, nvrId: string, nvrName: string, eqTipo: TipoEquipamento }>({ show: false, nvrId: "", nvrName: "", eqTipo: "NVR" });
-  const [showTelemetryModal, setShowTelemetryModal] = useState<{ show: boolean, nvrName: string, telemetry: NVRTelemetry | null | undefined }>({ show: false, nvrName: "", telemetry: null });
+  const [showTelemetryModal, setShowTelemetryModal] = useState<{ show: boolean, nvrId: string, nvrName: string, telemetry: NVRTelemetry | null | undefined }>({ show: false, nvrId: "", nvrName: "", telemetry: null });
   const [showOltModal, setShowOltModal] = useState<{ nvrId: string, nvrName: string } | null>(null);
   const [showAlarmesModal, setShowAlarmesModal] = useState<{ nvrId: string, nvrName: string } | null>(null);
   const [showAntenasModal, setShowAntenasModal] = useState<string | null>(null); // id do equipamento ANTENA
@@ -322,6 +322,21 @@ export default function MachineDetail() {
     } catch { toast("Erro ao remover equipamento.", "error"); }
   };
 
+  const handleMarcarDiscoVazio = async (eqId: string, posicao: string) => {
+    if (!(await confirmar({
+      title: "Marcar posição como vazia",
+      message: `O HD da posição "${posicao}" foi retirado de propósito? Ela deixa de contar como problema.`,
+      confirmLabel: "Marcar como vazia",
+      variant: "warning",
+    }))) return;
+    try {
+      const eq = await marcarDiscoVazio(id!, eqId, posicao);
+      setShowTelemetryModal((atual) => (atual.nvrId === eqId ? { ...atual, telemetry: eq.last_telemetry_status } : atual));
+      toast("Posição marcada como vazia.", "success");
+      load(true);
+    } catch (e) { toast(apiErrorMessage(e, "Erro ao marcar a posição."), "error"); }
+  };
+
   const openEditMachine = () => {
     if (!machine) return;
     setEditForm({
@@ -525,7 +540,7 @@ export default function MachineDetail() {
                           onDelete={() => handleDeleteEquipamento(eq.id, eq.name)}
                           onViewRecording={() => setShowRecordingModal(eq.id)}
                           onViewCameras={() => setShowNVRCamerasModal({ show: true, nvrId: eq.id, nvrName: eq.name, eqTipo: eq.tipo })}
-                          onViewTelemetry={() => setShowTelemetryModal({ show: true, nvrName: eq.name, telemetry: eq.last_telemetry_status })}
+                          onViewTelemetry={() => setShowTelemetryModal({ show: true, nvrId: eq.id, nvrName: eq.name, telemetry: eq.last_telemetry_status })}
                           onViewOlt={() => setShowOltModal({ nvrId: eq.id, nvrName: eq.name })}
                           onTestConexao={() => setTesteConexao({ eqId: eq.id, eqNome: eq.name, eqTipo: eq.tipo, origem: "card" })}
                           onViewAlarmes={() => setShowAlarmesModal({ nvrId: eq.id, nvrName: eq.name })}
@@ -686,7 +701,8 @@ export default function MachineDetail() {
         <NVRTelemetryModal
           nvrName={showTelemetryModal.nvrName}
           telemetry={showTelemetryModal.telemetry}
-          onClose={() => setShowTelemetryModal({ show: false, nvrName: "", telemetry: null })}
+          onClose={() => setShowTelemetryModal({ show: false, nvrId: "", nvrName: "", telemetry: null })}
+          onMarcarVazio={somenteLeitura ? undefined : (posicao) => handleMarcarDiscoVazio(showTelemetryModal.nvrId, posicao)}
         />
       )}
 

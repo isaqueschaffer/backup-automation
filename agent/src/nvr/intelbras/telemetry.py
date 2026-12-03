@@ -27,7 +27,7 @@ _STATUS_DISCO = {
     "error": "ERRO",
     "abnormal": "ERRO",
     "lost": "ERRO",
-    "notexist": "DESCONHECIDO",
+    "notexist": "NOTEXIST",   # posição sem disco: o servidor decide se é vazia ou se o HD sumiu
 }
 
 
