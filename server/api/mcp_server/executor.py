@@ -16,6 +16,8 @@ TEMPO_MAXIMO_S = 120
 
 
 class Resposta:
+    """Status, cabeçalhos (minúsculos) e corpo da resposta da rota."""
+
     def __init__(self, status: int, headers: dict, corpo: bytes):
         self.status = status
         self.headers = headers
@@ -43,6 +45,7 @@ async def chamar(
     conta_id: Optional[str] = None,
     ip: str = "mcp",
 ) -> Resposta:
+    """Monta o pedido ASGI e espera a rota responder (até TEMPO_MAXIMO_S; passou disso, 504)."""
     dados = b""
     headers = [
         (b"host", b"mcp.interno"),

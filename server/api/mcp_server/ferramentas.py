@@ -27,7 +27,7 @@ _DEPS_CONTEXTO = {
 _DEPS_SUPER = {_auth.exigir_super_admin, _auth.verify_admin_token}
 
 PREFIXO_CONSULTAS = "/api/v1/consultas"
-_PREFIXOS_FORA =("/api/v1/auth", "/api/v1/mcp", "/api/v1/public", "/api/v1/agent")
+_PREFIXOS_FORA = ("/api/v1/auth", "/api/v1/mcp", "/api/v1/public", "/api/v1/agent")
 
 _ROTULO_TAG = {
     "clients": "Clientes/Setores",
@@ -92,6 +92,7 @@ class Ferramenta:
 
 
 def _deps(dependant) -> set:
+    """Todas as dependências (funções) da rota, inclusive as aninhadas."""
     achadas = set()
     for d in dependant.dependencies:
         if d.call is not None:
@@ -137,6 +138,7 @@ def _destrutiva(metodo: str, caminho: str, nome: str) -> bool:
 
 
 def montar_catalogo(app) -> List[Ferramenta]:
+    """Uma ferramenta por método de cada rota do painel elegível (ver o topo do módulo)."""
     openapi = app.openapi()
     comps = openapi.get("components", {}).get("schemas", {})
     caminhos = openapi.get("paths", {})
@@ -182,7 +184,7 @@ def montar_catalogo(app) -> List[Ferramenta]:
                         and not set(esquema_c["properties"]) & set(props):
                     props.update(esquema_c["properties"])
                     f.campos_corpo = list(esquema_c["properties"])
-                    obrig += [c for c in esquema_c.get("required", [])]
+                    obrig += esquema_c.get("required", [])
                 else:
                     f.corpo_inteiro = True
                     props["body"] = esquema_c
@@ -216,6 +218,7 @@ _cache: Optional[List[Ferramenta]] = None
 
 
 def catalogo(app) -> List[Ferramenta]:
+    """Catálogo montado uma vez por processo (as rotas não mudam com a API no ar)."""
     global _cache
     if _cache is None:
         _cache = montar_catalogo(app)

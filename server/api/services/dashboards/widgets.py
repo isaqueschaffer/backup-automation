@@ -1,373 +1,136 @@
-from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+"""Tipos de widget do Dashboard por Cliente e da Visão Geral: modelo da config, montagem dos dados e registro.
+
+Os auxiliares ficam em módulos próprios (contexto, telemetria e status_equipamentos) e são reexportados aqui,
+porque routers, services/consultas.py e os testes importam de `services.dashboards.widgets`.
+"""
+from datetime import timedelta
 from typing import Any, Dict, List, Literal, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy.orm import Session, selectinload
-from sqlalchemy.orm.attributes import set_committed_value
 
-from auth import Contexto
-from models import Backup, Customer, Machine, NVR
+from models import NVR, Backup, Machine
 from routers.machines import check_machine_online
 from schemas import TIPOS_EQUIPAMENTO
 from services.camera_offline import segundos_offline
 from services.discos_gravador import STATUS_SEM_DISCO
-from services.escopo import filtrar_maquinas as restringir_maquinas, filtrar_por_conta
+
+from .contexto import (  # noqa: F401  (reexportados)
+    PERIODO_HORAS,
+    ContextoDados,
+    carregar_contexto,
+    carregar_contexto_visao_geral,
+    equipamentos_ativos,
+    filtrar_maquinas,
+    iso,
+    segundos_desde,
+    status_equipamento,
+    ultimo_backup_por_maquina,
+)
 from .registro import TipoWidget, registrar
+from .status_equipamentos import (  # noqa: F401  (reexportados)
+    CHAVES_CONTAGEM_ONU,
+    ESTADOS_ONU,
+    FORMATO_STATUS,
+    LIMIAR_ANTENA_CRITICA_S,
+    LIMIAR_LICENCA_ATENCAO_DIAS,
+    LIMIAR_OLT_FORA_PCT,
+    LIMITE_ALARME_DADOS_MIN,
+    LIMITE_ANTENA_DADOS_MIN,
+    LIMITE_OLT_DADOS_MIN,
+    LIMITE_ONUS_POR_OLT,
+    LIMITE_SINAL_BOM_DBM,
+    LIMITE_SINAL_CRITICO_DBM,
+    ORDEM_NIVEL,
+    SITUACOES_ANTENA,
+    alarme_publico,
+    antena_publico,
+    data_status,
+    olt_publico,
+)
+from .telemetria import (  # noqa: F401  (reexportados)
+    NIVEIS_DISCO_FISICO,
+    STATUS_DISCO_OK,
+    disco_com_problema,
+    discos_fisicos_publicos,
+    equipamento_tem_problema,
+    numero,
+    telemetria_equipamento_publica,
+    telemetria_publica,
+)
 
 
-@dataclass
-class ContextoDados:
-    db: Session
-    customer: Optional[Customer] # None na Visão Geral (junta os Clientes da conta)
-    maquinas: List[Machine]      # só as máquinas ATIVAS do cliente, com equipamentos já carregados
-    periodo: str                 # filtro global: "24h" | "7d" | "30d"
-    agora: datetime              # utcnow naive
-    publico: bool = False        # True quando os dados vão para o link público (esconde o que expõe o local)
+# ─── Contagem de câmeras ────────────────────────────────────────────────
+def _comunicacao(cam: Dict[str, Any]) -> str:
+    """ONLINE/OFFLINE da câmera (agentes antigos mandam só o booleano `online`)."""
+    return cam.get("status_comunicacao") or ("ONLINE" if cam.get("online") else "OFFLINE")
 
 
-def carregar_contexto(db: Session, customer: Customer, periodo: str, publico: bool = False) -> ContextoDados:
-    maquinas = (
-        db.query(Machine)
-        .options(selectinload(Machine.equipamentos))
-        .filter(Machine.customer_id == customer.id, Machine.active == True)
-        .order_by(Machine.queue_order, Machine.name)
-        .all()
-    )
-    return ContextoDados(
-        db=db,
-        customer=customer,
-        maquinas=maquinas,
-        periodo=periodo,
-        agora=datetime.utcnow(),
-        publico=publico,
-    )
-
-
-def carregar_contexto_visao_geral(db: Session, ctx: Contexto, periodo: str) -> ContextoDados:
-    """Máquinas ativas de todos os Clientes que o usuário vê (conta do contexto e máquinas liberadas a ele)."""
-    consulta = db.query(Machine).options(selectinload(Machine.equipamentos), selectinload(Machine.customer))
-    consulta = filtrar_por_conta(consulta.filter(Machine.active == True), Machine.conta_id, ctx)
-    # populate_existing: relê o nome original se a sessão já tinha a máquina (senão o prefixo abaixo dobraria)
-    maquinas = restringir_maquinas(consulta, Machine.id, ctx).populate_existing().all()
-    maquinas.sort(key=lambda m: ((m.customer.name if m.customer else "").lower(), m.name.lower()))
-    for m in maquinas:
-        # Com vários Clientes juntos, o nome da máquina leva o do Cliente. set_committed_value não marca a linha
-        # como alterada: nada disto vai para o banco.
-        if m.customer is not None:
-            set_committed_value(m, "name", f"{m.customer.name} · {m.name}")
-    return ContextoDados(db=db, customer=None, maquinas=maquinas, periodo=periodo, agora=datetime.utcnow())
-
-
-PERIODO_HORAS = {"24h": 24, "7d": 168, "30d": 720}
-
-
-def filtrar_maquinas(ctx: ContextoDados, ids: List[UUID]) -> List[Machine]:
-    if not ids:
-        return ctx.maquinas
-    id_set = set(ids)
-    return [m for m in ctx.maquinas if m.id in id_set]
-
-
-def equipamentos_ativos(maquina: Machine) -> List[NVR]:
-    return [e for e in maquina.equipamentos if e.active]
+def _contar(cams: List[Any]) -> Dict[str, int]:
+    """total, online, offline e sem gravação (online sem gravar) de uma lista de câmeras."""
+    cnt = {"total": 0, "online": 0, "offline": 0, "sem_gravacao": 0}
+    for cam in cams:
+        if not isinstance(cam, dict):
+            continue
+        cnt["total"] += 1
+        if _comunicacao(cam) == "ONLINE":
+            cnt["online"] += 1
+            if cam.get("status_gravacao") == "SEM_GRAVACAO":
+                cnt["sem_gravacao"] += 1
+        else:
+            cnt["offline"] += 1
+    return cnt
 
 
 def contar_cameras(equipamento: NVR) -> Dict[str, int]:
     raw = equipamento.last_recording_status
-    if not isinstance(raw, list):
-        return {"total": 0, "online": 0, "offline": 0, "sem_gravacao": 0}
-
-    total = 0
-    online = 0
-    offline = 0
-    sem_gravacao = 0
-
-    for cam in raw:
-        if not isinstance(cam, dict):
-            continue
-        total += 1
-        comunicacao = cam.get("status_comunicacao") or ("ONLINE" if cam.get("online") else "OFFLINE")
-        gravacao = cam.get("status_gravacao")
-        if comunicacao == "ONLINE":
-            online += 1
-            if gravacao == "SEM_GRAVACAO":
-                sem_gravacao += 1
-        else:
-            offline += 1
-
-    return {"total": total, "online": online, "offline": offline, "sem_gravacao": sem_gravacao}
+    return _contar(raw if isinstance(raw, list) else [])
 
 
 def contar_status_cameras(equipamento: NVR) -> Dict[str, int]:
+    """Situação de cada câmera para a pizza: gravando, sem gravação, não verificada ou offline."""
+    cnt = {"total": 0, "gravando": 0, "sem_gravacao": 0, "nao_verificado": 0, "offline": 0}
     raw = equipamento.last_recording_status
-    if not isinstance(raw, list):
-        return {"total": 0, "gravando": 0, "sem_gravacao": 0, "nao_verificado": 0, "offline": 0}
-
-    total = 0
-    gravando = 0
-    sem_gravacao = 0
-    nao_verificado = 0
-    offline = 0
-
-    for cam in raw:
+    for cam in raw if isinstance(raw, list) else []:
         if not isinstance(cam, dict):
             continue
-        total += 1
-        comunicacao = cam.get("status_comunicacao") or ("ONLINE" if cam.get("online") else "OFFLINE")
+        cnt["total"] += 1
         gravacao = cam.get("status_gravacao")
-        if comunicacao != "ONLINE":
-            offline += 1
+        if _comunicacao(cam) != "ONLINE":
+            cnt["offline"] += 1
         elif gravacao == "COM_GRAVACAO":
-            gravando += 1
+            cnt["gravando"] += 1
         elif gravacao == "SEM_GRAVACAO":
-            sem_gravacao += 1
+            cnt["sem_gravacao"] += 1
         else:
-            nao_verificado += 1
+            cnt["nao_verificado"] += 1
+    return cnt
 
+
+# ─── Auxiliares dos status periódicos (ANTENA, OLT, DEFENSE) ─────────────
+def _atualidade(ctx: ContextoDados, raw: Any, limite_min: int) -> Dict[str, Any]:
+    dt = data_status(raw.get("atualizado_em")) if isinstance(raw, dict) else None
+    seg = segundos_desde(ctx.agora, dt)
     return {
-        "total": total,
-        "gravando": gravando,
-        "sem_gravacao": sem_gravacao,
-        "nao_verificado": nao_verificado,
-        "offline": offline,
+        "atualizado_em": iso(dt),
+        "segundos_desde_atualizacao": seg,
+        "desatualizado": seg is None or seg > limite_min * 60,
     }
 
 
-def iso(dt: Optional[datetime]) -> Optional[str]:
-    if not dt:
-        return None
-    if dt.tzinfo is not None:
-        dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
-    return dt.isoformat() + "Z"
+def _pior(niveis: List[str]) -> str:
+    return min(niveis, key=lambda n: ORDEM_NIVEL.get(n, 9)) if niveis else "ok"
 
 
-def segundos_desde(agora: datetime, dt: Optional[datetime]) -> Optional[int]:
-    if dt is None:
-        return None
-    if agora.tzinfo is not None:
-        agora = agora.astimezone(timezone.utc).replace(tzinfo=None)
-    if dt.tzinfo is not None:
-        dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
-    diff = int((agora - dt).total_seconds())
-    return max(0, diff)
-
-
-def telemetria_publica(raw: Any) -> Optional[Dict[str, Any]]:
-    if not isinstance(raw, dict):
-        return None
-    out: Dict[str, Any] = {}
-
-    chaves_escalares = (
-        "cpu_percent", "ram_percent", "ram_used_gb", "ram_total_gb",
-        "disk_percent", "disk_free_gb", "disk_total_gb",
-        "gpu_percent", "gpu_memory_used", "gpu_memory_total", "gpu_temperature",
-    )
-    for k in chaves_escalares:
-        v = raw.get(k)
-        if isinstance(v, (int, float)) and not isinstance(v, bool):
-            out[k] = v
-
-    if isinstance(raw.get("gpu_name"), str):
-        out["gpu_name"] = str(raw["gpu_name"])[:120]
-
-    disks_raw = raw.get("disks")
-    if isinstance(disks_raw, list):
-        disks_out = []
-        for d in disks_raw[:16]:
-            if isinstance(d, dict):
-                item_d: Dict[str, Any] = {}
-                dev = d.get("device") or d.get("mountpoint")
-                if dev:
-                    item_d["device"] = str(dev)[:40]
-                if isinstance(d.get("fstype"), str):
-                    item_d["fstype"] = str(d["fstype"])[:20]
-                for nk in ("percent", "total_gb", "used_gb", "free_gb"):
-                    nv = d.get(nk)
-                    if isinstance(nv, (int, float)) and not isinstance(nv, bool):
-                        item_d[nk] = nv
-                disks_out.append(item_d)
-        out["disks"] = disks_out
-
-    nets_raw = raw.get("networks")
-    if isinstance(nets_raw, list):
-        nets_out = []
-        for n in nets_raw[:16]:
-            if isinstance(n, dict):
-                item_n: Dict[str, Any] = {}
-                nm = n.get("name")
-                if nm:
-                    item_n["name"] = str(nm)[:80]
-                for nk in ("mbps_sent", "mbps_recv"):
-                    nv = n.get(nk)
-                    if isinstance(nv, (int, float)) and not isinstance(nv, bool):
-                        item_n[nk] = nv
-                nets_out.append(item_n)
-        out["networks"] = nets_out
-
-    fisicos = discos_fisicos_publicos(raw.get("discos_fisicos"))
-    if fisicos is not None:
-        out["discos_fisicos"] = fisicos
-
-    return out
-
-
-NIVEIS_DISCO_FISICO = ("ok", "warn", "err", "indisponivel")
-
-
-def discos_fisicos_publicos(raw: Any) -> Optional[Dict[str, Any]]:
-    """SMART dos discos físicos (agente >= 1.1.76; vida útil, setores e unidades >= 1.1.77) para o dashboard, que pode
-    ser público: sem nº de série nem ids."""
-    if not isinstance(raw, dict) or not isinstance(raw.get("discos"), list):
-        return None
-    discos = []
-    for d in raw["discos"][:16]:
-        if not isinstance(d, dict):
-            continue
-        item: Dict[str, Any] = {
-            "modelo": str(d.get("modelo") or "Disco")[:80],
-            "tipo": str(d.get("tipo") or "")[:8],
-            "nivel": d.get("nivel") if d.get("nivel") in NIVEIS_DISCO_FISICO else "indisponivel",
-            "motivos": [str(m)[:120] for m in (d.get("motivos") or [])[:6] if isinstance(m, str)],
-        }
-        for nk in ("temperatura", "horas_ligado", "desgaste", "tamanho", "vida_restante", "setores_realocados",
-                   "setores_pendentes", "setores_incorrigiveis"):
-            nv = d.get(nk)
-            if isinstance(nv, (int, float)) and not isinstance(nv, bool):
-                item[nk] = nv
-        for bk in ("raid", "virtual"):
-            if isinstance(d.get(bk), bool):
-                item[bk] = d[bk]
-        unidades = d.get("unidades")
-        if isinstance(unidades, list):
-            item["unidades"] = [str(u)[:8] for u in unidades[:26] if isinstance(u, str)]
-        discos.append(item)
-    motivo = raw.get("motivo")
-    return {
-        "disponivel": bool(raw.get("disponivel")),
-        "motivo": str(motivo)[:160] if isinstance(motivo, str) else None,
-        "discos": discos,
-    }
-
-
-# Posição sem disco não é problema (a que perdeu o disco chega como SUMIU: services/discos_gravador.py)
-STATUS_DISCO_OK = ("OK", "REPOUSO") + STATUS_SEM_DISCO
-
-
-def disco_com_problema(d: Dict[str, Any]) -> bool:
-    """HD de gravador com defeito ou sumido. Disco cheio não conta: gravador com sobrescrita vive cheio."""
-    status = str(d.get("status") or "").upper()
-    return bool(status and status not in STATUS_DISCO_OK)
-
-
-def telemetria_equipamento_publica(raw: Any) -> Optional[Dict[str, Any]]:
-    if not isinstance(raw, dict):
-        return None
-
-    cpu_val = raw.get("cpu_percent")
-    cpu_percent = cpu_val if isinstance(cpu_val, (int, float)) and not isinstance(cpu_val, bool) else None
-
-    ram_val = raw.get("ram_percent")
-    ram_percent = ram_val if isinstance(ram_val, (int, float)) and not isinstance(ram_val, bool) else None
-
-    uptime_val = raw.get("uptime_seconds")
-    uptime_seconds = uptime_val if isinstance(uptime_val, (int, float)) and not isinstance(uptime_val, bool) else None
-
-    disks_raw = raw.get("disks")
-    disks_out: List[Dict[str, Any]] = []
-    if isinstance(disks_raw, list):
-        for d in disks_raw[:32]:
-            if not isinstance(d, dict):
-                continue
-            item_d: Dict[str, Any] = {}
-            dev = d.get("device")
-            if dev is not None:
-                item_d["device"] = str(dev)[:40]
-            st = d.get("status")
-            item_d["status"] = str(st).upper()[:30] if st is not None else None
-            for nk in ("percent", "total_gb", "free_gb", "power_on_days", "temperature_c"):
-                nv = d.get(nk)
-                item_d[nk] = nv if isinstance(nv, (int, float)) and not isinstance(nv, bool) else None
-            disks_out.append(item_d)
-
-    ram_total_val = raw.get("ram_total_gb")
-    ram_total_gb = ram_total_val if isinstance(ram_total_val, (int, float)) and not isinstance(ram_total_val, bool) else None
-
-    ram_used_val = raw.get("ram_used_gb")
-    ram_used_gb = ram_used_val if isinstance(ram_used_val, (int, float)) and not isinstance(ram_used_val, bool) else None
-
-    networks_raw = raw.get("networks")
-    networks_out: List[Dict[str, Any]] = []
-    if isinstance(networks_raw, list):
-        for n in networks_raw[:8]:
-            if not isinstance(n, dict):
-                continue
-            item_n: Dict[str, Any] = {}
-            for k in ("name", "ip", "mac", "status"):
-                if n.get(k) is not None:
-                    item_n[k] = str(n[k])[:50]
-            for k in ("speed_mbps", "recv_mbps", "sent_mbps"):
-                v = n.get(k)
-                item_n[k] = v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
-            networks_out.append(item_n)
-
-    if (
-        cpu_percent is None
-        and ram_percent is None
-        and uptime_seconds is None
-        and not disks_out
-        and not networks_out
-    ):
-        return None
-
-    return {
-        "cpu_percent": cpu_percent,
-        "ram_percent": ram_percent,
-        "ram_total_gb": ram_total_gb,
-        "ram_used_gb": ram_used_gb,
-        "uptime_seconds": uptime_seconds,
-        "disks": disks_out,
-        "networks": networks_out,
-    }
-
-
-def equipamento_tem_problema(t: Dict[str, Any]) -> bool:
-    for d in t.get("disks") or []:
-        if isinstance(d, dict) and disco_com_problema(d):
-            return True
-    for k in ("cpu_percent", "ram_percent"):
-        v = t.get(k)
-        if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 90:
-            return True
-    return False
-
-
-def ultimo_backup_por_maquina(ctx: ContextoDados) -> Dict[UUID, Backup]:
-    if not ctx.maquinas:
-        return {}
-    maq_ids = [m.id for m in ctx.maquinas]
-    limite = ctx.agora - timedelta(days=45)
-    rows = (
-        ctx.db.query(Backup)
-        .filter(Backup.machine_id.in_(maq_ids), Backup.created_at >= limite)
-        .order_by(Backup.created_at.desc())
-        .all()
-    )
-    resultado: Dict[UUID, Backup] = {}
-    for b in rows:
-        if b.machine_id not in resultado:
-            resultado[b.machine_id] = b
-    return resultado
-
-
-def status_equipamento(backup: Optional[Backup], nome: str) -> Optional[str]:
-    if backup is None or not isinstance(backup.nvr_results, list):
-        return None
-    for item in backup.nvr_results:
-        if isinstance(item, dict) and item.get("nome") == nome:
-            return item.get("status")
-    return None
+def equipamentos_do_tipo(ctx: ContextoDados, tipo: str, ids: List[UUID]) -> List[tuple]:
+    """(máquina, equipamento) ativos do tipo, só das máquinas do contexto; ids de fora são ignorados."""
+    filtro = set(ids) if ids else None
+    return [
+        (m, e)
+        for m in ctx.maquinas
+        for e in equipamentos_ativos(m)
+        if (e.tipo or "").upper() == tipo and (filtro is None or e.id in filtro)
+    ]
 
 
 # ─── Resumo ─────────────────────────────────────────────────────────────
@@ -378,17 +141,8 @@ class ConfigResumo(BaseModel):
 def construir_resumo(ctx: ContextoDados, config: ConfigResumo) -> Dict[str, Any]:
     maquinas_total = len(ctx.maquinas)
     maquinas_online = sum(1 for m in ctx.maquinas if check_machine_online(m))
-    maquinas_offline = maquinas_total - maquinas_online
-    backups_ok = sum(1 for m in ctx.maquinas if m.last_backup_status == "OK")
-    backups_com_falha = sum(1 for m in ctx.maquinas if m.last_backup_status in ("PARTIAL", "ERROR"))
-    sem_backup = sum(1 for m in ctx.maquinas if m.last_backup_status is None)
-
+    cameras = {"total": 0, "online": 0, "offline": 0, "sem_gravacao": 0}
     equipamentos_total = 0
-    cameras_total = 0
-    cameras_online = 0
-    cameras_offline = 0
-    cameras_sem_gravacao = 0
-
     gravadores_com_telemetria = 0
     discos_total = 0
     discos_com_problema = 0
@@ -403,11 +157,8 @@ def construir_resumo(ctx: ContextoDados, config: ConfigResumo) -> Dict[str, Any]
                 if ant:
                     antenas_total += ant["total"]
                     antenas_online += ant["online"]
-            cnt = contar_cameras(e)
-            cameras_total += cnt["total"]
-            cameras_online += cnt["online"]
-            cameras_offline += cnt["offline"]
-            cameras_sem_gravacao += cnt["sem_gravacao"]
+            for k, v in contar_cameras(e).items():
+                cameras[k] += v
 
             t = telemetria_equipamento_publica(e.last_telemetry_status)
             if t is not None:
@@ -415,22 +166,20 @@ def construir_resumo(ctx: ContextoDados, config: ConfigResumo) -> Dict[str, Any]
                 disks = [d for d in t.get("disks") or []
                          if str(d.get("status") or "").upper() not in STATUS_SEM_DISCO]
                 discos_total += len(disks)
-                for d in disks:
-                    if disco_com_problema(d):
-                        discos_com_problema += 1
+                discos_com_problema += sum(1 for d in disks if disco_com_problema(d))
 
     return {
         "maquinas_total": maquinas_total,
         "maquinas_online": maquinas_online,
-        "maquinas_offline": maquinas_offline,
-        "backups_ok": backups_ok,
-        "backups_com_falha": backups_com_falha,
-        "sem_backup": sem_backup,
+        "maquinas_offline": maquinas_total - maquinas_online,
+        "backups_ok": sum(1 for m in ctx.maquinas if m.last_backup_status == "OK"),
+        "backups_com_falha": sum(1 for m in ctx.maquinas if m.last_backup_status in ("PARTIAL", "ERROR")),
+        "sem_backup": sum(1 for m in ctx.maquinas if m.last_backup_status is None),
         "equipamentos_total": equipamentos_total,
-        "cameras_total": cameras_total,
-        "cameras_online": cameras_online,
-        "cameras_offline": cameras_offline,
-        "cameras_sem_gravacao": cameras_sem_gravacao,
+        "cameras_total": cameras["total"],
+        "cameras_online": cameras["online"],
+        "cameras_offline": cameras["offline"],
+        "cameras_sem_gravacao": cameras["sem_gravacao"],
         "gravadores_com_telemetria": gravadores_com_telemetria,
         "discos_total": discos_total,
         "discos_com_problema": discos_com_problema,
@@ -446,8 +195,7 @@ class ConfigSaudeServidor(BaseModel):
 
 
 def construir_saude_servidor(ctx: ContextoDados, config: ConfigSaudeServidor) -> Dict[str, Any]:
-    maqs = filtrar_maquinas(ctx, config.maquinas)
-    itens = [
+    return {"maquinas": [
         {
             "id": str(m.id),
             "nome": m.name,
@@ -456,9 +204,8 @@ def construir_saude_servidor(ctx: ContextoDados, config: ConfigSaudeServidor) ->
             "segundos_desde_contato": segundos_desde(ctx.agora, m.last_seen),
             "telemetria": telemetria_publica(m.telemetry),
         }
-        for m in maqs
-    ]
-    return {"maquinas": itens}
+        for m in filtrar_maquinas(ctx, config.maquinas)
+    ]}
 
 
 # ─── Status dos Backups ─────────────────────────────────────────────────
@@ -468,25 +215,19 @@ class ConfigStatusBackups(BaseModel):
 
 
 def construir_status_backups(ctx: ContextoDados, config: ConfigStatusBackups) -> Dict[str, Any]:
-    maqs = filtrar_maquinas(ctx, config.maquinas)
     ultimos = ultimo_backup_por_maquina(ctx)
     itens = []
-    for m in maqs:
+    for m in filtrar_maquinas(ctx, config.maquinas):
         ultimo = ultimos.get(m.id)
-        eqs = [
-            {
-                "nome": e.name,
-                "tipo": e.tipo or "NVR",
-                "status": status_equipamento(ultimo, e.name),
-            }
-            for e in equipamentos_ativos(m)
-        ]
         itens.append({
             "id": str(m.id),
             "nome": m.name,
             "status": m.last_backup_status,
             "ultimo_backup": iso(m.last_backup_at),
-            "equipamentos": eqs,
+            "equipamentos": [
+                {"nome": e.name, "tipo": e.tipo or "NVR", "status": status_equipamento(ultimo, e.name)}
+                for e in equipamentos_ativos(m)
+            ],
         })
     return {"maquinas": itens}
 
@@ -499,63 +240,54 @@ class ConfigHistoricoBackups(BaseModel):
     visual: Literal["grafico", "tabela"] = "grafico"
 
 
+# Agrupamento diário no fuso de Brasília (UTC-3, sem horário de verão)
+_FUSO_BRASILIA = timedelta(hours=3)
+
+
 def construir_historico_backups(ctx: ContextoDados, config: ConfigHistoricoBackups) -> Dict[str, Any]:
     periodo_efetivo = config.periodo or ctx.periodo
-    horas = PERIODO_HORAS.get(periodo_efetivo, 168)
-    limite = ctx.agora - timedelta(hours=horas)
+    limite = ctx.agora - timedelta(hours=PERIODO_HORAS.get(periodo_efetivo, 168))
     maqs = filtrar_maquinas(ctx, config.maquinas)
-    maq_ids = [m.id for m in maqs]
     maq_nomes = {m.id: m.name for m in maqs}
 
     backups: List[Backup] = []
-    if maq_ids:
+    if maq_nomes:
         backups = (
             ctx.db.query(Backup)
-            .filter(Backup.machine_id.in_(maq_ids), Backup.started_at >= limite)
+            .filter(Backup.machine_id.in_(list(maq_nomes)), Backup.started_at >= limite)
             .order_by(Backup.started_at.desc())
             .all()
         )
 
-    # Agrupamento diário no fuso de Brasília (UTC-3)
-    inicio_brt = (limite - timedelta(hours=3)).date()
-    fim_brt = (ctx.agora - timedelta(hours=3)).date()
     dias_dict: Dict[str, Dict[str, Any]] = {}
-    cur = inicio_brt
+    cur = (limite - _FUSO_BRASILIA).date()
+    fim_brt = (ctx.agora - _FUSO_BRASILIA).date()
     while cur <= fim_brt:
         chave_data = cur.strftime("%Y-%m-%d")
         dias_dict[chave_data] = {"data": chave_data, "ok": 0, "parcial": 0, "erro": 0}
         cur += timedelta(days=1)
 
+    coluna_por_status = {"OK": "ok", "PARTIAL": "parcial"}
     for b in backups:
         if not b.started_at:
             continue
-        chave_data = (b.started_at - timedelta(hours=3)).date().strftime("%Y-%m-%d")
-        if chave_data in dias_dict:
-            if b.status == "OK":
-                dias_dict[chave_data]["ok"] += 1
-            elif b.status == "PARTIAL":
-                dias_dict[chave_data]["parcial"] += 1
-            else:
-                dias_dict[chave_data]["erro"] += 1
+        dia = dias_dict.get((b.started_at - _FUSO_BRASILIA).date().strftime("%Y-%m-%d"))
+        if dia is not None:
+            dia[coluna_por_status.get(b.status, "erro")] += 1
 
-    dias = list(dias_dict.values())
-
-    recentes = []
-    for b in backups[:20]:
-        duracao_s = (
-            int((b.finished_at - b.started_at).total_seconds())
-            if (b.finished_at and b.started_at)
-            else None
-        )
-        recentes.append({
+    recentes = [
+        {
             "maquina": maq_nomes.get(b.machine_id, "Desconhecida"),
             "inicio": iso(b.started_at),
             "fim": iso(b.finished_at),
             "status": b.status,
-            "duracao_s": duracao_s,
-        })
+            "duracao_s": int((b.finished_at - b.started_at).total_seconds())
+            if (b.finished_at and b.started_at) else None,
+        }
+        for b in backups[:20]
+    ]
 
-    return {"periodo": periodo_efetivo, "dias": dias, "recentes": recentes}
+    return {"periodo": periodo_efetivo, "dias": list(dias_dict.values()), "recentes": recentes}
 
 
 # ─── Câmeras e Gravação ─────────────────────────────────────────────────
@@ -568,7 +300,7 @@ class ConfigCameras(BaseModel):
 TIPOS_COM_CAMERAS_DASH = ("NVR", "DIGIFORT", "DEFENSE", "MIXED", "CAMERA")
 
 
-def _status_camera_avulsa(m, cam_eq: NVR) -> Optional[Dict[str, Any]]:
+def _status_camera_avulsa(m: Machine, cam_eq: NVR) -> Optional[Dict[str, Any]]:
     """Câmera avulsa (tipo CAMERA) não tem status próprio: quem a testa é o gravador/VMS da mesma máquina, que a
     reporta no `last_recording_status` dele. Procura por IP e, sem IP que case, pelo nome."""
     ip = (cam_eq.ip or "").strip()
@@ -588,7 +320,7 @@ def _status_camera_avulsa(m, cam_eq: NVR) -> Optional[Dict[str, Any]]:
 
 
 def construir_cameras(ctx: ContextoDados, config: ConfigCameras) -> Dict[str, Any]:
-    agora = datetime.utcnow()
+    agora = ctx.agora  # o mesmo relógio dos outros widgets da resposta
     filtro_ids = set(config.equipamentos) if config.equipamentos else None
     itens = []
 
@@ -605,31 +337,22 @@ def construir_cameras(ctx: ContextoDados, config: ConfigCameras) -> Dict[str, An
                 if filtro_ids is None:
                     continue
                 cam = _status_camera_avulsa(m, e)
-                valid_cams = [{**cam, "nome": e.name}] if cam else []
+                cams = [{**cam, "nome": e.name}] if cam else []
                 sem_status = cam is None
             else:
                 raw_cams = e.last_recording_status
-                valid_cams = [c for c in raw_cams if isinstance(c, dict)] if isinstance(raw_cams, list) else []
-                if not valid_cams:
+                cams = [c for c in raw_cams if isinstance(c, dict)] if isinstance(raw_cams, list) else []
+                if not cams:
                     continue
+            cams = cams[:300]
 
-            cnt = {"total": 0, "online": 0, "offline": 0, "sem_gravacao": 0}
             cameras_lista = []
             tem_problema = sem_status
-
-            for cam in valid_cams[:300]:
-                comunicacao = cam.get("status_comunicacao") or ("ONLINE" if cam.get("online") else "OFFLINE")
+            for cam in cams:
+                comunicacao = _comunicacao(cam)
                 gravacao = cam.get("status_gravacao")
-                cnt["total"] += 1
-                if comunicacao == "ONLINE":
-                    cnt["online"] += 1
-                    if gravacao == "SEM_GRAVACAO":
-                        cnt["sem_gravacao"] += 1
-                else:
-                    cnt["offline"] += 1
-                problema = (comunicacao != "ONLINE") or (gravacao == "SEM_GRAVACAO")
-                if problema:
-                    tem_problema = True
+                problema = comunicacao != "ONLINE" or gravacao == "SEM_GRAVACAO"
+                tem_problema = tem_problema or problema
                 if config.apenas_problemas and not problema:
                     continue
                 seg, aprox = segundos_offline(cam, agora)
@@ -650,10 +373,7 @@ def construir_cameras(ctx: ContextoDados, config: ConfigCameras) -> Dict[str, An
                 "tipo": tipo,
                 "maquina": m.name,
                 "sem_status": sem_status,
-                "total": cnt["total"],
-                "online": cnt["online"],
-                "offline": cnt["offline"],
-                "sem_gravacao": cnt["sem_gravacao"],
+                **_contar(cams),
                 "cameras": cameras_lista,
             })
 
@@ -665,10 +385,15 @@ METRICAS_TELEMETRIA = (
     "cpu", "ram", "uptime",
     "disco_uso", "disco_temperatura", "disco_saude", "disco_capacidade", "disco_idade",
 )
-MetricaTelemetria = Literal[
-    "cpu", "ram", "uptime",
-    "disco_uso", "disco_temperatura", "disco_saude", "disco_capacidade", "disco_idade",
-]
+MetricaTelemetria = Literal[METRICAS_TELEMETRIA]
+# Campos de cada disco que cada métrica de disco mostra
+_CAMPOS_DISCO = {
+    "disco_uso": ("percent",),
+    "disco_temperatura": ("temperature_c",),
+    "disco_saude": ("status",),
+    "disco_capacidade": ("total_gb", "free_gb"),
+    "disco_idade": ("power_on_days",),
+}
 
 
 class ConfigTelemetriaEquipamentos(BaseModel):
@@ -681,13 +406,7 @@ class ConfigTelemetriaEquipamentos(BaseModel):
     @field_validator("metricas")
     @classmethod
     def _validar_metricas(cls, metricas: List[MetricaTelemetria]) -> List[MetricaTelemetria]:
-        vistas = set()
-        resultado = []
-        for m in metricas:
-            if m not in vistas:
-                vistas.add(m)
-                resultado.append(m)
-        return resultado
+        return list(dict.fromkeys(metricas))  # sem repetidas, ordem mantida
 
     @field_validator("discos")
     @classmethod
@@ -698,13 +417,9 @@ class ConfigTelemetriaEquipamentos(BaseModel):
         for eq_id, nomes in discos.items():
             if len(nomes) > 32:
                 raise ValueError(f"Gravador {eq_id} tem mais de 32 discos")
-            nomes_unicos = []
-            vistos = set()
-            for nome in nomes:
-                s = (str(nome) if nome is not None else "").strip()[:40]
-                if s and s not in vistos:
-                    vistos.add(s)
-                    nomes_unicos.append(s)
+            nomes_unicos = list(dict.fromkeys(
+                s for s in ((str(n) if n is not None else "").strip()[:40] for n in nomes) if s
+            ))
             if nomes_unicos:
                 limpo[eq_id] = nomes_unicos
         return limpo
@@ -712,7 +427,7 @@ class ConfigTelemetriaEquipamentos(BaseModel):
 
 def construir_telemetria_equipamentos(ctx: ContextoDados, config: ConfigTelemetriaEquipamentos) -> Dict[str, Any]:
     metricas = set(config.metricas) if config.metricas else set(METRICAS_TELEMETRIA)
-    tem_metrica_disco = any(m.startswith("disco_") for m in metricas)
+    campos_disco = [c for metrica, campos in _CAMPOS_DISCO.items() if metrica in metricas for c in campos]
     filtro_ids = set(config.equipamentos) if config.equipamentos else None
     itens = []
 
@@ -727,34 +442,14 @@ def construir_telemetria_equipamentos(ctx: ContextoDados, config: ConfigTelemetr
             if config.apenas_problemas and not problema:
                 continue
 
-            if not tem_metrica_disco:
-                discos_projetados: List[Dict[str, Any]] = []
-            else:
-                escolhidos = config.discos.get(e.id)
-                escolhidos_set = set(escolhidos) if escolhidos else None
-                discos_filtrados = [
-                    d for d in (t.get("disks") or [])
-                    if not escolhidos_set or d.get("device") in escolhidos_set
+            discos_projetados: List[Dict[str, Any]] = []
+            if campos_disco:
+                escolhidos = set(config.discos.get(e.id) or [])
+                discos_projetados = [
+                    {"device": d.get("device"), **{c: d.get(c) for c in campos_disco}}
+                    for d in t.get("disks") or []
+                    if not escolhidos or d.get("device") in escolhidos
                 ]
-                discos_projetados = []
-                for d in discos_filtrados:
-                    item_d: Dict[str, Any] = {"device": d.get("device")}
-                    if "disco_uso" in metricas:
-                        item_d["percent"] = d.get("percent")
-                    if "disco_temperatura" in metricas:
-                        item_d["temperature_c"] = d.get("temperature_c")
-                    if "disco_saude" in metricas:
-                        item_d["status"] = d.get("status")
-                    if "disco_capacidade" in metricas:
-                        item_d["total_gb"] = d.get("total_gb")
-                        item_d["free_gb"] = d.get("free_gb")
-                    if "disco_idade" in metricas:
-                        item_d["power_on_days"] = d.get("power_on_days")
-                    discos_projetados.append(item_d)
-
-            cpu_val = t["cpu_percent"] if "cpu" in metricas else None
-            ram_val = t["ram_percent"] if "ram" in metricas else None
-            uptime_val = t["uptime_seconds"] if "uptime" in metricas else None
 
             itens.append({
                 "id": str(e.id),
@@ -762,9 +457,9 @@ def construir_telemetria_equipamentos(ctx: ContextoDados, config: ConfigTelemetr
                 "tipo": e.tipo or "NVR",
                 "maquina": m.name,
                 "atualizado_em": iso(e.updated_at),
-                "cpu_percent": cpu_val,
-                "ram_percent": ram_val,
-                "uptime_seconds": uptime_val,
+                "cpu_percent": t["cpu_percent"] if "cpu" in metricas else None,
+                "ram_percent": t["ram_percent"] if "ram" in metricas else None,
+                "uptime_seconds": t["uptime_seconds"] if "uptime" in metricas else None,
                 "disks": discos_projetados,
                 "tem_problema": problema,
             })
@@ -795,12 +490,10 @@ class ConfigEquipamentos(BaseModel):
 
 
 def construir_equipamentos(ctx: ContextoDados, config: ConfigEquipamentos) -> Dict[str, Any]:
-    maqs = filtrar_maquinas(ctx, config.maquinas)
     ultimos = ultimo_backup_por_maquina(ctx)
     tipos_set = set(config.tipos) if config.tipos else None
     itens = []
-
-    for m in maqs:
+    for m in filtrar_maquinas(ctx, config.maquinas):
         ultimo = ultimos.get(m.id)
         for e in equipamentos_ativos(m):
             tipo_eq = (e.tipo or "NVR").upper()
@@ -813,7 +506,6 @@ def construir_equipamentos(ctx: ContextoDados, config: ConfigEquipamentos) -> Di
                 "maquina": m.name,
                 "status": status_equipamento(ultimo, e.name),
             })
-
     return {"equipamentos": itens}
 
 
@@ -837,7 +529,6 @@ class ConfigStatusNvr(BaseModel):
 def construir_status_nvr(ctx: ContextoDados, config: ConfigStatusNvr) -> Dict[str, Any]:
     filtro_ids = set(config.equipamentos) if config.equipamentos else None
     itens = []
-
     for m in ctx.maquinas:
         for e in equipamentos_ativos(m):
             if filtro_ids is not None and e.id not in filtro_ids:
@@ -845,136 +536,17 @@ def construir_status_nvr(ctx: ContextoDados, config: ConfigStatusNvr) -> Dict[st
             c = contar_status_cameras(e)
             if c["total"] == 0:
                 continue
-            itens.append({
-                "id": str(e.id),
-                "nome": e.name,
-                "tipo": e.tipo or "NVR",
-                "maquina": m.name,
-                **c,
-            })
+            itens.append({"id": str(e.id), "nome": e.name, "tipo": e.tipo or "NVR", "maquina": m.name, **c})
 
-    total_geral = {
-        "total": sum(i["total"] for i in itens),
-        "gravando": sum(i["gravando"] for i in itens),
-        "sem_gravacao": sum(i["sem_gravacao"] for i in itens),
-        "nao_verificado": sum(i["nao_verificado"] for i in itens),
-        "offline": sum(i["offline"] for i in itens),
-    }
-
+    chaves = ("total", "gravando", "sem_gravacao", "nao_verificado", "offline")
     return {
         "visual": config.visual,
-        "total": total_geral,
+        "total": {k: sum(i[k] for i in itens) for k in chaves},
         "equipamentos": itens,
     }
 
 
-# ─── Auxiliares dos status periódicos (ANTENA, OLT, DEFENSE) ─────────────────
-# Esses equipamentos guardam só o último status enviado pelo agente, numa coluna JSON. Cada função `*_publico`
-# é a lista branca do que pode sair para o cliente (vale o link público): nada de IP, MAC, serial, texto de erro
-# ou `config_extra`. O `nivel` de cada item ("critico" | "atencao" | "ok" | "neutro") define a cor no front.
-FORMATO_STATUS = "%Y-%m-%dT%H:%M:%S"
-ORDEM_NIVEL = {"critico": 0, "atencao": 1, "ok": 2, "neutro": 3}
-
-
-def _num(v: Any) -> Optional[float]:
-    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
-
-
-def _inteiro(v: Any) -> int:
-    n = _num(v)
-    return int(n) if n is not None else 0
-
-
-def _texto(v: Any, limite: int) -> Optional[str]:
-    if v is None:
-        return None
-    t = " ".join(str(v).split())
-    return t[:limite] or None
-
-
-def _data_status(v: Any) -> Optional[datetime]:
-    """Datas dos status são texto UTC naive ("2026-11-13T15:00:00"), REGRA-001."""
-    if not v:
-        return None
-    try:
-        return datetime.strptime(str(v)[:19], FORMATO_STATUS)
-    except ValueError:
-        return None
-
-
-def _atualidade(ctx: ContextoDados, raw: Any, limite_min: int) -> Dict[str, Any]:
-    dt = _data_status(raw.get("atualizado_em")) if isinstance(raw, dict) else None
-    seg = segundos_desde(ctx.agora, dt)
-    return {
-        "atualizado_em": iso(dt),
-        "segundos_desde_atualizacao": seg,
-        "desatualizado": seg is None or seg > limite_min * 60,
-    }
-
-
-def _pior(niveis: List[str]) -> str:
-    return min(niveis, key=lambda n: ORDEM_NIVEL.get(n, 9)) if niveis else "ok"
-
-
-def equipamentos_do_tipo(ctx: ContextoDados, tipo: str, ids: List[UUID]) -> List[tuple]:
-    """(máquina, equipamento) ativos do tipo, só das máquinas do cliente; ids de fora são ignorados."""
-    filtro = set(ids) if ids else None
-    saida = []
-    for m in ctx.maquinas:
-        for e in equipamentos_ativos(m):
-            if (e.tipo or "").upper() != tipo:
-                continue
-            if filtro is not None and e.id not in filtro:
-                continue
-            saida.append((m, e))
-    return saida
-
-
 # ─── Antenas Wi-Fi (ANTENA) ─────────────────────────────────────────────
-LIMIAR_ANTENA_CRITICA_S = 10 * 60   # igual a LIMIAR_ANTENA_OFFLINE_MIN da notificação
-LIMITE_ANTENA_DADOS_MIN = 20        # igual a LIMIAR_ANTENA_SEM_DADOS_MIN (o agente envia a cada 3 min)
-SITUACOES_ANTENA = ("ONLINE", "OFFLINE", "SEM_REGISTRO", "ERRO")
-
-
-def antena_publico(raw: Any, agora: datetime) -> Optional[Dict[str, Any]]:
-    if not isinstance(raw, dict):
-        return None
-    contagem = {"online": 0, "offline": 0, "sem_registro": 0, "erro": 0}
-    antenas = []
-    for a in (raw.get("antenas") or [])[:200]:
-        if not isinstance(a, dict):
-            continue
-        status = str(a.get("status") or "").upper()
-        if status not in SITUACOES_ANTENA:
-            status = "ERRO"
-        contagem[status.lower()] += 1
-        fora_s = None
-        if status != "ONLINE":
-            fora_s = segundos_desde(agora, _data_status(a.get("offline_desde")))
-        if status == "ONLINE":
-            nivel = "ok"
-        elif status in ("OFFLINE", "ERRO") and fora_s is not None and fora_s > LIMIAR_ANTENA_CRITICA_S:
-            nivel = "critico"
-        else:
-            nivel = "atencao"
-        antenas.append({
-            "nome": _texto(a.get("nome"), 120) or "Antena",
-            "marca": _texto(a.get("marca"), 40),
-            "status": status,
-            "nivel": nivel,
-            "ping_ms": _num(a.get("ping_ms")),
-            "fora_segundos": fora_s,
-            "ultimo_online": iso(_data_status(a.get("ultimo_online"))),
-        })
-    antenas.sort(key=lambda x: (ORDEM_NIVEL[x["nivel"]], -(x["fora_segundos"] or 0), x["nome"].lower()))
-    return {
-        "falha_leitura": bool(raw.get("erro")),
-        "total": len(antenas),
-        **contagem,
-        "antenas": antenas,
-    }
-
-
 class ConfigAntenas(BaseModel):
     model_config = {"extra": "forbid"}
     equipamentos: List[UUID] = Field(default_factory=list, max_length=200)
@@ -1013,118 +585,6 @@ def construir_antenas(ctx: ContextoDados, config: ConfigAntenas) -> Dict[str, An
 
 
 # ─── OLTs e ONUs (OLT) ──────────────────────────────────────────────────
-LIMITE_OLT_DADOS_MIN = 15           # o agente envia a cada 5 min
-LIMIAR_OLT_FORA_PCT = 5             # mais que isso de ONUs fora (offline + falha + sem energia) = vermelho
-LIMIAR_LICENCA_ATENCAO_DIAS = 10    # igual a LIMIAR_LICENCA_DIAS da notificação
-CHAVES_CONTAGEM_ONU = ("total", "online", "offline", "falha", "sem_energia", "sinal_ruim")
-LIMITE_SINAL_BOM_DBM = -25.5        # iguais aos do agente (agent/src/olt/unm_telnet.py qualidade_sinal)
-LIMITE_SINAL_CRITICO_DBM = -27.0
-LIMITE_ONUS_POR_OLT = 2048          # lista por OLT; as com problema vêm primeiro, então o corte nunca as esconde
-ESTADOS_ONU = ("ONLINE", "OFFLINE", "FALHA", "SEM_ENERGIA")
-
-
-def _qualidade_sinal(dbm: Optional[float]) -> Optional[str]:
-    if dbm is None:
-        return None
-    if dbm > LIMITE_SINAL_BOM_DBM:
-        return "bom"
-    if dbm > LIMITE_SINAL_CRITICO_DBM:
-        return "atencao"
-    return "ruim"
-
-
-def _onus_publicas(raw: Any) -> tuple:
-    """(qualidade, onus) de uma OLT. Só posição, nome, estado e sinal: sem serial, MAC, IP nem tipo.
-    O sinal é o lido na OLT (UNM2000) ou na ONU (VSOL/Huawei), o mesmo que o agente usa para "sinal ruim"."""
-    qualidade = {"bom": 0, "atencao": 0, "ruim": 0, "sem_leitura": 0}
-    onus = []
-    for o in raw if isinstance(raw, list) else []:
-        if not isinstance(o, dict):
-            continue
-        estado = o.get("estado") if o.get("estado") in ESTADOS_ONU else "DESCONHECIDO"
-        sinal = _num(o.get("sinal_olt_dbm"))
-        if sinal is None:
-            sinal = _num(o.get("sinal_onu_dbm"))
-        q = _qualidade_sinal(sinal) if estado == "ONLINE" else None
-        if estado == "ONLINE":
-            qualidade[q or "sem_leitura"] += 1
-        if estado in ("OFFLINE", "FALHA", "SEM_ENERGIA") or q == "ruim":
-            nivel = "critico"
-        elif estado == "DESCONHECIDO" or q == "atencao":
-            nivel = "atencao"
-        else:
-            nivel = "ok"
-        slot, pon, onu = _inteiro(o.get("slot")), _inteiro(o.get("pon")), _inteiro(o.get("onu"))
-        onus.append({
-            "posicao": f"{slot}/{pon}/{onu}",
-            "slot": slot, "pon": pon, "onu": onu,
-            "nome": _texto(o.get("nome"), 80),
-            "estado": estado,
-            "sinal_dbm": round(sinal, 2) if sinal is not None and estado == "ONLINE" else None,
-            "qualidade": q,
-            "nivel": nivel,
-        })
-    onus.sort(key=lambda x: (ORDEM_NIVEL[x["nivel"]], x["slot"], x["pon"], x["onu"]))
-    return qualidade, onus
-
-
-def _contagem_onus(raw: Any) -> Dict[str, int]:
-    raw = raw if isinstance(raw, dict) else {}
-    return {k: _inteiro(raw.get(k)) for k in CHAVES_CONTAGEM_ONU}
-
-
-def olt_publico(raw: Any, nome_padrao: str, onus: str = "nenhuma") -> List[Dict[str, Any]]:
-    """Uma entrada por OLT: contagens, qualidade do sinal e, conforme `onus` ("nenhuma", "problema" ou
-    "todas"), a lista de ONUs com posição, nome, estado e sinal (nunca serial, MAC nem IP)."""
-    if not isinstance(raw, dict):
-        return []
-    olts = []
-    for o in (raw.get("olts") or [])[:32]:
-        if not isinstance(o, dict):
-            continue
-        falha = bool(o.get("erro"))
-        totais = _contagem_onus(o.get("totais"))
-        fora = totais["offline"] + totais["falha"] + totais["sem_energia"]
-        pct = round(fora * 100 / totais["total"], 1) if totais["total"] else 0.0
-        pons = []
-        for p in o.get("por_pon") or []:
-            if not isinstance(p, dict):
-                continue
-            c = _contagem_onus(p)
-            if c["offline"] + c["falha"] + c["sem_energia"] + c["sinal_ruim"] == 0:
-                continue
-            pons.append({"slot": _inteiro(p.get("slot")), "pon": _inteiro(p.get("pon")), **c})
-        pons.sort(key=lambda p: (-(p["offline"] + p["falha"] + p["sem_energia"]), -p["sinal_ruim"], p["slot"], p["pon"]))
-        qualidade, lista = _onus_publicas(o.get("onus"))
-        if onus == "problema":
-            lista = [x for x in lista if x["nivel"] != "ok"]
-        elif onus != "todas":
-            lista = []
-        if falha or pct > LIMIAR_OLT_FORA_PCT:
-            nivel = "critico"
-        elif fora or totais["sinal_ruim"]:
-            nivel = "atencao"
-        else:
-            nivel = "ok"
-        olts.append({
-            "nome": _texto(o.get("nome"), 120) or nome_padrao,
-            "fabricante": _texto(o.get("fabricante"), 30),
-            "modelo": _texto(o.get("modelo"), 60),
-            "falha_leitura": falha,
-            "temperatura": _num(o.get("temperatura")),
-            "totais": totais,
-            "percentual_fora": pct,
-            "pons": pons[:64],
-            "pons_com_problema": len(pons),
-            "qualidade": qualidade,
-            "onus": lista[:LIMITE_ONUS_POR_OLT],
-            "onus_total_lista": len(lista),
-            "nivel": nivel,
-        })
-    olts.sort(key=lambda x: (ORDEM_NIVEL[x["nivel"]], x["nome"].lower()))
-    return olts
-
-
 class ConfigStatusOlt(BaseModel):
     model_config = {"extra": "forbid"}
     equipamentos: List[UUID] = Field(default_factory=list, max_length=200)
@@ -1135,28 +595,32 @@ class ConfigStatusOlt(BaseModel):
     mostrar_todas_onus: bool = True      # lista de todas as ONUs com nome e sinal (aberta por um botão no widget)
 
 
-def construir_status_olt(ctx: ContextoDados, config: ConfigStatusOlt) -> Dict[str, Any]:
+def _licenca_publica(config_extra: Any) -> Optional[Dict[str, Any]]:
+    """Fim e dias restantes da licença da UNM2000, com o nível (vencida = crítico)."""
     from services.licenca_unm import licenca_da_config
 
+    lic = licenca_da_config(config_extra)
+    if not lic:
+        return None
+    dias = lic["dias_restantes"]
+    return {
+        "fim": lic["fim"],
+        "dias_restantes": dias,
+        "nivel": "critico" if dias < 0 else "atencao" if dias <= LIMIAR_LICENCA_ATENCAO_DIAS else "ok",
+    }
+
+
+def construir_status_olt(ctx: ContextoDados, config: ConfigStatusOlt) -> Dict[str, Any]:
+    modo = "todas" if config.mostrar_todas_onus else "problema" if config.mostrar_onus_problema else "nenhuma"
     total = {k: 0 for k in CHAVES_CONTAGEM_ONU}
     itens = []
     for m, e in equipamentos_do_tipo(ctx, "OLT", config.equipamentos):
-        modo = "todas" if config.mostrar_todas_onus else "problema" if config.mostrar_onus_problema else "nenhuma"
         olts = olt_publico(e.olt_status, e.name, modo)
         if not config.mostrar_pons:
             for o in olts:
                 o["pons"] = []
         atual = _atualidade(ctx, e.olt_status, LIMITE_OLT_DADOS_MIN)
-        licenca = None
-        if config.mostrar_licenca:
-            lic = licenca_da_config(e.config_extra)
-            if lic:
-                dias = lic["dias_restantes"]
-                licenca = {
-                    "fim": lic["fim"],
-                    "dias_restantes": dias,
-                    "nivel": "critico" if dias < 0 else "atencao" if dias <= LIMIAR_LICENCA_ATENCAO_DIAS else "ok",
-                }
+        licenca = _licenca_publica(e.config_extra) if config.mostrar_licenca else None
         niveis = [o["nivel"] for o in olts]
         if licenca:
             niveis.append(licenca["nivel"])
@@ -1186,57 +650,6 @@ def construir_status_olt(ctx: ContextoDados, config: ConfigStatusOlt) -> Dict[st
 
 
 # ─── Centrais de alarme (DEFENSE) ───────────────────────────────────────
-LIMITE_ALARME_DADOS_MIN = 20        # igual a LIMIAR_ALARME_SEM_DADOS_MIN (o agente envia a cada 5 min)
-
-
-def alarme_publico(raw: Any, publico: bool) -> Optional[Dict[str, Any]]:
-    """Centrais e partições. No link público não sai se a partição está armada (diria quando o local está
-    desprotegido): só disparo e desconexão."""
-    if not isinstance(raw, dict):
-        return None
-    centrais = []
-    totais = {"centrais": 0, "desconectadas": 0, "disparos": 0, "particoes": 0, "armadas": 0}
-    for c in (raw.get("alarmes") or [])[:50]:
-        if not isinstance(c, dict):
-            continue
-        conectada = c.get("status") == 1
-        particoes = []
-        disparos = 0
-        for p in (c.get("particoes") or [])[:32]:
-            if not isinstance(p, dict):
-                continue
-            disparada = bool(p.get("disparada"))
-            armada = bool(p.get("armada"))
-            disparos += disparada
-            totais["particoes"] += 1
-            totais["armadas"] += armada
-            item = {"nome": _texto(p.get("nome"), 80) or "Partição", "disparada": disparada}
-            if not publico:
-                item["armada"] = armada
-            particoes.append(item)
-        particoes.sort(key=lambda p: (not p["disparada"], p["nome"].lower()))
-        totais["centrais"] += 1
-        totais["desconectadas"] += not conectada
-        totais["disparos"] += disparos
-        centrais.append({
-            "nome": _texto(c.get("nome"), 120) or "Central de alarme",
-            "modelo": _texto(c.get("modelo"), 40),
-            "conectada": conectada,
-            "disparos": disparos,
-            "nivel": "critico" if disparos else "atencao" if not conectada else "ok",
-            "particoes": particoes,
-        })
-    centrais.sort(key=lambda x: (ORDEM_NIVEL[x["nivel"]], x["nome"].lower()))
-    incendio = [
-        {"nome": _texto(i.get("nome"), 120) or "Central de incêndio", "modelo": _texto(i.get("modelo"), 40)}
-        for i in (raw.get("incendio") or [])[:50]
-        if isinstance(i, dict)
-    ]
-    if publico:
-        totais.pop("armadas")
-    return {"falha_leitura": bool(raw.get("erro")), "totais": totais, "centrais": centrais, "incendio": incendio}
-
-
 class ConfigAlarmesDefense(BaseModel):
     model_config = {"extra": "forbid"}
     equipamentos: List[UUID] = Field(default_factory=list, max_length=200)

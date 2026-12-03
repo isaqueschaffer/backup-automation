@@ -2,7 +2,7 @@
 
 Lê os eventos de `agent_logs` que têm `usuario` preenchido (gravados por `services.agent_logs.registrar_alteracao`),
 sempre limitados às máquinas da conta do contexto (REGRA-010)."""
-from datetime import date, datetime, time, timedelta
+from datetime import date
 from typing import List, Optional
 from uuid import UUID
 
@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session, joinedload
 from auth import Contexto, get_contexto
 from database import get_db
 from models import AgentLog, Machine, Usuario
+from routers._comum import escapar_like, fim_do_dia_brasilia, inicio_do_dia_brasilia
 from schemas import AuditoriaItem, PaginatedAuditoria, UsuarioAuditoriaOpcao
 from services.agent_logs import DIAS_RETENCAO_AUDITORIA
 from services.escopo import filtrar_por_conta
@@ -26,8 +27,27 @@ def _exigir_acesso(ctx: Contexto) -> None:
 
 
 def _consulta_base(db: Session, ctx: Contexto):
+    """Eventos com usuário (alterações pelo painel) das máquinas da conta do contexto."""
     maquinas = filtrar_por_conta(db.query(Machine.id), Machine.conta_id, ctx)
     return db.query(AgentLog).filter(AgentLog.usuario.isnot(None), AgentLog.machine_id.in_(maquinas))
+
+
+def _nomes_dos_usuarios(db: Session, ctx: Contexto, usuarios) -> dict:
+    """E-mail gravado no evento -> nome do usuário da conta (busca pelo e-mail como veio e em minúsculas)."""
+    usuarios = {u for u in usuarios if u}
+    if not usuarios:
+        return {}
+    emails_busca = {u.lower() for u in usuarios} | usuarios
+    encontrados = filtrar_por_conta(
+        db.query(Usuario).filter(Usuario.email.in_(emails_busca)), Usuario.conta_id, ctx).all()
+    mapa = {u.email.lower(): u.nome for u in encontrados}
+    mapa.update({u.email: u.nome for u in encontrados})
+    return mapa
+
+
+def _nome_exibido(usuario: str, mapa: dict) -> str:
+    """Nome do usuário para a tela; sem cadastro, o próprio e-mail ("admin" do login legado = "Administrador")."""
+    return mapa.get(usuario.lower()) or mapa.get(usuario) or ("Administrador" if usuario.lower() == "admin" else usuario)
 
 
 @router.get("", response_model=PaginatedAuditoria)
@@ -54,39 +74,26 @@ def listar_auditoria(
     if usuario:
         consulta = consulta.filter(AgentLog.usuario == usuario)
     if q:
-        escapado = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        consulta = consulta.filter(AgentLog.message.ilike(f"%{escapado}%", escape="\\"))
+        consulta = consulta.filter(AgentLog.message.ilike(f"%{escapar_like(q)}%", escape="\\"))
     # Mesma convenção da lista de backups: o dia vai de 00:00 a 23:59 no horário do Brasil (UTC-3)
     if date_from:
-        consulta = consulta.filter(AgentLog.created_at >= datetime.combine(date_from, time.min) + timedelta(hours=3))
+        consulta = consulta.filter(AgentLog.created_at >= inicio_do_dia_brasilia(date_from))
     if date_to:
-        consulta = consulta.filter(AgentLog.created_at <= datetime.combine(date_to, time.max) + timedelta(hours=3))
+        consulta = consulta.filter(AgentLog.created_at <= fim_do_dia_brasilia(date_to))
 
     total = consulta.count()
     registros = consulta.order_by(AgentLog.created_at.desc()).offset((page - 1) * size).limit(size).all()
 
-    # Mapeia emails para nomes dos usuários da tabela usuarios
-    usuarios_distintos = {r.usuario for r in registros if r.usuario}
-    mapa_nomes: dict = {}
-    if usuarios_distintos:
-        emails_busca = {u.lower() for u in usuarios_distintos} | set(usuarios_distintos)
-        users = filtrar_por_conta(db.query(Usuario).filter(Usuario.email.in_(emails_busca)), Usuario.conta_id, ctx).all()
-        for u in users:
-            mapa_nomes[u.email.lower()] = u.nome
-            mapa_nomes[u.email] = u.nome
-
+    mapa_nomes = _nomes_dos_usuarios(db, ctx, (r.usuario for r in registros))
     itens: List[AuditoriaItem] = []
     for r in registros:
         maquina = r.machine
         cliente = maquina.customer if maquina else None
-        nome_resolvido = mapa_nomes.get(r.usuario.lower() if r.usuario else "") or mapa_nomes.get(r.usuario or "")
-        if not nome_resolvido:
-            nome_resolvido = "Administrador" if (r.usuario or "").lower() == "admin" else (r.usuario or "—")
         itens.append(AuditoriaItem(
             id=r.id,
             created_at=r.created_at,
             usuario=r.usuario,
-            usuario_nome=nome_resolvido,
+            usuario_nome=_nome_exibido(r.usuario or "", mapa_nomes) or "—",
             message=r.message,
             equipamento=r.equipamento,
             machine_id=r.machine_id,
@@ -108,16 +115,7 @@ def listar_usuarios_da_auditoria(db: Session = Depends(get_db), ctx: Contexto = 
     usuarios_raw = [u for (u,) in base.all() if u]
     if not usuarios_raw:
         return []
-    emails_busca = {u.lower() for u in usuarios_raw} | set(usuarios_raw)
-    users = filtrar_por_conta(db.query(Usuario).filter(Usuario.email.in_(emails_busca)), Usuario.conta_id, ctx).all()
-    mapa_nomes = {u.email.lower(): u.nome for u in users}
-    mapa_nomes.update({u.email: u.nome for u in users})
-
-    resultado = []
-    for u in usuarios_raw:
-        nome = mapa_nomes.get(u.lower()) or mapa_nomes.get(u)
-        if not nome:
-            nome = "Administrador" if u.lower() == "admin" else u
-        resultado.append(UsuarioAuditoriaOpcao(usuario=u, nome=nome))
+    mapa_nomes = _nomes_dos_usuarios(db, ctx, usuarios_raw)
+    resultado = [UsuarioAuditoriaOpcao(usuario=u, nome=_nome_exibido(u, mapa_nomes)) for u in usuarios_raw]
     resultado.sort(key=lambda x: x.nome.lower())
     return resultado

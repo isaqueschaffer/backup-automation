@@ -90,7 +90,7 @@ def verificar_vencimentos(db: Session, agora: Optional[datetime] = None) -> int:
 
     for conta in contas:
         try:
-            status, dias = status_da_conta(conta, agora)
+            _, dias = status_da_conta(conta, agora)
             marco = marco_devido(dias, conta.avisos_enviados)
             if marco is None:
                 continue

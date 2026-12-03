@@ -6,11 +6,13 @@ status em `NVR.antena_status`; aqui ficam a validação do cadastro e a mescla d
 (quando a antena caiu, quando foi vista online, último IP). Datas em UTC naive (REGRA-001)."""
 import re
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, List, Optional
+
+from services.datas import FORMATO_STATUS
 
 TOLERANCIA_MAC = 32
 MAX_ANTENAS = 200
-FORMATO_DATA = "%Y-%m-%dT%H:%M:%S"
+FORMATO_DATA = FORMATO_STATUS
 SITUACOES = ("ONLINE", "OFFLINE", "SEM_REGISTRO", "ERRO")
 _RE_IPV4 = re.compile(r"^(?:\d{1,3}\.){3}\d{1,3}$")
 
@@ -83,13 +85,6 @@ def normalizar_config(config: Optional[dict]) -> Optional[dict]:
         })
     saida["antenas"] = antenas
     return saida
-
-
-def _data(texto: Any) -> Optional[datetime]:
-    try:
-        return datetime.strptime(str(texto or ""), FORMATO_DATA)
-    except ValueError:
-        return None
 
 
 def mesclar_status(anterior: Optional[dict], item: dict, agora: datetime) -> dict:

@@ -20,6 +20,8 @@ from services.contas import contagens_por_conta, obter_conta_plataforma_id, resu
 
 router = APIRouter(prefix="/api/v1/conta", tags=["Conta"])
 
+_PAPEIS_DA_CONTA = ("ADMIN", "VISUALIZADOR", "LEITURA")
+
 
 def montar_conta_detalhe(conta: Conta, db: Session, plataforma_id: Optional[UUID]) -> ContaDetalheResponse:
     """Resposta completa da conta (também usada pelas rotas do super admin em contas_admin.py)."""
@@ -92,7 +94,7 @@ def criar_usuario(
     db: Session = Depends(get_db),
 ):
     """Cria um usuário do painel nesta conta."""
-    if body.papel not in ("ADMIN", "VISUALIZADOR", "LEITURA"):
+    if body.papel not in _PAPEIS_DA_CONTA:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Papel inválido.")
 
     email = body.email.strip().lower()
@@ -132,19 +134,19 @@ def atualizar_usuario(
     novo_ativo = body.ativo if body.ativo is not None else usuario.ativo
 
     # Se for mudar papel para VISUALIZADOR/LEITURA ou ativo para False, verifica se resta ao menos um ADMIN ativo
-    if usuario.papel == "ADMIN" and usuario.ativo is True:
-        if novo_papel != "ADMIN" or novo_ativo is not True:
-            admin_ativos_restantes = db.query(Usuario).filter(
-                Usuario.conta_id == ctx.conta_id,
-                Usuario.papel == "ADMIN",
-                Usuario.ativo == True,
-                Usuario.id != usuario.id,
-            ).count()
-            if admin_ativos_restantes == 0:
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail="A conta precisa de pelo menos um administrador ativo.",
-                )
+    deixa_de_ser_admin_ativo = novo_papel != "ADMIN" or novo_ativo is not True
+    if usuario.papel == "ADMIN" and usuario.ativo is True and deixa_de_ser_admin_ativo:
+        admin_ativos_restantes = db.query(Usuario).filter(
+            Usuario.conta_id == ctx.conta_id,
+            Usuario.papel == "ADMIN",
+            Usuario.ativo == True,  # noqa: E712
+            Usuario.id != usuario.id,
+        ).count()
+        if admin_ativos_restantes == 0:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="A conta precisa de pelo menos um administrador ativo.",
+            )
 
     mudou_seguranca = False
     if body.senha:
@@ -152,7 +154,7 @@ def atualizar_usuario(
         mudou_seguranca = True
 
     if body.papel is not None and body.papel != usuario.papel:
-        if body.papel not in ("ADMIN", "VISUALIZADOR", "LEITURA"):
+        if body.papel not in _PAPEIS_DA_CONTA:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Papel inválido.")
         usuario.papel = body.papel
         mudou_seguranca = True

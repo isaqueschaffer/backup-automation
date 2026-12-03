@@ -15,7 +15,7 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from auth import Contexto
-from models import NVR, Machine
+from models import NVR
 from routers.machines import check_machine_online
 from services import teste_conexao
 from services.consultas import _maquinas, resolver_cliente

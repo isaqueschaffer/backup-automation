@@ -146,6 +146,7 @@ def _buscar_cimd(url: str) -> Optional[dict]:
 
 
 def obter_cliente(db: Session, client_id: str) -> Optional[McpOauthCliente]:
+    """Aplicativo registrado; client_id em URL (CIMD) é buscado e atualizado a cada CIMD_CACHE."""
     if not client_id:
         return None
     cliente = db.query(McpOauthCliente).filter(McpOauthCliente.client_id == client_id).first()
@@ -278,12 +279,20 @@ def _validar_pedido(db: Session, campos: dict):
     return cliente, ""
 
 
-def _voltar_com_erro(campos: dict, codigo: str, descricao: str) -> RedirectResponse:
-    q = {"error": codigo, "error_description": descricao}
+def _redirecionar(campos: dict, q: dict, status_code: int) -> RedirectResponse:
+    """Volta ao redirect_uri do aplicativo com os parâmetros (e o state, se veio)."""
     if campos.get("state"):
-        q["state"] = campos["state"]
+        q = {**q, "state": campos["state"]}
     sep = "&" if "?" in campos["redirect_uri"] else "?"
-    return RedirectResponse(f"{campos['redirect_uri']}{sep}{urlencode(q)}", status_code=302)
+    return RedirectResponse(f"{campos['redirect_uri']}{sep}{urlencode(q)}", status_code=status_code)
+
+
+def _voltar_com_erro(campos: dict, codigo: str, descricao: str) -> RedirectResponse:
+    return _redirecionar(campos, {"error": codigo, "error_description": descricao}, 302)
+
+
+def _pagina_erro(erro: str) -> HTMLResponse:
+    return _pagina("Erro - Trilan Backups", f"<h1>Não foi possível conectar</h1><p>{html.escape(erro)}</p>", 400)
 
 
 @router.get("/oauth/authorize")
@@ -291,7 +300,7 @@ def autorizar_tela(request: Request, db: Session = Depends(get_db)):
     campos = {k: request.query_params.get(k) for k in _CAMPOS}
     cliente, erro = _validar_pedido(db, campos)
     if not cliente:
-        return _pagina("Erro - Trilan Backups", f"<h1>Não foi possível conectar</h1><p>{html.escape(erro)}</p>", 400)
+        return _pagina_erro(erro)
     if request.query_params.get("response_type") != "code":
         return _voltar_com_erro(campos, "unsupported_response_type", "Só response_type=code.")
     if not campos.get("code_challenge") or (campos.get("code_challenge_method") or "S256") != "S256":
@@ -310,8 +319,8 @@ def _autorizar_login(request: Request, db: Session, form) -> HTMLResponse | Redi
     campos = {k: (form.get(k) or None) for k in _CAMPOS}
     cliente, erro = _validar_pedido(db, campos)
     if not cliente:
-        return _pagina("Erro - Trilan Backups", f"<h1>Não foi possível conectar</h1><p>{html.escape(erro)}</p>", 400)
-    if not campos.get("code_challenge"):
+        return _pagina_erro(erro)
+    if not campos.get("code_challenge") or (campos.get("code_challenge_method") or "S256") != "S256":
         return _voltar_com_erro(campos, "invalid_request", "PKCE com S256 é obrigatório.")
 
     email = str(form.get("email") or "").strip().lower()
@@ -335,11 +344,7 @@ def _autorizar_login(request: Request, db: Session, form) -> HTMLResponse | Redi
     # limpeza dos códigos vencidos
     db.query(McpOauthCodigo).filter(McpOauthCodigo.expira_em < datetime.utcnow() - timedelta(days=1)).delete()
     db.commit()
-    q = {"code": codigo}
-    if campos.get("state"):
-        q["state"] = campos["state"]
-    sep = "&" if "?" in campos["redirect_uri"] else "?"
-    return RedirectResponse(f"{campos['redirect_uri']}{sep}{urlencode(q)}", status_code=303)
+    return _redirecionar(campos, {"code": codigo}, 303)
 
 
 # ─── Token ───────────────────────────────────────────────────────────────

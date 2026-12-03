@@ -1,3 +1,5 @@
+"""Dashboard do Cliente aberto por link compartilhado (`X-Dashboard-Token`, REGRA-003): sem login, só o dashboard do
+link; editar exige link com permissão de edição."""
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 
@@ -18,9 +20,22 @@ router = APIRouter(prefix="/api/v1/public/dashboard", tags=["Dashboards"])
 
 
 def _cabecalhos(response: Response) -> None:
+    """Página pública: sem cache, fora dos buscadores e sem Referer (o token não vaza)."""
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Robots-Tag"] = "noindex, nofollow"
     response.headers["Referrer-Policy"] = "no-referrer"
+
+
+def _exigir_edicao(acesso: AcessoDashboard) -> None:
+    """403 se o link não permite edição."""
+    if not acesso.pode_editar:
+        raise HTTPException(status_code=403, detail="Edição não permitida para este link.")
+
+
+def _dados(db: Session, acesso: AcessoDashboard, layout) -> DadosResposta:
+    """Dados dos widgets do layout para o Cliente do link (versão pública)."""
+    dados = montar_dados(db, acesso.dashboard.customer, layout, publico=True)
+    return DadosResposta(gerado_em=dados["gerado_em"], widgets=dados["widgets"])
 
 
 @router.get("", response_model=PublicoResposta)
@@ -33,14 +48,12 @@ def get_public_dashboard(
     _cabecalhos(response)
     dashboard = acesso.dashboard
     layout = layout_do_banco(dashboard)
-    dados = montar_dados(db, dashboard.customer, layout, publico=True)
-
     return PublicoResposta(
         cliente_nome=dashboard.customer.name,
         layout=layout,
         version=dashboard.version,
         pode_editar=acesso.pode_editar,
-        dados=DadosResposta(gerado_em=dados["gerado_em"], widgets=dados["widgets"]),
+        dados=_dados(db, acesso, layout),
     )
 
 
@@ -52,11 +65,7 @@ def get_public_dashboard_data(
 ):
     """Atualiza apenas os dados dos widgets do dashboard público."""
     _cabecalhos(response)
-    dashboard = acesso.dashboard
-    layout = layout_do_banco(dashboard)
-    dados = montar_dados(db, dashboard.customer, layout, publico=True)
-
-    return DadosResposta(gerado_em=dados["gerado_em"], widgets=dados["widgets"])
+    return _dados(db, acesso, layout_do_banco(acesso.dashboard))
 
 
 @router.get("/opcoes", response_model=OpcoesResposta)
@@ -67,9 +76,7 @@ def get_public_dashboard_opcoes(
 ):
     """Lista opções disponíveis para configuração caso o link tenha permissão de edição."""
     _cabecalhos(response)
-    if not acesso.pode_editar:
-        raise HTTPException(status_code=403, detail="Edição não permitida para este link.")
-
+    _exigir_edicao(acesso)
     return listar_opcoes(db, acesso.dashboard.customer)
 
 
@@ -82,12 +89,9 @@ def preview_public_dashboard_layout(
 ):
     """Gera prévia dos dados para layout em edição se o link tiver permissão."""
     _cabecalhos(response)
-    if not acesso.pode_editar:
-        raise HTTPException(status_code=403, detail="Edição não permitida para este link.")
-
+    _exigir_edicao(acesso)
     validar_referencias(db, acesso.dashboard.customer_id, body.layout)
-    dados = montar_dados(db, acesso.dashboard.customer, body.layout, publico=True)
-    return DadosResposta(gerado_em=dados["gerado_em"], widgets=dados["widgets"])
+    return _dados(db, acesso, body.layout)
 
 
 @router.put("/layout", response_model=LayoutSalvoResposta)
@@ -99,9 +103,7 @@ def save_public_dashboard_layout(
 ):
     """Permite salvar o layout quando o link compartilhado foi configurado com permissão de edição."""
     _cabecalhos(response)
-    if not acesso.pode_editar:
-        raise HTTPException(status_code=403, detail="Edição não permitida para este link.")
-
+    _exigir_edicao(acesso)
     dashboard = acesso.dashboard
 
     if body.version != dashboard.version:

@@ -11,12 +11,12 @@ from typing import Optional
 from sqlalchemy.orm import Session, selectinload
 
 from models import ConfiguracaoNotificacao, Conta, Machine, NotificacaoPersonalizada, NVR, Notificacao, Usuario
-from services.email_service import _clean_recipients
 from database import encerrar_transacao
 from services import eventos_sistema
 from services.camera_offline import formatar_offline_ha, opcoes_cameras_sem_fotos, segundos_offline
-from services.datas import para_utc_naive
-from services.email_service import _smtp_config, _smtp_send
+from services.datas import FORMATO_STATUS, para_utc_naive
+from services.datas import ler_data_status as _data_status
+from services.email_service import _clean_recipients, _smtp_config, _smtp_send
 from services.galeria_vms import status_por_camera
 from services.licenca_unm import licenca_da_config
 
@@ -39,6 +39,18 @@ def tipo_ativo(db: Session, conta_id, tipo: str) -> bool:
     """Preferência da conta para esse tipo (ausente no banco = ativo)."""
     cfg = db.query(ConfiguracaoNotificacao).filter_by(conta_id=conta_id, tipo=tipo).first()
     return cfg.ativo if cfg else True
+
+
+def _preferencias(db: Session, tipo: str):
+    """`tipo_ativo` com memória por conta, para os laços que passam por todas as máquinas (1 consulta por conta)."""
+    cache: dict = {}
+
+    def ativo(conta_id) -> bool:
+        if conta_id not in cache:
+            cache[conta_id] = tipo_ativo(db, conta_id, tipo)
+        return cache[conta_id]
+
+    return ativo
 
 
 def _notificacao_aberta(db: Session, conta_id, tipo: str, machine_id=None, nvr_id=None, definicao_id=None, camera_id=None,
@@ -120,6 +132,12 @@ def _origem_equipamento(nvr: NVR) -> str:
     return ""
 
 
+def _sufixo_origem(nvr: NVR) -> str:
+    """' do cliente <Nome>' / ' da máquina <Nome>' para completar títulos e mensagens; vazio sem origem."""
+    origem = _origem_equipamento(nvr)
+    return f" {origem}" if origem else ""
+
+
 def _enviar_email_licenca(db: Session, conta: Conta, nvr: NVR, dias_restantes: int) -> bool:
     origem = _origem_equipamento(nvr)
     sufixo = f" {origem}" if origem else ""
@@ -182,8 +200,7 @@ def verificar_licencas_unm2000(db: Session, hoje: Optional[date] = None) -> int:
                 resolver(db, conta_id, "LICENCA_UNM2000", nvr_id=nvr.id)
                 continue
 
-            origem = _origem_equipamento(nvr)
-            sufixo = f" {origem}" if origem else ""
+            sufixo = _sufixo_origem(nvr)
             if dias < 0:
                 titulo = f"Licença da UNM2000 '{nvr.name}'{sufixo} vencida"
                 mensagem = f"A licença da UNM2000 '{nvr.name}'{sufixo} venceu há {-dias} dia(s) (validade {licenca['fim']})."
@@ -205,9 +222,10 @@ def verificar_licencas_unm2000(db: Session, hoje: Optional[date] = None) -> int:
 def verificar_backups_falhos(db: Session) -> None:
     """Abre/resolve a notificação de backup com falha pelo último status conhecido da Máquina."""
     maquinas = db.query(Machine).filter(Machine.active == True).all()
+    ativo = _preferencias(db, "BACKUP_FALHOU")
     for m in maquinas:
         try:
-            if not tipo_ativo(db, m.conta_id, "BACKUP_FALHOU"):
+            if not ativo(m.conta_id):
                 resolver(db, m.conta_id, "BACKUP_FALHOU", machine_id=m.id)
                 continue
             if m.last_backup_status == "ERROR":
@@ -229,9 +247,10 @@ def verificar_agentes_offline(db: Session, agora: Optional[datetime] = None) -> 
     agora = agora or datetime.utcnow()
     limite = agora - timedelta(minutes=LIMIAR_AGENTE_OFFLINE_MIN)
     maquinas = db.query(Machine).filter(Machine.active == True, Machine.last_seen.isnot(None)).all()
+    ativo = _preferencias(db, "AGENTE_OFFLINE")
     for m in maquinas:
         try:
-            if not tipo_ativo(db, m.conta_id, "AGENTE_OFFLINE"):
+            if not ativo(m.conta_id):
                 resolver(db, m.conta_id, "AGENTE_OFFLINE", machine_id=m.id)
                 continue
             if para_utc_naive(m.last_seen) < limite:  # REGRA-001: last_seen pode voltar do banco com fuso
@@ -276,8 +295,7 @@ def verificar_cameras_offline(db: Session, agora: Optional[datetime] = None) -> 
                 if segundos is None or segundos < limite_s:
                     resolver(db, conta_id, "CAMERA_OFFLINE", nvr_id=nvr.id, camera_id=camera.id)
                     continue
-                origem = _origem_equipamento(nvr)
-                sufixo = f" {origem}" if origem else ""
+                sufixo = _sufixo_origem(nvr)
                 tempo_texto = formatar_offline_ha(segundos, aprox)
                 titulo = f"Câmera '{camera.nome}' offline em '{nvr.name}'{sufixo}"
                 mensagem = f"A câmera '{camera.nome}' do equipamento '{nvr.name}'{sufixo} está offline {tempo_texto}."
@@ -313,8 +331,7 @@ def situacoes_alarme(nvr: NVR) -> Optional[dict]:
     if status.get("erro"):
         return None
     saida = {}
-    origem = _origem_equipamento(nvr)
-    sufixo = f" {origem}" if origem else ""
+    sufixo = _sufixo_origem(nvr)
     for central in status.get("alarmes") or []:
         if not isinstance(central, dict):
             continue
@@ -358,18 +375,14 @@ def verificar_alarmes_equipamento(db: Session, nvr: NVR, agora: Optional[datetim
     ).all()
 
     status = nvr.last_alarm_status or {}
-    try:
-        coletado = datetime.strptime(status.get("atualizado_em") or "", "%Y-%m-%dT%H:%M:%S")
-    except ValueError:
-        coletado = None
+    coletado = _data_status(status.get("atualizado_em"))  # tolerante: valor fora do formato = sem dados
     if nvr.alarmes_notificar and (coletado is None or agora - coletado > timedelta(minutes=LIMIAR_ALARME_SEM_DADOS_MIN)):
         return 0
 
     situacoes = situacoes_alarme(nvr)
     falhou = situacoes is None
     if falhou:
-        origem = _origem_equipamento(nvr)
-        sufixo = f" {origem}" if origem else ""
+        sufixo = _sufixo_origem(nvr)
         situacoes = {"FALHA": (
             f"Falha ao consultar alarmes em '{nvr.name}'{sufixo}",
             f"O agente não conseguiu consultar o painel de alarmes de '{nvr.name}'{sufixo}: {status.get('erro')}",
@@ -477,8 +490,7 @@ def situacoes_antena(nvr: NVR, agora: datetime) -> Optional[dict]:
     if status.get("erro"):
         return None
     saida = {}
-    origem = _origem_equipamento(nvr)
-    sufixo = f" {origem}" if origem else ""
+    sufixo = _sufixo_origem(nvr)
     for a in status.get("antenas") or []:
         if not isinstance(a, dict) or a.get("status") == "ONLINE" or a.get("notificar") is False:
             continue
@@ -493,13 +505,6 @@ def situacoes_antena(nvr: NVR, agora: datetime) -> Optional[dict]:
             f"A antena '{nome}'{onde} do equipamento '{nvr.name}'{sufixo} está offline {tempo}.",
         )
     return saida
-
-
-def _data_status(texto) -> Optional[datetime]:
-    try:
-        return datetime.strptime(str(texto or ""), "%Y-%m-%dT%H:%M:%S")
-    except ValueError:
-        return None
 
 
 def verificar_antenas_equipamento(db: Session, nvr: NVR, agora: Optional[datetime] = None) -> int:
@@ -521,8 +526,7 @@ def verificar_antenas_equipamento(db: Session, nvr: NVR, agora: Optional[datetim
 
     situacoes = situacoes_antena(nvr, agora)
     falhou = situacoes is None
-    origem = _origem_equipamento(nvr)
-    sufixo = f" {origem}" if origem else ""
+    sufixo = _sufixo_origem(nvr)
     if falhou:
         situacoes = {"FALHA": (
             f"Falha ao ler o MikroTik de '{nvr.name}'{sufixo}",
@@ -607,8 +611,7 @@ def _onu_no_problema(categoria: str, onu: dict) -> bool:
 
 def _texto_alerta_olt(categoria: str, nvr: NVR, nome_olt: str, onus: list) -> tuple:
     """(titulo, mensagem) do alerta de uma OLT com as ONUs que estão no problema há mais do limiar."""
-    origem = _origem_equipamento(nvr)
-    sufixo = f" {origem}" if origem else ""
+    sufixo = _sufixo_origem(nvr)
     onde = nome_olt if nome_olt == nvr.name else f"{nome_olt} ({nvr.name})"
     lista = []
     for o in onus[:MAX_ONUS_NA_MENSAGEM]:
@@ -648,7 +651,7 @@ def verificar_olt_equipamento(db: Session, nvr: NVR, agora: Optional[datetime] =
     conta = nvr.machine.conta
     estado_antigo = nvr.olt_alertas or {}
     estado_novo = {"avisadas": {}}
-    agora_txt = agora.strftime("%Y-%m-%dT%H:%M:%S")
+    agora_txt = agora.strftime(FORMATO_STATUS)
     olts = [o for o in status.get("olts") or [] if isinstance(o, dict)]
     enviados = 0
 

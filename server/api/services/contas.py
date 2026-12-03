@@ -9,6 +9,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from models import Conta, ContaRenovacao, Customer, Machine, Plano, Setting, Usuario
+from services.datas import para_utc_naive
 
 logger = logging.getLogger("trilan.contas")
 
@@ -119,39 +120,16 @@ def resumo_da_conta(conta, plataforma_id: Optional[UUID]) -> dict:
 def contagens_por_conta(db: Session) -> dict[UUID, tuple[int, int, int]]:
     """Devolve {conta_id: (total_clientes, total_maquinas, total_usuarios)} para todas as contas."""
     res: dict[UUID, list[int]] = {}
-
-    # Clientes
-    q_cli = (
-        db.query(Customer.conta_id, func.count(Customer.id))
-        .filter(Customer.conta_id.isnot(None))
-        .group_by(Customer.conta_id)
-        .all()
-    )
-    for cid, cnt in q_cli:
-        if cid:
-            res.setdefault(cid, [0, 0, 0])[0] = cnt
-
-    # Máquinas
-    q_mac = (
-        db.query(Machine.conta_id, func.count(Machine.id))
-        .filter(Machine.conta_id.isnot(None))
-        .group_by(Machine.conta_id)
-        .all()
-    )
-    for cid, cnt in q_mac:
-        if cid:
-            res.setdefault(cid, [0, 0, 0])[1] = cnt
-
-    # Usuários
-    q_usr = (
-        db.query(Usuario.conta_id, func.count(Usuario.id))
-        .filter(Usuario.conta_id.isnot(None))
-        .group_by(Usuario.conta_id)
-        .all()
-    )
-    for cid, cnt in q_usr:
-        if cid:
-            res.setdefault(cid, [0, 0, 0])[2] = cnt
+    for posicao, modelo in enumerate((Customer, Machine, Usuario)):
+        linhas = (
+            db.query(modelo.conta_id, func.count(modelo.id))
+            .filter(modelo.conta_id.isnot(None))
+            .group_by(modelo.conta_id)
+            .all()
+        )
+        for cid, cnt in linhas:
+            if cid:
+                res.setdefault(cid, [0, 0, 0])[posicao] = cnt
 
     return {cid: (vals[0], vals[1], vals[2]) for cid, vals in res.items()}
 
@@ -179,9 +157,7 @@ def renovar_conta(db: Session, conta: Conta, plano: Plano, feito_por: Optional[s
 
 def ajustar_validade(db: Session, conta: Conta, nova: datetime, feito_por: Optional[str] = None) -> ContaRenovacao:
     """Ajusta manualmente a validade da conta. Não faz commit."""
-    if nova.tzinfo is not None:
-        from datetime import timezone
-        nova = nova.astimezone(timezone.utc).replace(tzinfo=None)
+    nova = para_utc_naive(nova)
     agora = datetime.utcnow()
     dias = round((nova - (conta.expira_em or agora)).total_seconds() / 86400)
     renovacao = ContaRenovacao(

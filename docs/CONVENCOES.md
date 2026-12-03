@@ -58,7 +58,8 @@ hífen. Datas no nome em `AAAA-MM-DD` (`2026-10-27-sincronizacao-onedrive.md`).
 | Tipo de arquivo | Lugar |
 |---|---|
 | Rota da API | `server/api/routers/<assunto>.py` (lógica de negócio em `services/`, não no router) |
-| Regra de negócio, acesso a disco/SMTP, cálculos | `server/api/services/` |
+| Ajudante HTTP usado por mais de um router (resposta de ZIP, filtro de dia, `escapar_like`, senha decifrada) | `server/api/routers/_comum.py` |
+| Regra de negócio, acesso a disco/SMTP, cálculos | `server/api/services/` (datas: `services/datas.py`) |
 | Teste da API | `server/api/tests/test_<assunto>.py` (preparo comum em `tests/conftest.py`) |
 | Coletor de um equipamento no agente | `agent/src/<tipo>/<marca>/` (ex.: `nvr/hikvision/`) |
 | Código comum do agente | `agent/src/core/` |

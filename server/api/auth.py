@@ -1,3 +1,4 @@
+"""Autenticação: JWT do painel (Contexto do usuário e da conta, REGRA-003/REGRA-010) e API key do agente."""
 import hashlib
 import hmac
 import secrets
@@ -24,6 +25,7 @@ bearer_scheme = HTTPBearer()
 
 
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
+    # datetime com fuso: exceção documentada da REGRA-001 (vai só no JWT, nunca no banco)
     to_encode = data.copy()
     expire = datetime.now(timezone.utc) + (
         expires_delta or timedelta(hours=settings.ACCESS_TOKEN_EXPIRE_HOURS)
@@ -69,26 +71,28 @@ class Contexto:
         return self.papel != "LEITURA"
 
 
+def _nao_autorizado(detail: str = "Invalid or expired token") -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail=detail,
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
 def _decodificar(token: str) -> dict:
     try:
         return jwt.decode(token, settings.SECRET_KEY, algorithms=[ALGORITHM])
     except JWTError:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired token",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+        raise _nao_autorizado()
 
 
 def _montar_contexto(token: str, x_conta_id: Optional[str], db: Session) -> Contexto:
+    """Valida o JWT, recarrega o usuário (inativo ou token_versao diferente = 401) e resolve a conta:
+    super admin usa X-Conta-ID (sem ele, a conta da plataforma); os demais ficam na própria conta."""
     payload = _decodificar(token)
     sub = payload.get("sub")
     if not sub:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired token",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+        raise _nao_autorizado()
 
     if sub == "admin":
         usuario_id = None
@@ -99,19 +103,11 @@ def _montar_contexto(token: str, x_conta_id: Optional[str], db: Session) -> Cont
         try:
             usuario_uuid = UUID(str(sub))
         except (ValueError, AttributeError, TypeError):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid or expired token",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
+            raise _nao_autorizado()
 
         usuario = db.query(Usuario).filter(Usuario.id == usuario_uuid).first()
         if not usuario or not usuario.ativo or payload.get("tv") != usuario.token_versao:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Sessão expirada. Entre novamente.",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
+            raise _nao_autorizado("Sessão expirada. Entre novamente.")
 
         usuario_id = usuario.id
         nome = usuario.nome
@@ -125,16 +121,10 @@ def _montar_contexto(token: str, x_conta_id: Optional[str], db: Session) -> Cont
             try:
                 conta_uuid = UUID(str(x_conta_id).strip())
             except (ValueError, AttributeError, TypeError):
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="Conta não encontrada",
-                )
-            conta = db.query(Conta).filter(Conta.id == conta_uuid).first()
+                conta_uuid = None
+            conta = db.query(Conta).filter(Conta.id == conta_uuid).first() if conta_uuid else None
             if not conta:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="Conta não encontrada",
-                )
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conta não encontrada")
             conta_id = conta.id
         else:
             plataforma_id = obter_conta_plataforma_id(db)
@@ -161,9 +151,9 @@ def _montar_contexto(token: str, x_conta_id: Optional[str], db: Session) -> Cont
             detail="Conta não encontrada",
         )
 
-    somente_leitura = (papel in ("LEITURA", "VISUALIZADOR") or conta_bloqueada(conta))
+    somente_leitura = papel in ("LEITURA", "VISUALIZADOR") or conta_bloqueada(conta)
     maquinas_permitidas = None
-    if papel in ("LEITURA", "VISUALIZADOR") and usuario_id is not None:
+    if papel in ("LEITURA", "VISUALIZADOR"):
         ids = frozenset(m for (m,) in db.query(UsuarioMaquina.machine_id).filter(UsuarioMaquina.usuario_id == usuario_id))
         maquinas_permitidas = ids or None
     return Contexto(
@@ -180,6 +170,7 @@ def _montar_contexto(token: str, x_conta_id: Optional[str], db: Session) -> Cont
 
 
 def _bloquear_escrita(request: Request, ctx: Contexto) -> None:
+    """403 em POST/PUT/PATCH/DELETE para quem está em somente leitura (papel ou conta vencida/suspensa)."""
     if request.method in ("POST", "PUT", "PATCH", "DELETE") and ctx.somente_leitura:
         if ctx.conta and conta_bloqueada(ctx.conta):
             detail = "Conta vencida ou suspensa: o painel está em modo somente leitura. Fale com a Trilan para renovar."
@@ -194,6 +185,7 @@ def get_contexto(
     x_conta_id: Optional[str] = Header(None, alias="X-Conta-ID"),
     db: Session = Depends(get_db),
 ) -> Contexto:
+    """Contexto padrão das rotas do painel (REGRA-010): já barra a escrita de quem é somente leitura."""
     ctx = _montar_contexto(credentials.credentials, x_conta_id, db)
     _bloquear_escrita(request, ctx)
     return ctx
@@ -224,15 +216,18 @@ def get_contexto_teste(
 
 
 def get_contexto_sem_bloqueio(
-    request: Request,
     credentials: HTTPAuthorizationCredentials = Security(bearer_scheme),
     x_conta_id: Optional[str] = Header(None, alias="X-Conta-ID"),
     db: Session = Depends(get_db),
 ) -> Contexto:
+    """Sem barrar o somente leitura: sessão do próprio usuário (/auth/me, renovar, trocar senha) e tokens do MCP.
+    É uma função à parte de `get_contexto_preferencia` de propósito: o catálogo do MCP (mcp_server/ferramentas.py)
+    reconhece as rotas pela identidade da dependência."""
     return _montar_contexto(credentials.credentials, x_conta_id, db)
 
 
 def exigir_super_admin(ctx: Contexto = Depends(get_contexto)) -> Contexto:
+    """Rota só do administrador da plataforma."""
     if not ctx.super_admin:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -242,6 +237,7 @@ def exigir_super_admin(ctx: Contexto = Depends(get_contexto)) -> Contexto:
 
 
 def exigir_admin_conta(ctx: Contexto = Depends(get_contexto)) -> Contexto:
+    """Gestão da conta (usuários etc.): ADMIN da conta ou super admin, com uma conta escolhida."""
     if not ctx.conta_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -294,11 +290,12 @@ API_KEY_HEADER = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 
 def hash_api_key(raw_key: str) -> str:
+    """SHA-256 da API key: só o hash vai para o banco (REGRA-003)."""
     return hashlib.sha256(raw_key.encode()).hexdigest()
 
 
 def generate_api_key() -> tuple[str, str]:
-    """Generate a new API key. Returns (raw_key, hashed_key)."""
+    """Gera uma API key nova: (chave em texto puro, mostrada uma única vez; hash para o banco)."""
     raw = "sk_trilan_" + secrets.token_urlsafe(32)
     return raw, hash_api_key(raw)
 
@@ -320,7 +317,7 @@ def get_current_machine(
     except (ValueError, AttributeError, TypeError):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Client not found")
 
-    machine = db.query(Machine).filter(Machine.id == machine_uuid, Machine.active == True).first()
+    machine = db.query(Machine).filter(Machine.id == machine_uuid, Machine.active == True).first()  # noqa: E712
     if not machine:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Client not found")
 

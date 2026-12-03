@@ -1,11 +1,16 @@
+"""Modelos SQLAlchemy. Nomes de tabela e coluna são os do banco e não mudam (REGRA-002; glossário em
+docs/CONVENCOES.md: Customer = tabela client_groups, Machine = clients, NVR = nvrs). Datas: DateTime sem fuso,
+gravadas com datetime.utcnow (REGRA-001). Coluna ou tabela nova também entra nas migrações do main.py (REGRA-007)."""
 import uuid
 from datetime import datetime
+
 from sqlalchemy import (
-    Column, String, Integer, Boolean, DateTime, Date,
-    BigInteger, Text, JSON, ForeignKey, CheckConstraint, UniqueConstraint, Index
+    JSON, BigInteger, Boolean, CheckConstraint, Column, Date, DateTime, ForeignKey, Index, Integer, String, Text,
+    UniqueConstraint,
 )
-from sqlalchemy.dialects.postgresql import UUID, ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.orm import relationship
+
 from database import Base
 
 
@@ -245,7 +250,8 @@ class Machine(Base):
 
 
 class NVR(Base):
-    """Tabela de equipamentos (NVR, OLT, ONU, PABX). Mantém nome 'nvrs' no BD para compatibilidade."""
+    """Equipamento de qualquer tipo (NVR, DIGIFORT, DEFENSE, HIKCENTRAL, CAMERA, OLT, ONU, PABX, MIKROTIK, ANTENA...;
+    lista em schemas.TIPOS_EQUIPAMENTO). Mantém o nome 'nvrs' no BD para compatibilidade (REGRA-002)."""
     __tablename__ = "nvrs"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -255,7 +261,7 @@ class NVR(Base):
         ForeignKey("clients.id", ondelete="CASCADE"),
         nullable=False
     )
-    tipo = Column(String(20), nullable=False, default="NVR")  # NVR, OLT, ONU, PABX
+    tipo = Column(String(20), nullable=False, default="NVR")  # um de schemas.TIPOS_EQUIPAMENTO
     name = Column(String(255), nullable=False)
     ip = Column(String(255), nullable=False)
     username = Column(String(100), nullable=False)
@@ -327,6 +333,7 @@ class NVRPlanilha(Base):
 
 
 class Backup(Base):
+    """Um backup de uma máquina (relatório do agente + ZIP). Horários calculados pelo servidor (REGRA-005)."""
     __tablename__ = "backups"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -348,6 +355,7 @@ class Backup(Base):
 
 
 class AgentLog(Base):
+    """Eventos da máquina (ping, pedidos, log do agente) e ações do painel (Auditoria). Retenção: REGRA-006."""
     __tablename__ = "agent_logs"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -409,6 +417,7 @@ class HistoricoEvento(Base):
 
 
 class Setting(Base):
+    """Configurações do sistema em chave/valor (SMTP, retenção...)."""
     __tablename__ = "settings"
 
     key = Column(String(100), primary_key=True)
@@ -416,7 +425,7 @@ class Setting(Base):
 
 
 class AgentVersion(Base):
-    """Controla versões do agente Windows para atualização OTA via GitHub Releases."""
+    """Versões do agente (Windows e Linux/Mikrotik) para a atualização OTA pelos GitHub Releases."""
     __tablename__ = "agent_versions"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -506,7 +515,6 @@ class NotificacaoPersonalizada(Base):
     ultimo_disparo_em = Column(DateTime, nullable=True)  # modo RECORRENTE: quando disparou da última vez
     criado_em = Column(DateTime, default=datetime.utcnow, nullable=False)
     atualizado_em = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
-
 
 
 # ─── MCP (IA conectada ao sistema: Claude, ChatGPT, Gemini) ─────────────────

@@ -14,7 +14,8 @@ from sqlalchemy.orm import Session
 from models import NVR, HistoricoEvento, HistoricoLeitura, Machine, Setting
 from services.agenda import ONLINE_LIMITE_S, inicio_do_dia_brasilia_utc
 from services.camera_offline import chave_camera, comunicacao_camera
-from services.datas import para_utc_naive
+from services.datas import FORMATO_STATUS, para_utc_naive
+from services.datas import ler_data_status as _data
 from services.discos_gravador import STATUS_SEM_DISCO
 
 logger = logging.getLogger("trilan.historico")
@@ -25,7 +26,7 @@ DIAS_HORA = 730          # resumo por hora; o resumo por dia e os eventos ficam 
 FALHA_SERVIDOR_S = 300   # sem sinal do próprio servidor por mais que isso = o sistema ficou fora do ar
 CHAVE_INICIO = "historico_inicio"
 CHAVE_SINAL = "historico_sinal_servidor"
-FORMATO_DATA = "%Y-%m-%dT%H:%M:%S"
+FORMATO_DATA = FORMATO_STATUS
 
 _DISCO_GRAVADOR_OK = {"OK", "REPOUSO", "UP", "NORMAL", "ONLINE", "HEALTHY", "GOOD", *STATUS_SEM_DISCO}
 _DISCO_GRAVADOR_INCERTO = {"", "DESCONHECIDO", "UNKNOWN"}
@@ -145,13 +146,6 @@ def sincronizar_estados(db: Session, machine_id: UUID, categoria: str, leituras:
             for evento in eventos:
                 evento.fim = max(agora, evento.inicio)
     db.flush()
-
-
-def _data(texto: Any) -> Optional[datetime]:
-    try:
-        return datetime.strptime(str(texto or ""), FORMATO_DATA)
-    except ValueError:
-        return None
 
 
 def _falha_de_leitura(db: Session, nvr: NVR, erro: Optional[str], agora: datetime) -> None:

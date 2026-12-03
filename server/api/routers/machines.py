@@ -1,7 +1,9 @@
+"""Máquinas (tabela `clients`): computadores ou Mikrotik com o agente. Cadastro, chave de API, pedidos ao agente
+(backup, reinício) e logs. Ver o glossário em docs/CONVENCOES.md."""
 import logging
+from datetime import datetime, timezone
 from typing import List, Optional
 from uuid import UUID
-from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func
@@ -9,10 +11,11 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 
 from auth import generate_api_key, Contexto, get_contexto
 from database import get_db
-from models import Machine, Customer, Backup, AgentLog
+from models import Machine, Backup, AgentLog
+from routers._comum import escapar_like
 from schemas import MachineCreate, MachineUpdate, MachineResponse, MachineWithKey, AgentLogResponse
 from services.agent_logs import EVENTO_DETALHE, registrar_alteracao
-from services.agenda import agenda_do_registro, aplicar_agenda, montar_agenda
+from services.agenda import ONLINE_LIMITE_S, agenda_do_registro, aplicar_agenda, montar_agenda
 from services.crypto_service import encrypt
 from services.escopo import (
     filtrar_maquinas,
@@ -34,17 +37,18 @@ router = APIRouter(prefix="/api/v1/machines", tags=["Máquinas"])
 
 
 def check_machine_online(machine: Machine) -> bool:
+    """Máquina ativa com ping nos últimos ONLINE_LIMITE_S (180) segundos. Compara com fuso explícito (exceção
+    IC-011 à REGRA-001: só leitura, nada é gravado)."""
     if not machine.active or not machine.last_seen:
         return False
-    now = datetime.now(timezone.utc)
     last_seen = machine.last_seen
     if last_seen.tzinfo is None:
         last_seen = last_seen.replace(tzinfo=timezone.utc)
-    diff_seconds = (now - last_seen).total_seconds()
-    return diff_seconds < 180
+    return (datetime.now(timezone.utc) - last_seen).total_seconds() < ONLINE_LIMITE_S
 
 
 def machine_to_response(machine: Machine, schema=MachineResponse):
+    """Máquina no formato da resposta (MachineResponse ou MachineWithKey), com online, nº de equipamentos e Cliente."""
     data = schema.model_validate(machine)
     data.nvr_count = len(machine.equipamentos)
 
@@ -64,6 +68,7 @@ def machine_to_response(machine: Machine, schema=MachineResponse):
 
 
 def _get_machine_or_404(machine_id: UUID, db: Session, ctx: Contexto) -> Machine:
+    """Máquina da conta do contexto (REGRA-010); de outra conta ou inexistente = 404."""
     return obter_maquina(db, ctx, machine_id)
 
 
@@ -345,11 +350,6 @@ def request_agent_restart(
     return {"queued": True}
 
 
-def _escapar_like(texto: str) -> str:
-    """Escapa caracteres especiais do LIKE SQL (\\, %, _)."""
-    return texto.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-
-
 @router.get("/{machine_id}/logs", response_model=List[AgentLogResponse])
 def get_machine_logs(
     machine_id: UUID,
@@ -371,17 +371,14 @@ def get_machine_logs(
         query_logs = query_logs.filter(AgentLog.event_type != EVENTO_DETALHE)
 
     if nivel is not None:
-        partes = [p.strip().upper() for p in nivel.split(",")]
-        partes = [p for p in partes if p]
+        partes = [p for p in (p.strip().upper() for p in nivel.split(",")) if p]
+        if any(p not in ("INFO", "WARNING", "ERROR") for p in partes):
+            raise HTTPException(status_code=422, detail="Nível inválido")
         if partes:
-            validos = {"INFO", "WARNING", "ERROR"}
-            if any(p not in validos for p in partes):
-                raise HTTPException(status_code=422, detail="Nível inválido")
             query_logs = query_logs.filter(AgentLog.nivel.in_(partes))
 
     if q:
-        q_escapado = _escapar_like(q)
-        query_logs = query_logs.filter(AgentLog.message.ilike(f"%{q_escapado}%", escape="\\"))
+        query_logs = query_logs.filter(AgentLog.message.ilike(f"%{escapar_like(q)}%", escape="\\"))
 
     if equipamento is not None:
         query_logs = query_logs.filter(AgentLog.equipamento == equipamento)

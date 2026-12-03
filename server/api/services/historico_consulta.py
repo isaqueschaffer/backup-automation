@@ -12,18 +12,13 @@ from sqlalchemy.orm import Session
 from models import NVR, Backup, HistoricoEvento, HistoricoLeitura, Machine
 from services import historico
 from services.agenda import OFFSET_UTC_PADRAO_MIN, ONLINE_LIMITE_S
-from services.datas import para_utc_naive
+from services.datas import iso_utc_z as _iso, para_utc_naive
 
 PERIODOS = {"24h": 1, "7d": 7, "30d": 30, "90d": 90, "1a": 365}
 MAX_DIAS = 366 * 5
 MAX_BACKUPS_NA_LISTA = 500
 MAX_EVENTOS = 2000
 Intervalo = Tuple[datetime, datetime]
-
-
-def _iso(dt: Optional[datetime]) -> Optional[str]:
-    dt = para_utc_naive(dt)
-    return dt.strftime("%Y-%m-%dT%H:%M:%SZ") if dt else None
 
 
 def _dia_brasilia(dt: datetime) -> str:

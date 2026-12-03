@@ -1,5 +1,7 @@
+"""Manutenção do armazenamento de backups (só o super admin)."""
 from pathlib import Path
 from typing import Any, Dict, Optional, Union
+
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session, joinedload
 
@@ -32,14 +34,7 @@ def reorganizar_armazenamento(
     """Reorganiza o armazenamento de todas as máquinas para a estrutura canônica Cliente > Máquina."""
     machines = db.query(Machine).options(joinedload(Machine.customer)).order_by(Machine.name).all()
 
-    resumo = {
-        "mover": 0,
-        "unir": 0,
-        "ja_ok": 0,
-        "sem_pasta": 0,
-        "ignorado": 0,
-        "erro": 0,
-    }
+    resumo = dict.fromkeys(("mover", "unir", "ja_ok", "sem_pasta", "ignorado", "erro"), 0)
     maquinas_resultado = []
 
     for m in machines:
@@ -50,19 +45,13 @@ def reorganizar_armazenamento(
         else:
             resumo["erro"] += 1
 
-        maquinas_resultado.append(
-            {
-                "maquina": m.name,
-                "cliente": m.customer.name if m.customer else None,
-                "acao": acao,
-                "origem": _to_rel_path(res.get("origem")),
-                "destino": _to_rel_path(res.get("destino")),
-                "conflitos": res.get("conflitos", []),
-            }
-        )
+        maquinas_resultado.append({
+            "maquina": m.name,
+            "cliente": m.customer.name if m.customer else None,
+            "acao": acao,
+            "origem": _to_rel_path(res.get("origem")),
+            "destino": _to_rel_path(res.get("destino")),
+            "conflitos": res.get("conflitos", []),
+        })
 
-    return {
-        "aplicado": aplicar,
-        "resumo": resumo,
-        "maquinas": maquinas_resultado,
-    }
+    return {"aplicado": aplicar, "resumo": resumo, "maquinas": maquinas_resultado}

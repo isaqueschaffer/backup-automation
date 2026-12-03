@@ -1,19 +1,29 @@
-from typing import List, Optional
-from uuid import UUID
-from datetime import date
+"""Histórico de backups (um registro por envio de uma máquina), download dos ZIPs e reenvio do e-mail.
+Os downloads públicos usam o id do backup/rodada como token (links dos e-mails)."""
 import logging
+from datetime import date
+from typing import Optional
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import func, cast, Date
 
 from auth import Contexto, get_contexto
+from config import settings
 from database import get_db
-from services.escopo import filtrar_maquinas, filtrar_por_conta, maquina_permitida
-from models import Backup, Machine
+from models import Backup, CustomerBackupRun, Machine
+from routers._comum import (
+    fim_do_dia_brasilia,
+    inicio_do_dia_brasilia,
+    nome_zip_com_maquina,
+    registrar_resultado_email,
+    responder_zip_da_rodada,
+)
 from schemas import BackupResponse, PaginatedBackups
-from services.storage_service import get_zip_path, pasta_canonica_da_maquina
+from services.email_service import send_backup_report
+from services.escopo import filtrar_maquinas, filtrar_por_conta, maquina_permitida
+from services.storage_service import _sanitize_name, get_zip_path, pasta_canonica_da_maquina
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +31,7 @@ router = APIRouter(prefix="/api/v1/backups", tags=["backups"])
 
 
 def _to_response(b: Backup) -> BackupResponse:
+    """Backup com o nome da máquina e o Cliente atual dela."""
     r = BackupResponse.model_validate(b)
     machine = b.machine
     r.machine_name = machine.name if machine else None
@@ -34,6 +45,33 @@ def _to_response(b: Backup) -> BackupResponse:
 def _with_machine():
     """Carrega máquina e cliente junto com o backup (evita N+1 em _to_response)."""
     return joinedload(Backup.machine).joinedload(Machine.customer)
+
+
+def _backup_visivel_ou_404(db: Session, ctx: Contexto, backup_id: UUID, detail: str) -> Backup:
+    """Backup de uma máquina que o usuário enxerga (conta e máquinas liberadas, REGRA-010); senão 404 com `detail`."""
+    b = db.query(Backup).options(_with_machine()).filter(Backup.id == backup_id).first()
+    if not b or (ctx.conta_id is not None and (not b.machine or b.machine.conta_id != ctx.conta_id)) \
+            or not maquina_permitida(ctx, b.machine_id):
+        raise HTTPException(status_code=404, detail=detail)
+    return b
+
+
+def _data_do_backup(b: Backup) -> str:
+    """Data do backup (dd-mm-aaaa) usada na pasta e no nome do ZIP."""
+    return (b.started_at or b.created_at).strftime("%d-%m-%Y")
+
+
+def _arquivo_zip(b: Backup, date_str: str):
+    """Caminho do ZIP do backup no disco (None se não estiver lá)."""
+    maquina = b.machine
+    return get_zip_path(b.machine_id, maquina.name if maquina else "", b.zip_filename, date_str=date_str,
+                        customer=maquina.customer if maquina else None)
+
+
+def _nome_para_download(b: Backup) -> str:
+    """Nome do ZIP para o download, sempre com o nome da máquina (o backup já tem `zip_filename`)."""
+    clean_machine = _sanitize_name(b.machine.name) if b.machine else "maquina"
+    return nome_zip_com_maquina(clean_machine, b.zip_filename)
 
 
 @router.get("", response_model=PaginatedBackups)
@@ -57,22 +95,15 @@ def list_backups(
     if customer_id:
         # Backups das máquinas que pertencem hoje ao Cliente
         q = q.filter(Backup.machine_id.in_(
-            db.query(Machine.id).filter(Machine.customer_id == customer_id)
+            filtrar_por_conta(db.query(Machine.id).filter(Machine.customer_id == customer_id), Machine.conta_id, ctx)
         ))
     if status_filter:
         q = q.filter(Backup.status == status_filter.upper())
+    # O dia vai de 00:00 a 23:59 no horário de Brasília (UTC-3)
     if date_from:
-        from datetime import datetime, time, timedelta
-        # Considera fuso do Brasil (UTC-3)
-        # O início do dia no Brasil (00:00:00) equivale a 03:00:00 do mesmo dia em UTC
-        start_utc = datetime.combine(date_from, time.min) + timedelta(hours=3)
-        q = q.filter(Backup.started_at >= start_utc)
-    
+        q = q.filter(Backup.started_at >= inicio_do_dia_brasilia(date_from))
     if date_to:
-        from datetime import datetime, time, timedelta
-        # O fim do dia no Brasil (23:59:59) equivale a 02:59:59 do dia seguinte em UTC
-        end_utc = datetime.combine(date_to, time.max) + timedelta(hours=3)
-        q = q.filter(Backup.started_at <= end_utc)
+        q = q.filter(Backup.started_at <= fim_do_dia_brasilia(date_to))
 
     if ctx.conta_id is not None:
         q = q.filter(Backup.machine_id.in_(filtrar_por_conta(db.query(Machine.id), Machine.conta_id, ctx)))
@@ -93,11 +124,7 @@ def list_backups(
 @router.get("/{backup_id}", response_model=BackupResponse)
 def get_backup(backup_id: UUID, db: Session = Depends(get_db), ctx: Contexto = Depends(get_contexto)):
     """Detalhes de um backup: resultado de cada equipamento e mensagens de erro."""
-    b = db.query(Backup).options(_with_machine()).filter(Backup.id == backup_id).first()
-    if not b or (ctx.conta_id is not None and (not b.machine or b.machine.conta_id != ctx.conta_id)) \
-            or not maquina_permitida(ctx, b.machine_id):
-        raise HTTPException(status_code=404, detail="Backup not found")
-    return _to_response(b)
+    return _to_response(_backup_visivel_ou_404(db, ctx, backup_id, "Backup not found"))
 
 
 @router.get("/{backup_id}/download")
@@ -111,17 +138,11 @@ def download_backup_zip(
     Entrega o arquivo original gravado em disco com a senha individual da máquina e o nome da máquina.
     As senhas de máquina e cliente nunca se misturam.
     """
-    from services.storage_service import _sanitize_name
-
-    b = db.query(Backup).options(_with_machine()).filter(Backup.id == backup_id).first()
-    if not b or (ctx.conta_id is not None and (not b.machine or b.machine.conta_id != ctx.conta_id)) \
-            or not maquina_permitida(ctx, b.machine_id):
-        raise HTTPException(status_code=404, detail="Backup not found")
+    b = _backup_visivel_ou_404(db, ctx, backup_id, "Backup not found")
     if not b.zip_filename:
         raise HTTPException(status_code=404, detail="ZIP nao disponivel para este backup")
 
-    date_str = (b.started_at or b.created_at).strftime("%d-%m-%Y")
-    path = get_zip_path(b.machine_id, b.machine.name, b.zip_filename, date_str=date_str, customer=b.machine.customer)
+    path = _arquivo_zip(b, _data_do_backup(b))
     if not path:
         search_base = pasta_canonica_da_maquina(b.machine_id, b.machine.name, b.machine.customer)
         logger.error(
@@ -133,49 +154,23 @@ def download_backup_zip(
             detail=f"Arquivo ZIP '{b.zip_filename}' nao encontrado no servidor."
         )
 
-    # Garante que o nome do arquivo para download contenha o nome da máquina
-    clean_machine = _sanitize_name(b.machine.name) if b.machine else "maquina"
-    filename = b.zip_filename
-    if filename:
-        if clean_machine.lower() not in filename.lower():
-            if filename.startswith("backup_"):
-                filename = f"backup_{clean_machine}_{filename[7:]}"
-            else:
-                filename = f"backup_{clean_machine}_{filename}"
-    else:
-        filename = f"backup_{clean_machine}_{date_str}.zip"
-
-    return FileResponse(path=str(path), filename=filename, media_type="application/zip")
+    return FileResponse(path=str(path), filename=_nome_para_download(b), media_type="application/zip")
 
 
 @router.get("/public-download/{backup_id}")
 def public_download_backup_zip(backup_id: UUID, db: Session = Depends(get_db)):
     """Public endpoint for downloading a backup ZIP using the backup ID as token."""
-    from services.storage_service import _sanitize_name
-
     b = db.query(Backup).options(_with_machine()).filter(Backup.id == backup_id).first()
     if not b:
         raise HTTPException(status_code=404, detail="Backup not found")
     if not b.zip_filename:
         raise HTTPException(status_code=404, detail="ZIP nao disponivel para este backup")
 
-    date_str = (b.started_at or b.created_at).strftime("%d-%m-%Y")
-    path = get_zip_path(b.machine_id, b.machine.name, b.zip_filename, date_str=date_str, customer=b.machine.customer)
+    path = _arquivo_zip(b, _data_do_backup(b))
     if not path:
         raise HTTPException(status_code=404, detail="Arquivo ZIP nao encontrado no servidor.")
 
-    clean_machine = _sanitize_name(b.machine.name) if b.machine else "maquina"
-    filename = b.zip_filename
-    if filename:
-        if clean_machine.lower() not in filename.lower():
-            if filename.startswith("backup_"):
-                filename = f"backup_{clean_machine}_{filename[7:]}"
-            else:
-                filename = f"backup_{clean_machine}_{filename}"
-    else:
-        filename = f"backup_{clean_machine}_{date_str}.zip"
-
-    return FileResponse(path=str(path), filename=filename, media_type="application/zip")
+    return FileResponse(path=str(path), filename=_nome_para_download(b), media_type="application/zip")
 
 
 @router.get("/public-run-download/{run_id}")
@@ -185,39 +180,10 @@ def public_download_run_zip(run_id: UUID, db: Session = Depends(get_db)):
     Se o cliente tiver senha configurada, gera ZIP com senha (desencriptando os ZIPs das máquinas).
     Caso contrário, retorna o ZIP sem senha com os ZIPs das máquinas como estão.
     """
-    from models import CustomerBackupRun
-    from services.backup_runs import build_run_zip, build_client_zip_with_password, iter_file, run_zip_filename
-    from services.crypto_service import decrypt as crypto_decrypt
-
     run = db.query(CustomerBackupRun).filter(CustomerBackupRun.id == run_id).first()
     if not run:
         raise HTTPException(status_code=404, detail="Rodada não encontrada")
-
-    # Se o cliente tem senha, gera ZIP do cliente com senha (desencriptando os ZIPs das máquinas)
-    customer = run.customer
-    if customer and customer.zip_password:
-        try:
-            client_password = crypto_decrypt(customer.zip_password)
-        except Exception:
-            raise HTTPException(status_code=500, detail="Erro ao recuperar a senha do cliente.")
-        f = build_client_zip_with_password(db, run, client_password)
-        if f is None:
-            raise HTTPException(status_code=404, detail="Nenhum ZIP disponível nesta rodada")
-        return StreamingResponse(
-            iter_file(f),
-            media_type="application/zip",
-            headers={"Content-Disposition": f'attachment; filename="{run_zip_filename(run)}"'},
-        )
-
-    # Sem senha: retorna ZIP tradicional (com os ZIPs das máquinas dentro)
-    f = build_run_zip(db, run)
-    if f is None:
-        raise HTTPException(status_code=404, detail="Nenhum ZIP disponível nesta rodada")
-    return StreamingResponse(
-        iter_file(f),
-        media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{run_zip_filename(run)}"'},
-    )
+    return responder_zip_da_rodada(db, run)
 
 
 @router.post("/{backup_id}/resend-email")
@@ -228,27 +194,17 @@ def resend_backup_email(
     ctx: Contexto = Depends(get_contexto),
 ):
     """Reenvia o relatório de e-mail de um backup já existente."""
-    b = db.query(Backup).options(_with_machine()).filter(Backup.id == backup_id).first()
-    if not b or (ctx.conta_id is not None and (not b.machine or b.machine.conta_id != ctx.conta_id)) \
-            or not maquina_permitida(ctx, b.machine_id):
-        raise HTTPException(status_code=404, detail="Backup não encontrado")
+    b = _backup_visivel_ou_404(db, ctx, backup_id, "Backup não encontrado")
     if not b.machine:
         raise HTTPException(status_code=400, detail="Máquina associada ao backup não encontrada")
 
-    date_str = (b.started_at or b.created_at).strftime("%d-%m-%Y")
-    zip_path = None
-    if b.zip_filename:
-        zip_path = get_zip_path(b.machine_id, b.machine.name, b.zip_filename, date_str=date_str, customer=b.machine.customer)
+    date_str = _data_do_backup(b)
+    zip_path = _arquivo_zip(b, date_str) if b.zip_filename else None
 
-    from services.email_service import send_backup_report
-    from config import settings
-    from models import AgentLog
-
-    nvr_results = b.nvr_results or []
     email_sent = send_backup_report(
         machine_name=b.machine.name,
         date_str=date_str,
-        nvr_results=nvr_results,
+        nvr_results=b.nvr_results or [],
         recipients=b.machine.email_to or [],
         db=db,
         zip_path=zip_path,
@@ -259,23 +215,7 @@ def resend_backup_email(
     )
 
     b.email_sent = email_sent or b.email_sent
-
-    if email_sent:
-        recipients_str = ", ".join(b.machine.email_to) if b.machine.email_to else "destinatários configurados"
-        db.add(AgentLog(
-            machine_id=b.machine.id,
-            event_type="email_sent",
-            message=f"Reenvio de e-mail de relatório realizado com sucesso para: {recipients_str}."
-        ))
-    else:
-        recipients_str = ", ".join(b.machine.email_to) if b.machine.email_to else "nenhum destinatário cadastrado"
-        db.add(AgentLog(
-            machine_id=b.machine.id,
-            event_type="email_error",
-            nivel="ERROR",
-            message=f"Falha no reenvio de e-mail de relatório ({recipients_str}). Verifique configurações SMTP e destinatários."
-        ))
-
+    registrar_resultado_email(db, b.machine, email_sent, reenvio=True)
     db.commit()
 
     if not email_sent:

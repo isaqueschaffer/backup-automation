@@ -36,6 +36,34 @@ from services.contas import (
 router = APIRouter(prefix="/api/v1/admin", tags=["Contas"])
 
 
+def _conta_ou_404(db: Session, id: UUID) -> Conta:
+    """Conta pelo id (rotas do super admin: qualquer conta); inexistente = 404."""
+    conta = db.query(Conta).filter(Conta.id == id).first()
+    if not conta:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conta não encontrada.")
+    return conta
+
+
+def _plano_ativo_ou_422(db: Session, plano_id: UUID) -> Plano:
+    """Plano ativo pelo id; inexistente ou inativo = 422."""
+    plano = db.query(Plano).filter(Plano.id == plano_id, Plano.ativo == True).first()  # noqa: E712
+    if not plano:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Plano inválido.")
+    return plano
+
+
+def _recusar_conta_plataforma(conta: Conta, plataforma_id, detail: str) -> None:
+    """409 com `detail` se for a conta da plataforma (sem validade e sem suspensão)."""
+    if conta.id == plataforma_id:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
+
+
+def _email_livre(db: Session, email: str) -> None:
+    """409 se o e-mail já for de algum usuário (de qualquer conta)."""
+    if db.query(Usuario.id).filter(Usuario.email == email).first():
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="E-mail já cadastrado.")
+
+
 # ─── Planos ───────────────────────────────────────────────────────────────────
 
 @router.get("/planos", response_model=List[PlanoResponse])
@@ -119,21 +147,19 @@ def listar_contas(
     for c in contas:
         resumo = resumo_da_conta(c, plataforma_id)
         cli, mac, usr = contagens.get(c.id, (0, 0, 0))
-        resultado.append(
-            ContaResponse(
-                **resumo,
-                documento=c.documento,
-                email_contato=c.email_contato,
-                telefone=c.telefone,
-                observacoes=c.observacoes,
-                plano_id=c.plano_id,
-                ativo=c.ativo,
-                criado_em=c.criado_em,
-                total_clientes=cli,
-                total_maquinas=mac,
-                total_usuarios=usr,
-            )
-        )
+        resultado.append(ContaResponse(
+            **resumo,
+            documento=c.documento,
+            email_contato=c.email_contato,
+            telefone=c.telefone,
+            observacoes=c.observacoes,
+            plano_id=c.plano_id,
+            ativo=c.ativo,
+            criado_em=c.criado_em,
+            total_clientes=cli,
+            total_maquinas=mac,
+            total_usuarios=usr,
+        ))
     return resultado
 
 
@@ -144,19 +170,9 @@ def criar_conta(
     db: Session = Depends(get_db),
 ):
     """Só administrador da plataforma: cria uma conta."""
-    plano = db.query(Plano).filter(Plano.id == body.plano_id, Plano.ativo == True).first()
-    if not plano:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Plano inválido.",
-        )
-
+    plano = _plano_ativo_ou_422(db, body.plano_id)
     email_admin = body.admin.email.strip().lower()
-    if db.query(Usuario.id).filter(Usuario.email == email_admin).first():
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="E-mail já cadastrado.",
-        )
+    _email_livre(db, email_admin)
 
     conta = Conta(
         nome=body.nome,
@@ -197,12 +213,7 @@ def obter_conta(
     db: Session = Depends(get_db),
 ):
     """Só administrador da plataforma: detalhes de uma conta."""
-    conta = db.query(Conta).filter(Conta.id == id).first()
-    if not conta:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Conta não encontrada.",
-        )
+    conta = _conta_ou_404(db, id)
     plataforma_id = obter_conta_plataforma_id(db)
     return _montar_conta_detalhe(conta, db, plataforma_id)
 
@@ -215,21 +226,12 @@ def atualizar_conta(
     db: Session = Depends(get_db),
 ):
     """Só administrador da plataforma: altera uma conta."""
-    conta = db.query(Conta).filter(Conta.id == id).first()
-    if not conta:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Conta não encontrada.",
-        )
+    conta = _conta_ou_404(db, id)
 
     plataforma_id = obter_conta_plataforma_id(db)
 
     if "expira_em" in body.model_fields_set:
-        if conta.id == plataforma_id:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="A conta da plataforma não tem validade.",
-            )
+        _recusar_conta_plataforma(conta, plataforma_id, "A conta da plataforma não tem validade.")
         if body.expira_em is None:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -263,26 +265,11 @@ def renovar_plano_conta(
     db: Session = Depends(get_db),
 ):
     """Só administrador da plataforma: renova a validade do plano de uma conta."""
-    conta = db.query(Conta).filter(Conta.id == id).first()
-    if not conta:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Conta não encontrada.",
-        )
+    conta = _conta_ou_404(db, id)
 
     plataforma_id = obter_conta_plataforma_id(db)
-    if conta.id == plataforma_id:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="A conta da plataforma não tem validade.",
-        )
-
-    plano = db.query(Plano).filter(Plano.id == body.plano_id, Plano.ativo == True).first()
-    if not plano:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Plano inválido.",
-        )
+    _recusar_conta_plataforma(conta, plataforma_id, "A conta da plataforma não tem validade.")
+    plano = _plano_ativo_ou_422(db, body.plano_id)
 
     renovar_conta(db, conta, plano, feito_por=ctx.feito_por)
     db.commit()
@@ -297,19 +284,10 @@ def suspender_conta(
     db: Session = Depends(get_db),
 ):
     """Só administrador da plataforma: suspende uma conta (ela fica somente leitura)."""
-    conta = db.query(Conta).filter(Conta.id == id).first()
-    if not conta:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Conta não encontrada.",
-        )
+    conta = _conta_ou_404(db, id)
 
     plataforma_id = obter_conta_plataforma_id(db)
-    if conta.id == plataforma_id:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="A conta da plataforma não pode ser suspensa.",
-        )
+    _recusar_conta_plataforma(conta, plataforma_id, "A conta da plataforma não pode ser suspensa.")
 
     conta.ativo = False
     db.commit()
@@ -324,19 +302,10 @@ def reativar_conta(
     db: Session = Depends(get_db),
 ):
     """Só administrador da plataforma: reativa uma conta suspensa."""
-    conta = db.query(Conta).filter(Conta.id == id).first()
-    if not conta:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Conta não encontrada.",
-        )
+    conta = _conta_ou_404(db, id)
 
     plataforma_id = obter_conta_plataforma_id(db)
-    if conta.id == plataforma_id:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="A conta da plataforma não pode ser suspensa.",
-        )
+    _recusar_conta_plataforma(conta, plataforma_id, "A conta da plataforma não pode ser suspensa.")
 
     conta.ativo = True
     db.commit()
@@ -401,11 +370,7 @@ def criar_super_admin(
 ):
     """Só administrador da plataforma: cria um administrador da plataforma."""
     email = body.email.strip().lower()
-    if db.query(Usuario.id).filter(Usuario.email == email).first():
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="E-mail já cadastrado.",
-        )
+    _email_livre(db, email)
 
     usuario = Usuario(
         nome=body.nome,

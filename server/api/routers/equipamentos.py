@@ -1,7 +1,7 @@
 """
-Router de Equipamentos.
-Substitui o antigo router de NVRs, agora suportando múltiplos tipos:
-NVR, OLT, ONU, PABX (e futuros).
+Router de Equipamentos de uma máquina (qualquer tipo de TIPOS_EQUIPAMENTO: NVR, OLT, DIGIFORT, DEFENSE, ANTENA...),
+da Galeria de câmeras, da planilha VMS e dos pedidos ao agente (teste RTSP, "Testar conexão", leitura de câmeras,
+comando de alarme). Substitui o router legado de NVRs (routers/nvrs.py).
 """
 import asyncio
 import copy
@@ -14,8 +14,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session, defer
 
 from auth import Contexto, get_contexto, get_contexto_teste
-from database import get_db
+from database import SessionLocal, get_db
 from models import AgentLog, Machine, NVR, NVRCamera, NVRPlanilha
+from routers._comum import senha_decifrada
 from routers.agent import equipamento_para_agente, mascarar_credenciais, pending_alarme_tasks, pending_rtsp_tasks
 from routers.machines import check_machine_online
 from services import leitura_cameras, teste_conexao
@@ -31,7 +32,7 @@ from services.agenda import agenda_de_dict, agenda_do_equipamento, descrever_age
 from services.antenas import normalizar_config as normalizar_config_antena
 from services.camera_offline import segundos_offline
 from services.contas import maquina_bloqueada
-from services.crypto_service import encrypt, decrypt
+from services.crypto_service import encrypt
 from services.segredos_config import proteger_segredos, validar_acesso_remoto
 from services.escopo import obter_maquina
 from services.licenca_unm import licenca_da_config
@@ -61,12 +62,46 @@ from services.storage_service import (
 logger = logging.getLogger(__name__)
 
 TIPOS_VMS = ("DIGIFORT", "DEFENSE")
+SENHA_CAMERA_PADRAO = "navarro@123"  # senha das câmeras da Galeria cadastradas sem senha
+
+_MSG_RTSP_EM_ANDAMENTO = "Já existe um teste RTSP em andamento para esta máquina. Aguarde a conclusão e tente novamente."
+_MSG_ALARME_EM_ANDAMENTO = "Já existe um comando de alarme em andamento nesta máquina. Aguarde."
+_MSG_PLANILHA_SO_VMS = "Planilha só é suportada para DIGIFORT e DEFENSE."
 
 router = APIRouter(prefix="/api/v1/machines/{machine_id}/equipamentos", tags=["Equipamentos"])
 
 
 def _get_machine_or_404(machine_id: UUID, db: Session, ctx: Contexto) -> Machine:
+    """Máquina da conta do contexto (REGRA-010); de outra conta ou inexistente = 404."""
     return obter_maquina(db, ctx, machine_id)
+
+
+def _obter_equipamento(db: Session, ctx: Contexto, machine_id: UUID, equipamento_id: UUID,
+                       detail: str = "Equipamento não encontrado") -> tuple[Machine, NVR]:
+    """Máquina (validada pela conta) e o equipamento dela; equipamento de outra máquina ou inexistente = 404."""
+    machine = _get_machine_or_404(machine_id, db, ctx)
+    eq = db.query(NVR).filter(NVR.id == equipamento_id, NVR.machine_id == machine_id).first()
+    if not eq:
+        raise HTTPException(status_code=404, detail=detail)
+    return machine, eq
+
+
+def _eh_vms(eq: NVR) -> bool:
+    """DIGIFORT/DEFENSE: câmeras na Galeria, pareadas com o relatório do agente por nome/IP."""
+    return (eq.tipo or "NVR").upper() in TIPOS_VMS
+
+
+def _exigir_vms(eq: NVR, detail: str) -> None:
+    """400 com `detail` se o equipamento não for DIGIFORT/DEFENSE."""
+    if not _eh_vms(eq):
+        raise HTTPException(status_code=400, detail=detail)
+
+
+def _tipo_valido(tipo: str) -> str:
+    """Tipo em maiúsculas; fora de TIPOS_EQUIPAMENTO = 400."""
+    if tipo.upper() not in TIPOS_EQUIPAMENTO:
+        raise HTTPException(status_code=400, detail=f"Tipo inválido. Tipos suportados: {TIPOS_EQUIPAMENTO}")
+    return tipo.upper()
 
 
 _ROTULOS_CAMPOS = {
@@ -79,6 +114,14 @@ def _agenda_do_corpo(agenda) -> Optional[dict]:
     """Agenda própria vinda do painel, normalizada (o dia que não se aplica à frequência é descartado); None = segue a
     da Máquina/Cliente."""
     return agenda_de_dict(agenda.model_dump()) if agenda is not None else None
+
+
+def _config_antena(config: Optional[dict]) -> Optional[dict]:
+    """Valida o cadastro de um equipamento ANTENA (MACs, porta SSH, prefixos); erro vira 400 com a mensagem do painel."""
+    try:
+        return normalizar_config_antena(config)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 def _campos_alterados(antes: dict, eq: NVR) -> List[str]:
@@ -104,12 +147,7 @@ def list_equipamentos(
     _get_machine_or_404(machine_id, db, ctx)
     q = db.query(NVR).filter(NVR.machine_id == machine_id)
     if tipo:
-        if tipo.upper() not in TIPOS_EQUIPAMENTO:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Tipo inválido. Tipos suportados: {TIPOS_EQUIPAMENTO}",
-            )
-        q = q.filter(NVR.tipo == tipo.upper())
+        q = q.filter(NVR.tipo == _tipo_valido(tipo))
     return q.all()
 
 
@@ -126,13 +164,7 @@ def create_equipamento(
 ):
     """Cadastra um novo equipamento para uma máquina."""
     _get_machine_or_404(machine_id, db, ctx)
-
-    tipo = (body.tipo or "NVR").upper()
-    if tipo not in TIPOS_EQUIPAMENTO:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Tipo inválido. Tipos suportados: {TIPOS_EQUIPAMENTO}",
-        )
+    tipo = _tipo_valido(body.tipo or "NVR")
 
     config_extra = body.config_extra
     erro_acesso = validar_acesso_remoto(config_extra)
@@ -171,10 +203,7 @@ def update_equipamento(
     ctx: Contexto = Depends(get_contexto),
 ):
     """Atualiza um equipamento existente."""
-    _get_machine_or_404(machine_id, db, ctx)
-    eq = db.query(NVR).filter(NVR.id == equipamento_id, NVR.machine_id == machine_id).first()
-    if not eq:
-        raise HTTPException(status_code=404, detail="Equipamento não encontrado")
+    _, eq = _obter_equipamento(db, ctx, machine_id, equipamento_id)
 
     nome_antigo = eq.name
     antes = {c: copy.deepcopy(getattr(eq, c))
@@ -197,12 +226,7 @@ def update_equipamento(
                 value = _config_antena(value)
             eq.config_extra = proteger_segredos(value, eq.config_extra)
         elif field == "tipo" and value:
-            if value.upper() not in TIPOS_EQUIPAMENTO:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Tipo inválido. Tipos suportados: {TIPOS_EQUIPAMENTO}",
-                )
-            eq.tipo = value.upper()
+            eq.tipo = _tipo_valido(value)
         else:
             setattr(eq, field, value)
 
@@ -240,10 +264,7 @@ def delete_equipamento(
     ctx: Contexto = Depends(get_contexto),
 ):
     """Remove um equipamento."""
-    _get_machine_or_404(machine_id, db, ctx)
-    eq = db.query(NVR).filter(NVR.id == equipamento_id, NVR.machine_id == machine_id).first()
-    if not eq:
-        raise HTTPException(status_code=404, detail="Equipamento não encontrado")
+    _, eq = _obter_equipamento(db, ctx, machine_id, equipamento_id)
     registrar_alteracao(db, machine_id, ctx.feito_por, f"removeu o equipamento '{eq.name}' ({eq.tipo}).", eq.name)
     db.delete(eq)
     db.commit()
@@ -258,10 +279,7 @@ def trigger_backup_equipamento(
 ):
     """Pede o backup só deste equipamento, fora da agenda dele (vale no próximo ping do agente). Agentes anteriores à
     1.1.75 não sabem fazer um equipamento só e fazem o backup da máquina inteira."""
-    machine = _get_machine_or_404(machine_id, db, ctx)
-    eq = db.query(NVR).filter(NVR.id == equipamento_id, NVR.machine_id == machine_id).first()
-    if not eq:
-        raise HTTPException(status_code=404, detail="Equipamento não encontrado")
+    machine, eq = _obter_equipamento(db, ctx, machine_id, equipamento_id)
     if not faz_backup(eq):
         raise HTTPException(status_code=400, detail="Este equipamento está inativo ou não tem backup (câmera/antena).")
     if machine.backup_requested and machine.backup_equipamentos is None:
@@ -313,18 +331,9 @@ async def test_equipamento_rtsp(
     # Conferido de novo aqui, sem `await` até a inclusão: dois pedidos simultâneos podem ter passado juntos
     # pela conferência feita na thread.
     if machine_id_str in pending_rtsp_tasks:
-        raise HTTPException(
-            status_code=409,
-            detail="Já existe um teste RTSP em andamento para esta máquina. Aguarde a conclusão e tente novamente.",
-        )
+        raise HTTPException(status_code=409, detail=_MSG_RTSP_EM_ANDAMENTO)
     event = asyncio.Event()
-
-    entry = {
-        "task": task_data,
-        "event": event,
-        "result": None,
-        "sent": False
-    }
+    entry = {"task": task_data, "event": event, "result": None, "sent": False}
     pending_rtsp_tasks[machine_id_str] = entry
     aviso_ping.acordar(machine_id_str)
     try:
@@ -362,11 +371,8 @@ def _preparar_teste_rtsp(db: Session, ctx: Contexto, machine_id: UUID, equipamen
     so_testa = ctx.somente_leitura  # passou por get_contexto_teste sendo somente leitura = VISUALIZADOR
     if so_testa and modo != "ao_vivo":
         raise HTTPException(status_code=403, detail="Seu usuário só pode capturar a imagem ao vivo, sem salvar.")
-    _get_machine_or_404(machine_id, db, ctx)
-    eq = db.query(NVR).filter(NVR.id == equipamento_id, NVR.machine_id == machine_id).first()
-    if not eq:
-        raise HTTPException(status_code=404, detail="Equipamento não encontrado")
-    is_vms = (eq.tipo or "NVR").upper() in TIPOS_VMS
+    _, eq = _obter_equipamento(db, ctx, machine_id, equipamento_id)
+    is_vms = _eh_vms(eq)
     if is_vms and not canal:
         raise HTTPException(status_code=422, detail="Informe o canal da câmera.")
     if modo != "ao_vivo" and not canal:
@@ -375,10 +381,7 @@ def _preparar_teste_rtsp(db: Session, ctx: Contexto, machine_id: UUID, equipamen
     # Só 1 teste RTSP por máquina por vez (o dicionário é indexado pela máquina).
     # LIMITAÇÃO: o estado fica na memória do processo; requer 1 worker uvicorn.
     if machine_id_str in pending_rtsp_tasks:
-        raise HTTPException(
-            status_code=409,
-            detail="Já existe um teste RTSP em andamento para esta máquina. Aguarde a conclusão e tente novamente.",
-        )
+        raise HTTPException(status_code=409, detail=_MSG_RTSP_EM_ANDAMENTO)
 
     cam_db = None
     if is_vms:
@@ -386,7 +389,7 @@ def _preparar_teste_rtsp(db: Session, ctx: Contexto, machine_id: UUID, equipamen
         if not cam_db or not cam_db.ip:
             # Câmera detectada pelo agente e ainda sem IP na Galeria: usa o IP do relatório
             todas = db.query(NVRCamera).filter(NVRCamera.nvr_id == equipamento_id).all()
-            st_cam = next((st for _, st, c, ch in parear_cameras(todas, eq.last_recording_status or [])
+            st_cam = next((st for _, st, _c, ch in parear_cameras(todas, eq.last_recording_status or [])
                            if ch == canal and st is not None), None)
             ip_recup = ip_valido(st_cam.get("ip")) if st_cam else ""
             if ip_recup:
@@ -395,7 +398,7 @@ def _preparar_teste_rtsp(db: Session, ctx: Contexto, machine_id: UUID, equipamen
                     # VISUALIZADOR: usa o IP do relatório só nesta captura, sem cadastrar a câmera
                     cam_db = NVRCamera(nvr_id=equipamento_id, canal=canal, nome=st_cam.get("nome") or f"Canal {canal}",
                                        ip=ip_recup, username=(cam_db.username if cam_db else None) or "admin",
-                                       password=(cam_db.password if cam_db else None) or encrypt("navarro@123"),
+                                       password=(cam_db.password if cam_db else None) or encrypt(SENHA_CAMERA_PADRAO),
                                        modelo=mod_recup, canal_rtsp=cam_db.canal_rtsp if cam_db else None)
                 elif not cam_db:
                     cam_db = NVRCamera(
@@ -404,7 +407,7 @@ def _preparar_teste_rtsp(db: Session, ctx: Contexto, machine_id: UUID, equipamen
                         nome=st_cam.get("nome") or f"Canal {canal}",
                         ip=ip_recup,
                         username="admin",
-                        password=encrypt("navarro@123"),
+                        password=encrypt(SENHA_CAMERA_PADRAO),
                         modelo=mod_recup
                     )
                     db.add(cam_db)
@@ -423,17 +426,13 @@ def _preparar_teste_rtsp(db: Session, ctx: Contexto, machine_id: UUID, equipamen
                 error_message=f"O IP {cam_db.ip} é usado por mais de uma câmera (gravador ou encoder com vários canais). Edite a câmera e informe o canal dela no equipamento.",
             )
 
-        try:
-            cam_password = decrypt(cam_db.password) if cam_db.password else "navarro@123"
-        except Exception:
-            cam_password = cam_db.password or "navarro@123"
         task_data = {
             "equipamento_id": str(eq.id),
             "ip": cam_db.ip.strip(),
             "modelo": cam_db.modelo or "Hikvision",
             "marca": cam_db.modelo or "Hikvision",
             "username": cam_db.username or "admin",
-            "password": cam_password,
+            "password": senha_decifrada(cam_db.password, SENHA_CAMERA_PADRAO),
             "canal": cam_db.canal_rtsp or 1,
             "gravador": bool(cam_db.canal_rtsp),  # canal de DVR/NVR: com modelo ONVIF o canal entra na URL
             "stream_principal": True,
@@ -441,11 +440,6 @@ def _preparar_teste_rtsp(db: Session, ctx: Contexto, machine_id: UUID, equipamen
             "modo": modo,
         }
     else:
-        try:
-            senha_pura = decrypt(eq.password) if eq.password else "navarro@123"
-        except Exception:
-            senha_pura = eq.password or "navarro@123"
-
         marca = (eq.config_extra or {}).get("marca", "") or ""
         if not marca and any(isinstance(st, dict) and st.get("canal_guid") for st in (eq.last_recording_status or [])):
             # NVR sem marca cadastrada: o backup detecta sozinho, mas o teste RTSP precisa saber.
@@ -458,7 +452,7 @@ def _preparar_teste_rtsp(db: Session, ctx: Contexto, machine_id: UUID, equipamen
             "modelo": (eq.config_extra or {}).get("modelo", ""),
             "marca": marca,
             "username": eq.username or "admin",
-            "password": senha_pura,
+            "password": senha_decifrada(eq.password, SENHA_CAMERA_PADRAO),
             "canal": canal,
             "modo": modo,  # agentes < 1.1.6 ignoram e capturam ao vivo
         }
@@ -529,9 +523,9 @@ def _marcar_imagem_noite(db: Session, nvr: NVR, canal: int, info: dict, nome: Op
     """Grava o status da captura da noite do canal em `last_recording_status` (lido pela galeria).
     Em DIGIFORT/DEFENSE o canal é o da Galeria: a entrada do relatório vem do pareamento por nome/IP."""
     relatorio = list(nvr.last_recording_status or [])
-    if (nvr.tipo or "NVR").upper() in TIPOS_VMS:
+    if _eh_vms(nvr):
         cameras_db = db.query(NVRCamera).filter(NVRCamera.nvr_id == nvr.id).all()
-        alvo = next((i for i, st, c, ch in parear_cameras(cameras_db, relatorio) if i is not None and ch == canal), None)
+        alvo = next((i for i, _st, _c, ch in parear_cameras(cameras_db, relatorio) if i is not None and ch == canal), None)
         if alvo is not None:
             relatorio[alvo] = {**relatorio[alvo], "imagem_noite": info}
         elif nome:
@@ -542,7 +536,7 @@ def _marcar_imagem_noite(db: Session, nvr: NVR, canal: int, info: dict, nome: Op
     nvr.last_recording_status = relatorio
 
 
-# ─── Status das OLTs (UNM2000) ─────────────────────────────────────────────
+# ─── Testar conexão, leitura de câmeras e discos do gravador ───────────────
 
 @router.post("/{equipamento_id}/testar-conexao", response_model=ConexaoTesteResponse)
 def testar_conexao(
@@ -554,10 +548,7 @@ def testar_conexao(
     """Pede ao agente da máquina que teste a conexão com o equipamento (alcance do IP, login e leitura; na OLT, já
     lê e envia o status das ONUs). Volta na hora com o `task_id`; o andamento sai em GET .../testar-conexao/{task_id}.
     Pedido repetido com um teste em andamento devolve o mesmo teste."""
-    machine = _get_machine_or_404(machine_id, db, ctx)
-    eq = db.query(NVR).filter(NVR.id == equipamento_id, NVR.machine_id == machine_id).first()
-    if not eq:
-        raise HTTPException(status_code=404, detail="Equipamento não encontrado")
+    machine, eq = _obter_equipamento(db, ctx, machine_id, equipamento_id)
     if not check_machine_online(machine):
         return teste_conexao.falha_imediata(
             str(eq.id), "A máquina está offline: o agente precisa estar em comunicação com o servidor para testar.")
@@ -594,10 +585,7 @@ def ler_cameras(
     """Pede ao agente que leia agora as câmeras e as gravações de um NVR, Digifort ou Defense, sem backup. A lista de
     câmeras chega em segundos e a verificação dos 15 dias depois; o andamento sai em GET .../ler-cameras.
     Pedido repetido com uma leitura em andamento devolve a mesma leitura."""
-    machine = _get_machine_or_404(machine_id, db, ctx)
-    eq = db.query(NVR).filter(NVR.id == equipamento_id, NVR.machine_id == machine_id).first()
-    if not eq:
-        raise HTTPException(status_code=404, detail="Equipamento não encontrado")
+    machine, eq = _obter_equipamento(db, ctx, machine_id, equipamento_id)
     if (eq.tipo or "NVR").upper() not in leitura_cameras.TIPOS_COM_LEITURA:
         raise HTTPException(status_code=400, detail="Este tipo de equipamento não tem câmeras para ler.")
     if not eq.active:
@@ -636,10 +624,7 @@ def marcar_disco_vazio(
     ctx: Contexto = Depends(get_contexto),
 ):
     """Marca como vazia, de propósito, uma posição de HD do gravador que aparece como "disco sumiu"."""
-    _get_machine_or_404(machine_id, db, ctx)
-    eq = db.query(NVR).filter(NVR.id == equipamento_id, NVR.machine_id == machine_id).first()
-    if not eq:
-        raise HTTPException(status_code=404, detail="Equipamento não encontrado")
+    _, eq = _obter_equipamento(db, ctx, machine_id, equipamento_id)
     telemetria = discos_gravador.marcar_posicao_vazia(eq.last_telemetry_status, body.device)
     if telemetria is None:
         raise HTTPException(status_code=400, detail="Esta posição não está sem disco: atualize a tela e confira.")
@@ -653,13 +638,7 @@ def marcar_disco_vazio(
     return eq
 
 
-def _config_antena(config: Optional[dict]) -> Optional[dict]:
-    """Valida o cadastro de um equipamento ANTENA (MACs, porta SSH, prefixos); erro vira 400 com a mensagem do painel."""
-    try:
-        return normalizar_config_antena(config)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
+# ─── Status guardado: antenas e OLTs (UNM2000) ─────────────────────────────
 
 @router.get("/{id}/antena-status")
 def get_antena_status(
@@ -669,10 +648,7 @@ def get_antena_status(
     ctx: Contexto = Depends(get_contexto),
 ):
     """Último status das antenas de um equipamento ANTENA (lido pelo agente no MikroTik). Vazio se ainda não chegou."""
-    _get_machine_or_404(machine_id, db, ctx)
-    nvr = db.query(NVR).filter(NVR.id == id, NVR.machine_id == machine_id).first()
-    if not nvr:
-        raise HTTPException(status_code=404, detail="Equipamento não encontrado")
+    _, nvr = _obter_equipamento(db, ctx, machine_id, id)
     if (nvr.tipo or "").upper() != "ANTENA":
         raise HTTPException(status_code=400, detail="Este equipamento não é do tipo ANTENA.")
     return nvr.antena_status or {"atualizado_em": None, "erro": None, "mikrotik": {}, "antenas": [], "descobertas": []}
@@ -687,10 +663,7 @@ def get_olt_status(
 ):
     """Último status GUARDADO das OLTs/ONUs (o agente manda a cada 30 s a 5 min). Para o status de agora, use
     GET /api/v1/consultas/onus (consultar_onus), que pede a leitura da OLT na hora. Vazio se ainda não chegou."""
-    _get_machine_or_404(machine_id, db, ctx)
-    nvr = db.query(NVR).filter(NVR.id == id, NVR.machine_id == machine_id).first()
-    if not nvr:
-        raise HTTPException(status_code=404, detail="Equipamento não encontrado")
+    _, nvr = _obter_equipamento(db, ctx, machine_id, id)
     status_olt = nvr.olt_status or {"atualizado_em": None, "olts": []}
     return {**status_olt, "licenca": licenca_da_config(nvr.config_extra)}
 
@@ -705,10 +678,7 @@ def get_alarmes_status(
     ctx: Contexto = Depends(get_contexto),
 ):
     """Último status das centrais de alarme de um DEFENSE, enviado pelo agente. Vazio se ainda não chegou."""
-    _get_machine_or_404(machine_id, db, ctx)
-    nvr = db.query(NVR).filter(NVR.id == id, NVR.machine_id == machine_id).first()
-    if not nvr:
-        raise HTTPException(status_code=404, detail="Equipamento não encontrado")
+    _, nvr = _obter_equipamento(db, ctx, machine_id, id)
     return nvr.last_alarm_status or {"atualizado_em": None, "ip": None, "erro": None, "alarmes": [], "incendio": []}
 
 
@@ -716,8 +686,8 @@ ESPERA_COMANDO_ALARME_S = 75.0  # ping a cada 15s + login + comando no painel (o
 
 
 def _registrar_comando_alarme(machine_id: UUID, nvr_nome: str, mensagem: str, nivel: str, usuario: Optional[str] = None) -> None:
-    """`usuario` só no pedido (quem clicou): é o que faz o comando aparecer na tela de Auditoria."""
-    from database import SessionLocal
+    """Grava o pedido ou o resultado do comando nos logs da máquina, em sessão própria (a da rota já foi liberada).
+    `usuario` só no pedido (quem clicou): é o que faz o comando aparecer na tela de Auditoria."""
     with SessionLocal() as sessao:
         sessao.add(AgentLog(machine_id=machine_id, event_type="alarme_comando", message=mensagem, nivel=nivel,
                             equipamento=nvr_nome, usuario=usuario))
@@ -745,7 +715,7 @@ async def comandar_central_alarme(
 
     # Conferido de novo aqui, sem `await` até a inclusão: dois pedidos simultâneos podem ter passado juntos pela thread
     if machine_id_str in pending_alarme_tasks:
-        raise HTTPException(status_code=409, detail="Já existe um comando de alarme em andamento nesta máquina. Aguarde.")
+        raise HTTPException(status_code=409, detail=_MSG_ALARME_EM_ANDAMENTO)
     entry = {"task": task, "event": asyncio.Event(), "result": None, "sent": False}
     pending_alarme_tasks[machine_id_str] = entry
     aviso_ping.acordar(machine_id_str)
@@ -782,9 +752,8 @@ def _preparar_comando_alarme(db: Session, ctx: Contexto, machine_id: UUID, id: U
                              machine_id_str: str):
     """Parte síncrona do comando de alarme (roda em thread): validações e montagem da tarefa do agente.
     Devolve (task, nome_do_equipamento, nome_da_central, acao_texto)."""
-    machine = _get_machine_or_404(machine_id, db, ctx)
-    nvr = db.query(NVR).filter(NVR.id == id, NVR.machine_id == machine_id).first()
-    if not nvr or (nvr.tipo or "").upper() != "DEFENSE":
+    machine, nvr = _obter_equipamento(db, ctx, machine_id, id)
+    if (nvr.tipo or "").upper() != "DEFENSE":
         raise HTTPException(status_code=404, detail="Equipamento não encontrado")
     central = next((c for c in (nvr.last_alarm_status or {}).get("alarmes") or []
                     if isinstance(c, dict) and str(c.get("id")) == body.central_id), None)
@@ -794,12 +763,8 @@ def _preparar_comando_alarme(db: Session, ctx: Contexto, machine_id: UUID, id: U
         raise HTTPException(status_code=409, detail="O agente desta máquina está offline: o comando não pode ser entregue.")
 
     if machine_id_str in pending_alarme_tasks:
-        raise HTTPException(status_code=409, detail="Já existe um comando de alarme em andamento nesta máquina. Aguarde.")
+        raise HTTPException(status_code=409, detail=_MSG_ALARME_EM_ANDAMENTO)
 
-    try:
-        senha = decrypt(nvr.password) if nvr.password else ""
-    except Exception:
-        senha = nvr.password or ""
     try:
         porta = int((nvr.config_extra or {}).get("porta_alarme") or 3001)
     except (TypeError, ValueError):
@@ -808,13 +773,24 @@ def _preparar_comando_alarme(db: Session, ctx: Contexto, machine_id: UUID, id: U
     nome_central = central.get("nome") or body.central_id
     task = {
         "equipamento_id": str(nvr.id), "equipamento": nvr.name, "ip": nvr.ip.strip(), "porta": porta,
-        "username": nvr.username or "system", "password": senha,
+        "username": nvr.username or "system", "password": senha_decifrada(nvr.password, ""),
         "central_id": body.central_id, "acao": body.acao,
     }
     return task, nvr.name, nome_central, acao_texto
 
 
-# ─── NVR Cameras Gallery ───────────────────────────────────────────────────
+# ─── Galeria de câmeras ────────────────────────────────────────────────────
+
+def _preencher_captura(obj: dict, st: Optional[dict]) -> None:
+    """Status da última captura da imagem da noite do canal (do relatório do agente); sem ele, "OK" se há foto."""
+    info = (st or {}).get("imagem_noite")
+    if isinstance(info, dict):
+        obj["captura_status"] = info.get("status")
+        obj["captura_motivo"] = mascarar_credenciais(info.get("motivo"))
+        obj["captura_horario"] = info.get("horario")
+    elif obj["night_image_base64"]:
+        obj["captura_status"] = "OK"
+
 
 @router.get("/{id}/cameras", response_model=List[NVRCameraResponse])
 def get_nvr_cameras(
@@ -828,10 +804,7 @@ def get_nvr_cameras(
     gravação). Para contar ou listar câmeras de um Cliente inteiro ou de várias máquinas, use consultar_cameras.
     incluir_imagens=false (usado pelo MCP): não carrega as fotos (dezenas de MB num NVR grande); no lugar vem um
     aviso quando a câmera tem foto. A foto de um canal sai em GET .../cameras/{canal}/imagem."""
-    _get_machine_or_404(machine_id, db, ctx)
-    nvr = db.query(NVR).filter(NVR.id == id, NVR.machine_id == machine_id).first()
-    if not nvr:
-        raise HTTPException(status_code=404, detail="NVR não encontrado")
+    _, nvr = _obter_equipamento(db, ctx, machine_id, id, "NVR não encontrado")
 
     consulta = db.query(NVRCamera).filter(NVRCamera.nvr_id == id)
     tem_foto: dict = {}
@@ -857,9 +830,7 @@ def get_nvr_cameras(
     cameras_db = consulta.order_by(NVRCamera.canal).all()
     agora = datetime.utcnow()
     report_status = nvr.last_recording_status or []
-    is_vms = (nvr.tipo or "NVR").upper() in TIPOS_VMS
-
-    if is_vms:
+    if _eh_vms(nvr):
         # Pareia relatório do agente e Galeria por nome/IP (o canal do agente não é o da Galeria)
         merged_cameras = []
         compartilhados = ips_compartilhados(cameras_db)
@@ -891,12 +862,7 @@ def get_nvr_cameras(
                 "offline_segundos": seg,
                 "offline_aprox": aprox,
             }
-            if "imagem_noite" in st:
-                obj["captura_status"] = st["imagem_noite"].get("status")
-                obj["captura_motivo"] = mascarar_credenciais(st["imagem_noite"].get("motivo"))
-                obj["captura_horario"] = st["imagem_noite"].get("horario")
-            elif obj["night_image_base64"]:
-                obj["captura_status"] = "OK"
+            _preencher_captura(obj, st)
             merged_cameras.append(obj)
         return sorted(merged_cameras, key=lambda x: x["canal"])
 
@@ -939,15 +905,7 @@ def get_nvr_cameras(
             "offline_segundos": seg,
             "offline_aprox": aprox,
         }
-
-        if c_report and "imagem_noite" in c_report:
-            obj["captura_status"] = c_report["imagem_noite"].get("status")
-            obj["captura_motivo"] = mascarar_credenciais(c_report["imagem_noite"].get("motivo"))
-            obj["captura_horario"] = c_report["imagem_noite"].get("horario")
-        else:
-            if obj["night_image_base64"]:
-                obj["captura_status"] = "OK"
-
+        _preencher_captura(obj, c_report)
         merged_cameras.append(obj)
 
     return merged_cameras
@@ -965,10 +923,7 @@ def ver_imagem_camera(
     """Mostra a imagem salva de UMA câmera: a da noite (capturada da gravação da madrugada), a de referência
     (a "perfeita", usada para comparar) ou as duas. Carrega só esse canal. Para uma foto ao vivo use
     test_equipamento_rtsp; para listar os canais, get_nvr_cameras."""
-    _get_machine_or_404(machine_id, db, ctx)
-    nvr = db.query(NVR).filter(NVR.id == id, NVR.machine_id == machine_id).first()
-    if not nvr:
-        raise HTTPException(status_code=404, detail="NVR não encontrado")
+    _obter_equipamento(db, ctx, machine_id, id, "NVR não encontrado")
     cam = db.query(NVRCamera).filter(NVRCamera.nvr_id == id, NVRCamera.canal == canal).first()
     if not cam:
         raise HTTPException(status_code=404, detail=f"Canal {canal} sem câmera cadastrada na galeria.")
@@ -984,6 +939,7 @@ def ver_imagem_camera(
 
 
 def _camera_response_dict(c: NVRCamera) -> dict:
+    """Câmera da Galeria no formato de NVRCameraResponse (sem o status do relatório do agente)."""
     return {
         "id": c.id,
         "nvr_id": c.nvr_id,
@@ -1014,12 +970,8 @@ def import_cameras(
 
     `sync_from_machine=True` copia as câmeras avulsas (tipo == "CAMERA") da máquina, em vez de usar `cameras`.
     `replace_existing=True` remove as câmeras da galeria que não vieram nesta importação."""
-    machine = _get_machine_or_404(machine_id, db, ctx)
-    nvr = db.query(NVR).filter(NVR.id == id, NVR.machine_id == machine_id).first()
-    if not nvr:
-        raise HTTPException(status_code=404, detail="Equipamento não encontrado")
-    if (nvr.tipo or "NVR").upper() not in TIPOS_VMS:
-        raise HTTPException(status_code=400, detail="Importação de câmeras RTSP só é suportada para DIGIFORT e DEFENSE.")
+    machine, nvr = _obter_equipamento(db, ctx, machine_id, id)
+    _exigir_vms(nvr, "Importação de câmeras RTSP só é suportada para DIGIFORT e DEFENSE.")
 
     if payload.sync_from_machine:
         machine_cams = [e for e in machine.equipamentos if (e.tipo or "").upper() == "CAMERA" and e.active and e.ip]
@@ -1028,7 +980,7 @@ def import_cameras(
                 nome=mc.name,
                 ip=mc.ip,
                 username=mc.username or "admin",
-                password=decrypt(mc.password) if mc.password else "navarro@123",
+                password=senha_decifrada(mc.password, SENHA_CAMERA_PADRAO),
                 modelo=(mc.config_extra or {}).get("modelo") or "Hikvision",
             )
             for mc in machine_cams
@@ -1090,7 +1042,7 @@ def import_cameras(
         if item.password:
             camera.password = encrypt(item.password)
         elif not camera.password:
-            camera.password = encrypt("navarro@123")
+            camera.password = encrypt(SENHA_CAMERA_PADRAO)
         atualizadas.append(camera)
 
     removidas = 0
@@ -1132,10 +1084,7 @@ def set_camera_rtsp(
     ctx: Contexto = Depends(get_contexto),
 ):
     """Cria ou atualiza a conexão RTSP (nome, ip, usuário, senha, modelo) de um canal da galeria."""
-    _get_machine_or_404(machine_id, db, ctx)
-    nvr = db.query(NVR).filter(NVR.id == id, NVR.machine_id == machine_id).first()
-    if not nvr:
-        raise HTTPException(status_code=404, detail="Equipamento não encontrado")
+    _, nvr = _obter_equipamento(db, ctx, machine_id, id)
 
     camera = db.query(NVRCamera).filter(NVRCamera.nvr_id == id, NVRCamera.canal == canal).first()
     nome_antigo = camera.nome if camera else None
@@ -1151,7 +1100,7 @@ def set_camera_rtsp(
     if payload.password:
         camera.password = encrypt(payload.password)
     elif not camera.password:
-        camera.password = encrypt("navarro@123")
+        camera.password = encrypt(SENHA_CAMERA_PADRAO)
 
     registrar_alteracao(
         db, machine_id, ctx.feito_por,
@@ -1180,12 +1129,8 @@ def limpar_planilha_vms(
 ):
     """Limpa a planilha do equipamento DIGIFORT/DEFENSE: apaga todas as câmeras da galeria (com as imagens
     salvas) e a planilha guardada, para importar uma nova do zero."""
-    _get_machine_or_404(machine_id, db, ctx)
-    nvr = db.query(NVR).filter(NVR.id == id, NVR.machine_id == machine_id).first()
-    if not nvr:
-        raise HTTPException(status_code=404, detail="Equipamento não encontrado")
-    if (nvr.tipo or "NVR").upper() not in TIPOS_VMS:
-        raise HTTPException(status_code=400, detail="Limpar a planilha só é suportado para DIGIFORT e DEFENSE.")
+    _, nvr = _obter_equipamento(db, ctx, machine_id, id)
+    _exigir_vms(nvr, "Limpar a planilha só é suportado para DIGIFORT e DEFENSE.")
 
     total = db.query(NVRCamera).filter(NVRCamera.nvr_id == id).delete(synchronize_session=False)
     db.query(NVRPlanilha).filter(NVRPlanilha.nvr_id == id).delete(synchronize_session=False)
@@ -1206,10 +1151,7 @@ def delete_camera(
     ctx: Contexto = Depends(get_contexto),
 ):
     """Remove o canal da galeria (a conexão RTSP e as imagens salvas)."""
-    _get_machine_or_404(machine_id, db, ctx)
-    nvr = db.query(NVR).filter(NVR.id == id, NVR.machine_id == machine_id).first()
-    if not nvr:
-        raise HTTPException(status_code=404, detail="Equipamento não encontrado")
+    _, nvr = _obter_equipamento(db, ctx, machine_id, id)
     camera = db.query(NVRCamera).filter(NVRCamera.nvr_id == id, NVRCamera.canal == canal).first()
     if not camera:
         raise HTTPException(status_code=404, detail="Câmera não encontrada")
@@ -1229,10 +1171,7 @@ def set_perfect_image(
     ctx: Contexto = Depends(get_contexto),
 ):
     """Salva a 'Imagem Perfeita' de um canal específico."""
-    _get_machine_or_404(machine_id, db, ctx)
-    nvr = db.query(NVR).filter(NVR.id == id, NVR.machine_id == machine_id).first()
-    if not nvr:
-        raise HTTPException(status_code=404, detail="NVR não encontrado")
+    _, nvr = _obter_equipamento(db, ctx, machine_id, id, "NVR não encontrado")
 
     camera = db.query(NVRCamera).filter(NVRCamera.nvr_id == id, NVRCamera.canal == payload.canal).first()
     nome_antigo = camera.nome if camera else None
@@ -1263,9 +1202,8 @@ def set_perfect_image(
     return camera
 
 
-# ─────────────────────────────────────────────
-# Planilha VMS (DIGIFORT / DEFENSE)
-# ─────────────────────────────────────────────
+# ─── Planilha VMS (DIGIFORT / DEFENSE) ─────────────────────────────────────
+
 @router.put("/{id}/planilha", response_model=NVRPlanilhaResposta)
 def salvar_planilha(
     machine_id: UUID,
@@ -1275,12 +1213,8 @@ def salvar_planilha(
     ctx: Contexto = Depends(get_contexto),
 ):
     """Cria ou substitui a planilha importada de um equipamento VMS (DIGIFORT/DEFENSE)."""
-    _get_machine_or_404(machine_id, db, ctx)
-    nvr = db.query(NVR).filter(NVR.id == id, NVR.machine_id == machine_id).first()
-    if not nvr:
-        raise HTTPException(status_code=404, detail="Equipamento não encontrado")
-    if (nvr.tipo or "NVR").upper() not in TIPOS_VMS:
-        raise HTTPException(status_code=400, detail="Planilha só é suportada para DIGIFORT e DEFENSE.")
+    _, nvr = _obter_equipamento(db, ctx, machine_id, id)
+    _exigir_vms(nvr, _MSG_PLANILHA_SO_VMS)
 
     planilha = db.query(NVRPlanilha).filter(NVRPlanilha.nvr_id == id).first()
     total = len(payload.linhas)
@@ -1348,12 +1282,8 @@ def obter_planilha(
     ctx: Contexto = Depends(get_contexto),
 ):
     """Devolve a última planilha importada no equipamento, mascarando senhas por padrão."""
-    _get_machine_or_404(machine_id, db, ctx)
-    nvr = db.query(NVR).filter(NVR.id == id, NVR.machine_id == machine_id).first()
-    if not nvr:
-        raise HTTPException(status_code=404, detail="Equipamento não encontrado")
-    if (nvr.tipo or "NVR").upper() not in TIPOS_VMS:
-        raise HTTPException(status_code=400, detail="Planilha só é suportada para DIGIFORT e DEFENSE.")
+    _, nvr = _obter_equipamento(db, ctx, machine_id, id)
+    _exigir_vms(nvr, _MSG_PLANILHA_SO_VMS)
 
     planilha = db.query(NVRPlanilha).filter(NVRPlanilha.nvr_id == id).first()
     if not planilha:
@@ -1384,12 +1314,8 @@ def remover_planilha(
     ctx: Contexto = Depends(get_contexto),
 ):
     """Remove a planilha guardada no equipamento."""
-    _get_machine_or_404(machine_id, db, ctx)
-    nvr = db.query(NVR).filter(NVR.id == id, NVR.machine_id == machine_id).first()
-    if not nvr:
-        raise HTTPException(status_code=404, detail="Equipamento não encontrado")
-    if (nvr.tipo or "NVR").upper() not in TIPOS_VMS:
-        raise HTTPException(status_code=400, detail="Planilha só é suportada para DIGIFORT e DEFENSE.")
+    _, nvr = _obter_equipamento(db, ctx, machine_id, id)
+    _exigir_vms(nvr, _MSG_PLANILHA_SO_VMS)
 
     planilha = db.query(NVRPlanilha).filter(NVRPlanilha.nvr_id == id).first()
     if not planilha:

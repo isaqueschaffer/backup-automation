@@ -1,8 +1,13 @@
+"""Esquemas Pydantic da API (contrato com o painel e com o agente: não renomear classes nem campos)."""
 from __future__ import annotations
-from typing import List, Optional, Any, Dict, Union, Literal
-from datetime import date, datetime
-from uuid import UUID
+
+import base64
+import binascii
 import re
+from datetime import date, datetime, timezone
+from typing import Any, Dict, List, Literal, Optional, Union
+from uuid import UUID
+
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from services.contas import TIPOS_CONTA
@@ -31,7 +36,7 @@ class AgendaEquipamento(BaseModel):
 
 
 class NVRBase(BaseModel):
-    tipo: str = "NVR"  # NVR, OLT, ONU, PABX
+    tipo: str = "NVR"  # um de TIPOS_EQUIPAMENTO
     name: str
     ip: str
     username: str
@@ -183,7 +188,6 @@ class NVRCameraSetPerfect(BaseModel):
     @classmethod
     def _jpeg_valido(cls, v: str) -> str:
         """Captura RTSP ou upload do painel (já convertido para JPEG no navegador)."""
-        import base64, binascii
         v = v.split(",", 1)[1] if v.startswith("data:") else v
         try:
             dados = base64.b64decode(v, validate=True)
@@ -194,6 +198,7 @@ class NVRCameraSetPerfect(BaseModel):
         if len(dados) > 10 * 1024 * 1024:
             raise ValueError("Imagem de referência maior que 10 MB")
         return v
+
 
 class NVRCameraNightImage(BaseModel):
     nvr_name: str
@@ -286,7 +291,7 @@ class MachineWithKey(MachineResponse):
 # ─────────────────────────────────────────────
 class NVRResult(BaseModel):
     nome: str
-    tipo: str = "NVR"  # NVR, OLT, ONU, PABX
+    tipo: str = "NVR"  # um de TIPOS_EQUIPAMENTO
     status: str  # OK, PARCIAL, ERRO
     cameras: Optional[List[Dict[str, Any]]] = None
     telemetria: Optional[Dict[str, Any]] = None  # CPU/RAM/discos (NVR Hikvision)
@@ -340,11 +345,11 @@ class PaginatedBackups(BaseModel):
 
 
 # ─────────────────────────────────────────────
-# Agent (config payload sent to Windows agent)
+# Agente (configuração enviada ao agente Windows/Mikrotik)
 # ─────────────────────────────────────────────
 class AgentEquipamento(BaseModel):
-    """Representa qualquer equipamento enviado ao agente Windows."""
-    tipo: str  # NVR, OLT, ONU, PABX
+    """Qualquer equipamento enviado ao agente."""
+    tipo: str  # um de TIPOS_EQUIPAMENTO
     name: str
     ip: str
     username: str
@@ -355,11 +360,6 @@ class AgentEquipamento(BaseModel):
     # Agente >= 1.1.75: id do equipamento (backup só de alguns) e a agenda que vale para ele (própria ou herdada)
     id: Optional[str] = None
     agenda: Optional[Dict[str, Any]] = None
-
-
-# Mantido para compatibilidade com agentes mais antigos
-class AgentNVR(AgentEquipamento):
-    pass
 
 
 class AgentConfigResponse(BaseModel):
@@ -682,10 +682,6 @@ class TokenResponse(BaseModel):
 # ─────────────────────────────────────────────
 # Settings
 # ─────────────────────────────────────────────
-class SettingUpdate(BaseModel):
-    value: Optional[str] = None
-
-
 class SettingsResponse(BaseModel):
     smtp_server: Optional[str]
     smtp_port: Optional[str]
@@ -810,9 +806,12 @@ _SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 
 def _validate_version(v: Optional[str]) -> Optional[str]:
     """Versão do agente precisa seguir o formato X.Y.Z (REGRA-009)."""
-    if v is not None and not _VERSION_RE.match(v.strip()):
+    if v is None:
+        return None
+    v = v.strip()
+    if not _VERSION_RE.match(v):
         raise ValueError("Versão inválida: use o formato X.Y.Z (ex: 2.1.0)")
-    return v.strip() if v is not None else v
+    return v
 
 
 def _validate_sha256(v: Optional[str], obrigatorio: bool = False) -> Optional[str]:
@@ -820,13 +819,14 @@ def _validate_sha256(v: Optional[str], obrigatorio: bool = False) -> Optional[st
 
     Campo vazio ("") vindo do formulário conta como não informado (o Tray é opcional).
     """
-    if v is None or not v.strip():
+    v = _blank_to_none(v)
+    if v is None:
         if obrigatorio:
             raise ValueError("Informe o SHA-256 do TrilanAgentService.exe")
         return None
-    if not _SHA256_RE.match(v.strip()):
+    if not _SHA256_RE.match(v):
         raise ValueError("SHA-256 inválido: deve ter 64 caracteres hexadecimais")
-    return v.strip()
+    return v
 
 
 def _blank_to_none(v: Optional[str]) -> Optional[str]:
@@ -1231,13 +1231,13 @@ class UsuarioCreate(BaseModel):
     # None = padrão do papel (admin recebe, os demais não)
     notif_email: Optional[bool] = None
     notif_tipos: Optional[List[str]] = None  # None = todos os tipos
+    # VISUALIZADOR/LEITURA: máquinas que o usuário vê (vazio ou ausente = todas); ignorado para ADMIN
+    maquinas: Optional[List[UUID]] = Field(default=None, max_length=2000)
 
     @field_validator("notif_tipos")
     @classmethod
     def _check_notif_tipos(cls, v):
         return _validar_tipos_notificacao(v)
-    # VISUALIZADOR/LEITURA: máquinas que o usuário vê (vazio ou ausente = todas); ignorado para ADMIN
-    maquinas: Optional[List[UUID]] = Field(default=None, max_length=2000)
 
     @field_validator("nome")
     @classmethod
@@ -1267,13 +1267,13 @@ class UsuarioUpdate(BaseModel):
     senha: Optional[str] = None
     notif_email: Optional[bool] = None
     notif_tipos: Optional[List[str]] = None  # enviado como null = todos os tipos; ausente = não mexe
+    # None = não mexe; [] = volta a ver todas as máquinas
+    maquinas: Optional[List[UUID]] = Field(default=None, max_length=2000)
 
     @field_validator("notif_tipos")
     @classmethod
     def _check_notif_tipos(cls, v):
         return _validar_tipos_notificacao(v)
-    # None = não mexe; [] = volta a ver todas as máquinas
-    maquinas: Optional[List[UUID]] = Field(default=None, max_length=2000)
 
     @field_validator("nome")
     @classmethod
@@ -1343,25 +1343,9 @@ class SuperAdminUpdate(BaseModel):
         return _validar_senha_schema(v, obrigatorio=False)
 
 
-class AdminInicial(BaseModel):
-    nome: str
-    email: str
-    senha: str
-
-    @field_validator("nome")
-    @classmethod
-    def _check_nome(cls, v: str) -> str:
-        return _validar_nome(v, obrigatorio=True, max_len=255)
-
-    @field_validator("email")
-    @classmethod
-    def _check_email(cls, v: str) -> str:
-        return _validar_email_usuario(v, obrigatorio=True)
-
-    @field_validator("senha")
-    @classmethod
-    def _check_senha(cls, v: str) -> str:
-        return _validar_senha_schema(v, obrigatorio=True)
+# Primeiro ADMIN da conta, criado junto com ela: mesmos campos e validações do super admin
+class AdminInicial(SuperAdminCreate):
+    pass
 
 
 class ContaCreate(BaseModel):
@@ -1428,7 +1412,6 @@ class ContaUpdate(BaseModel):
     @classmethod
     def _check_expira_em(cls, v: Optional[datetime]) -> Optional[datetime]:
         if v is not None and v.tzinfo is not None:
-            from datetime import timezone
             return v.astimezone(timezone.utc).replace(tzinfo=None)
         return v
 

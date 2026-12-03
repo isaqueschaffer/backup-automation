@@ -37,6 +37,7 @@ class Base(DeclarativeBase):
 
 
 def get_db():
+    """Sessão por requisição (dependência do FastAPI): rollback se a rota falhar e sempre fecha no fim."""
     db = SessionLocal()
     try:
         yield db

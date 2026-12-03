@@ -1,3 +1,4 @@
+"""Link público do dashboard (token `dsh_`), limitador de requisições por IP e o IP de origem do pedido."""
 import hashlib
 import logging
 import secrets

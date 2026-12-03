@@ -1,18 +1,13 @@
-from datetime import datetime, timezone
+"""Esquemas de entrada e saída das rotas de dashboard (por Cliente, link público e Visão Geral)."""
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from services.datas import para_utc_naive  # noqa: F401  (routers/dashboards.py importa daqui)
+
 from .layout import DashboardLayout
-
-
-def para_utc_naive(dt: Optional[datetime]) -> Optional[datetime]:
-    if dt is None:
-        return None
-    if dt.tzinfo is not None:
-        return dt.astimezone(timezone.utc).replace(tzinfo=None)
-    return dt
 
 
 class CompartilhamentoResposta(BaseModel):

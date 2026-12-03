@@ -1,6 +1,8 @@
-from datetime import datetime
+"""Login (usuário com e-mail ou senha do administrador legado), sessão atual, renovação do token e troca de senha
+(REGRA-003)."""
 import hmac
 import logging
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session

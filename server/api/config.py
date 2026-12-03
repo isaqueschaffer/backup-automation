@@ -1,4 +1,6 @@
-from typing import List, Optional
+"""Configuração da API lida das variáveis de ambiente (ou do .env local). Na produção ficam no Dokploy."""
+from typing import Optional
+
 from pydantic_settings import BaseSettings
 
 

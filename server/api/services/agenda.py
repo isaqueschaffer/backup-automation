@@ -175,13 +175,6 @@ def ultimo_horario_agendado(agora_local: datetime, hora: int, minuto: int,
     return ultima_ocorrencia(montar_agenda("DIARIA", hora, minuto), agora_local, tolerancia_min)
 
 
-def horario_da_maquina(machine) -> tuple:
-    """(hora, minuto) que o agente usa: o do Cliente, se a máquina tiver um; senão o dela."""
-    if machine.customer is not None:
-        return machine.customer.backup_hour, machine.customer.backup_minute
-    return machine.backup_hour, machine.backup_minute
-
-
 def offset_utc_min(telemetria_ping, telemetria_maquina) -> int:
     """Fuso local da máquina em minutos em relação ao UTC (`utc_offset_min` da telemetria, agente >= 1.1.34):
     o do corpo do ping ou, se ausente, o último gravado na máquina. Fora de -720..840 ou inválido: -180."""

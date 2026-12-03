@@ -1,6 +1,5 @@
-import io
-import zipfile
-import tempfile
+"""Clientes/Setores (tabela `client_groups`): cadastro, vínculo de máquinas, fila de backup sequencial, rodadas e
+downloads. Ver o glossário em docs/CONVENCOES.md."""
 import logging
 from typing import List, Optional
 from uuid import UUID
@@ -12,7 +11,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from auth import Contexto, get_contexto
 from database import get_db
-from models import Machine, Customer, Backup, AgentLog, CustomerBackupRun
+from models import Machine, Customer, AgentLog, CustomerBackupRun
 from schemas import (
     CustomerCreate,
     CustomerUpdate,
@@ -20,6 +19,7 @@ from schemas import (
     CustomerQueueOrder,
     CustomerRunResponse,
 )
+from routers._comum import responder_zip_da_rodada
 from routers.machines import machine_to_response, check_machine_online, next_queue_order
 from services.escopo import (
     exigir_cliente_inteiro,
@@ -38,17 +38,14 @@ from services.storage_service import (
     pasta_imagens_da_maquina,
 )
 from services.backup_runs import (
-    build_run_zip,
-    build_client_zip_with_password,
     build_customer_latest_zip,
     close_queue_run_on_cancel,
     iter_file,
     open_queue_run,
     run_to_dict,
-    run_zip_filename,
     send_run_email,
 )
-from services.crypto_service import encrypt as crypto_encrypt, decrypt as crypto_decrypt
+from services.crypto_service import encrypt as crypto_encrypt
 from services.agenda import agenda_do_registro, aplicar_agenda, montar_agenda
 
 logger = logging.getLogger(__name__)
@@ -59,10 +56,8 @@ QUEUE_ACTIVE_DETAIL = "Fila de backup do cliente {name} em andamento. Aguarde a 
 
 
 def _compute_health(machines: list) -> str:
-    if not machines:
-        return "NO_DATA"
-    any_backup = any(m.last_backup_at for m in machines)
-    if not any_backup:
+    """Saúde do Cliente pelo último backup de cada máquina: NO_DATA, ALL_OK, ALL_ERROR ou PARTIAL."""
+    if not any(m.last_backup_at for m in machines):
         return "NO_DATA"
     statuses = [m.last_backup_status for m in machines if m.last_backup_status]
     if not statuses:
@@ -82,6 +77,7 @@ def _load_customers_query(db: Session):
 
 
 def _get_customer_or_404(customer_id: UUID, db: Session, ctx: Contexto) -> Customer:
+    """Cliente da conta do contexto (REGRA-010); de outra conta ou inexistente = 404."""
     return obter_cliente(db, ctx, customer_id)
 
 
@@ -116,9 +112,9 @@ def _ensure_queue_idle(customer: Customer, db: Session) -> None:
 
 
 def _to_response(customer: Customer, db: Session, commit: bool = True, ctx: Optional[Contexto] = None) -> CustomerResponse:
-    # NOTA: este helper também é usado em rotas GET e pode gravar (auto-destravamento
-    # da fila). Com commit=False o chamador fica responsável por dar o commit.
-    # Com `ctx` de usuário restrito a algumas máquinas, só elas entram na resposta e nos totais.
+    """Cliente com as máquinas e os totais. Também usado em rotas GET e pode gravar (auto-destravamento da fila):
+    com commit=False o chamador fica responsável pelo commit. Com `ctx` de usuário restrito a algumas máquinas, só
+    elas entram na resposta e nos totais."""
     if _auto_unlock_queue(customer) and commit:
         db.commit()
 
@@ -401,14 +397,7 @@ def trigger_customer_backup(customer_id: UUID, db: Session = Depends(get_db), ct
         raise HTTPException(status_code=400, detail="Nenhuma máquina ativa neste cliente")
 
     # Procura a primeira máquina que esteja ONLINE
-    first_online = None
-    first_idx = None
-    for idx, m in enumerate(queue):
-        if check_machine_online(m):
-            first_online = m
-            first_idx = idx
-            break
-
+    first_idx, first_online = next(((i, m) for i, m in enumerate(queue) if check_machine_online(m)), (None, None))
     if not first_online:
         raise HTTPException(
             status_code=400,
@@ -481,6 +470,7 @@ def download_customer_zip(customer_id: UUID, db: Session = Depends(get_db), ctx:
 # ─── Rodadas de backup do Cliente ──────────────────────────────────────────
 
 def _get_run_or_404(customer_id: UUID, run_id: UUID, db: Session) -> CustomerBackupRun:
+    """Rodada do Cliente (o Cliente já foi validado pela conta); de outro Cliente = 404."""
     run = db.query(CustomerBackupRun).filter(
         CustomerBackupRun.id == run_id, CustomerBackupRun.customer_id == customer_id
     ).first()
@@ -515,31 +505,7 @@ def download_customer_run_zip(customer_id: UUID, run_id: UUID, db: Session = Dep
     Caso contrário, retorna o ZIP sem senha com os ZIPs das máquinas como estão.
     """
     exigir_cliente_inteiro(ctx, _get_customer_or_404(customer_id, db, ctx))
-    run = _get_run_or_404(customer_id, run_id, db)
-    customer = run.customer
-
-    if customer and customer.zip_password:
-        try:
-            client_password = crypto_decrypt(customer.zip_password)
-        except Exception:
-            raise HTTPException(status_code=500, detail="Erro ao recuperar a senha do cliente.")
-        f = build_client_zip_with_password(db, run, client_password)
-        if f is None:
-            raise HTTPException(status_code=404, detail="Nenhum ZIP disponível nesta rodada")
-        return StreamingResponse(
-            iter_file(f),
-            media_type="application/zip",
-            headers={"Content-Disposition": f'attachment; filename="{run_zip_filename(run)}"'},
-        )
-
-    f = build_run_zip(db, run)
-    if f is None:
-        raise HTTPException(status_code=404, detail="Nenhum ZIP disponível nesta rodada")
-    return StreamingResponse(
-        iter_file(f),
-        media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{run_zip_filename(run)}"'},
-    )
+    return responder_zip_da_rodada(db, _get_run_or_404(customer_id, run_id, db))
 
 
 @router.post("/{customer_id}/runs/{run_id}/resend-email")

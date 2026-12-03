@@ -11,6 +11,8 @@ então só devolva o que o cliente pode ver (nada de IP, usuário, senha, `confi
 
 ## Backend (`server/api/services/dashboards/widgets.py`)
 
+Desde 03/12/2026 o apoio fica em módulos irmãos (tudo continua importável de `widgets`): `contexto.py` (`ContextoDados`, `filtrar_maquinas`, `iso`, `segundos_desde`), `telemetria.py` (`telemetria_publica`, `telemetria_equipamento_publica`, `numero()`) e `status_equipamentos.py` (`antena_publico`, `olt_publico`, `alarme_publico`). Função `<tipo>_publico` nova vai em `status_equipamentos.py`; config e `construir_x` ficam em `widgets.py`.
+
 1. **Config**: classe Pydantic com `model_config = {"extra": "forbid"}`. Listas de ids (`List[UUID]`, `max_length=200`); vazio significa "todos do cliente".
 2. **Montagem**: `def construir_x(ctx: ContextoDados, config: ConfigX) -> Dict[str, Any]`.
    - Use `ctx.maquinas` (só as ativas do cliente, com equipamentos carregados) e `filtrar_maquinas(ctx, config.maquinas)`: ids de outros clientes são ignorados.

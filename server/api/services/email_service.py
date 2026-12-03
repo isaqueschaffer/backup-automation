@@ -10,12 +10,14 @@ from email.message import EmailMessage
 from email.utils import make_msgid
 from pathlib import Path
 from typing import List, Optional
+from uuid import UUID
 from sqlalchemy.orm import Session
 
 from config import settings
 from database import encerrar_transacao
 from models import NVR, NVRCamera, Setting
 from services.camera_offline import formatar_offline_ha, segundos_offline
+from services.galeria_vms import canal_int as _canal_int, parear_cameras
 
 logger = logging.getLogger(__name__)
 
@@ -105,14 +107,17 @@ def _rotulos_tipos(tipos) -> List[str]:
 
 def _tipos_cadastrados(db: Session, machine_ids) -> set:
     """Tipos dos equipamentos ativos cadastrados nas máquinas (o que o cliente possui, mesmo sem reportar)."""
-    tipos: set = set()
+    ids = set()
     for machine_id in machine_ids or []:
-        if machine_id is None:
-            continue
-        for nvr in db.query(NVR).filter(NVR.machine_id == machine_id).all():
-            if nvr.active:
-                tipos.add(str(nvr.tipo or "NVR").strip().upper())
-    return tipos
+        try:
+            ids.add(machine_id if isinstance(machine_id, UUID) else UUID(str(machine_id)))
+        except ValueError:
+            continue  # None ou id inválido: como antes, não contribui com tipos
+    if not ids:
+        return set()
+    # Uma consulta só, e só da coluna `tipo` (antes: uma por máquina, com a linha inteira do equipamento)
+    linhas = db.query(NVR.tipo).filter(NVR.machine_id.in_(ids), NVR.active == True).all()  # noqa: E712
+    return {str(tipo or "NVR").strip().upper() for (tipo,) in linhas}
 
 
 def _titulo_relatorio(tipos) -> str:
@@ -131,18 +136,40 @@ def _texto_servico(tipos) -> str:
     return f"Backup das configurações dos equipamentos{lista}."
 
 
+def _comunicacao_ou_offline(cam: dict) -> str:
+    """`status_comunicacao` da câmera; agente antigo (só `online`): ONLINE se online, senão OFFLINE."""
+    return cam.get("status_comunicacao") or ("ONLINE" if cam.get("online") else "OFFLINE")
+
+
+def _status_gravacao(cam: dict) -> str:
+    """`status_gravacao` da câmera; agente antigo: gravou hoje pelo último dia do mapa (ou por `total_dias`)."""
+    status = cam.get("status_gravacao")
+    if status:
+        return status
+    mapa = cam.get("mapa", "")
+    gravou_hoje = (mapa[-1] in ("█", "▒")) if mapa else (cam.get("total_dias", 0) > 0)
+    return "COM_GRAVACAO" if gravou_hoje else "SEM_GRAVACAO"
+
+
 def _build_backup_section(nvr_results: List[dict], overall: str, numero: int) -> str:
     """Seção de backup dos equipamentos (lista única; o título cita só os tipos presentes)."""
     rotulos = _rotulos_tipos(_tipo(r) for r in nvr_results)
     titulo = f"Backup de Equipamentos ({', '.join(rotulos)})" if rotulos else "Backup de Equipamentos"
 
-    icon_map = {"OK": "✅", "PARCIAL": "⚠️", "PARTIAL": "⚠️", "ERRO": "❌", "ERROR": "❌", "SEM_ARQUIVOS": "ℹ️"}
+    # _norm_status já converte PARTIAL/ERROR em PARCIAL/ERRO
+    icon_map = {"OK": "✅", "PARCIAL": "⚠️", "ERRO": "❌", "SEM_ARQUIVOS": "ℹ️"}
 
-    lines = "\n".join(
-        f"{icon_map.get(_norm_status(r), '❓')} {r.get('nome', '?')}: "
-        f"{'OK' if _norm_status(r) == 'OK' else 'Gravações OK (Backup de config. não suportado)' if _norm_status(r) == 'SEM_ARQUIVOS' else 'FALHA — ' + (_norm_status(r) or 'DESCONHECIDO')}"
-        for r in nvr_results
-    )
+    def _linha(r: dict) -> str:
+        st = _norm_status(r)
+        if st == "OK":
+            texto = "OK"
+        elif st == "SEM_ARQUIVOS":
+            texto = "Gravações OK (Backup de config. não suportado)"
+        else:
+            texto = "FALHA — " + (st or "DESCONHECIDO")
+        return f"{icon_map.get(st, '❓')} {r.get('nome', '?')}: {texto}"
+
+    lines = "\n".join(_linha(r) for r in nvr_results)
 
     return (
         f"\n{_b(f'{numero}. {titulo}')}\n"
@@ -173,18 +200,9 @@ def _build_camera_section(nvr_results: List[dict], numero: int) -> str:
             total_cameras += 1
             cam_nome = cam.get("nome", f"Canal {cam.get('canal', '?')}")
 
-            # Novos status normalizados (Fallback para clientes antigos)
-            status_comunicacao = cam.get("status_comunicacao")
-            if not status_comunicacao:
-                online = cam.get("online")
-                status_comunicacao = "ONLINE" if online else "OFFLINE" if online is False else "DESCONHECIDO"
-                
-            status_gravacao = cam.get("status_gravacao")
-            if not status_gravacao:
-                total_dias = cam.get("total_dias", 0)
-                mapa = cam.get("mapa", "")
-                gravou_hoje = (mapa[-1] in ("█", "▒")) if mapa else (total_dias > 0)
-                status_gravacao = "COM_GRAVACAO" if gravou_hoje else "SEM_GRAVACAO"
+            # Mesmo critério do resultado e dos anexos: sem `status_comunicacao` nem `online` = OFFLINE
+            status_comunicacao = _comunicacao_ou_offline(cam)
+            status_gravacao = _status_gravacao(cam)
 
             if status_comunicacao == "ONLINE":
                 cameras_online += 1
@@ -262,9 +280,7 @@ def _build_result_section(nvr_results: List[dict], numero: int) -> str:
         any_no_rec = False
         
         for cam in all_cameras:
-            status_comunicacao = cam.get("status_comunicacao")
-            if not status_comunicacao:
-                status_comunicacao = "ONLINE" if cam.get("online") else "OFFLINE"
+            status_comunicacao = _comunicacao_ou_offline(cam)
 
             if status_comunicacao == "NAO_VERIFICADO":
                 # Mesmo critério da seção de câmeras: sem IP para o ping não é queda; só conta a falta de gravação
@@ -274,16 +290,8 @@ def _build_result_section(nvr_results: List[dict], numero: int) -> str:
 
             if status_comunicacao != "ONLINE":
                 any_offline = True
-            
-            if status_comunicacao == "ONLINE":
-                status_gravacao = cam.get("status_gravacao")
-                if not status_gravacao:
-                    mapa = cam.get("mapa", "")
-                    gravou_hoje = (mapa[-1] in ("█", "▒")) if mapa else (cam.get("total_dias", 0) > 0)
-                    status_gravacao = "COM_GRAVACAO" if gravou_hoje else "SEM_GRAVACAO"
-                    
-                if status_gravacao in ("SEM_GRAVACAO", "NAO_VERIFICADO"):
-                    any_no_rec = True
+            elif _status_gravacao(cam) in ("SEM_GRAVACAO", "NAO_VERIFICADO"):
+                any_no_rec = True
 
         cam_icon = "⚠️ Concluída com problemas" if (any_offline or any_nao_verificado) else "✅ Concluída"
         rec_icon = "⚠️ Concluída com problemas" if (any_offline or any_no_rec or any_nao_verificado) else "✅ Concluída"
@@ -303,21 +311,7 @@ def _build_result_section(nvr_results: List[dict], numero: int) -> str:
 
 def _cam_is_online(cam: dict) -> bool:
     """Mesmo critério da seção de câmeras: só ONLINE conta como online."""
-    status_comunicacao = cam.get("status_comunicacao")
-    if not status_comunicacao:
-        status_comunicacao = "ONLINE" if cam.get("online") else "OFFLINE"
-    return status_comunicacao == "ONLINE"
-
-
-def _canal_int(valor) -> Optional[int]:
-    # Motorola (agentes < 1.1.4) reportava o canal como GUID "{0000000N-0000-...}"
-    try:
-        return int(valor)
-    except (ValueError, TypeError):
-        try:
-            return int(str(valor).strip("{}").split("-")[0], 16)
-        except ValueError:
-            return None
+    return _comunicacao_ou_offline(cam) == "ONLINE"
 
 
 def _image_filename(cam_nome: str, used: set) -> str:
@@ -330,6 +324,21 @@ def _image_filename(cam_nome: str, used: set) -> str:
         n += 1
     used.add(name.lower())
     return name
+
+
+def _imagens_de_referencia(db: Session, nvr, cameras: list):
+    """Função (índice no relatório, câmera) -> foto de referência da Galeria. NVR: pelo canal. DIGIFORT/DEFENSE:
+    o canal do agente não é o da Galeria, então pareia por pasta/nome/IP (`parear_cameras`, a mesma regra da
+    Galeria e dos alertas); antes pegava pelo canal e podia anexar a foto de outra câmera."""
+    if nvr is None:
+        return lambda i, cam: None
+    cameras_db = db.query(NVRCamera).filter(NVRCamera.nvr_id == nvr.id).all()
+    if (nvr.tipo or "").upper() in ("DIGIFORT", "DEFENSE"):
+        por_indice = {i: c.perfect_image_base64 for i, _, c, _ in parear_cameras(cameras_db, cameras)
+                      if i is not None and c is not None and c.perfect_image_base64}
+        return lambda i, cam: por_indice.get(i)
+    por_canal = {c.canal: c.perfect_image_base64 for c in cameras_db if c.perfect_image_base64}
+    return lambda i, cam: por_canal.get(_canal_int(cam.get("canal")))
 
 
 def _collect_offline_images(db: Session, groups: List[tuple]) -> dict:
@@ -348,22 +357,18 @@ def _collect_offline_images(db: Session, groups: List[tuple]) -> dict:
     for machine_id, nvr_results in groups:
         for r in nvr_results or []:
             # Comunicação não verificada (sem IP para o ping) não é queda: sem imagem de câmera offline
-            offline = [c for c in (r.get("cameras") or [])
-                       if not _cam_is_online(c) and c.get("status_comunicacao") != "NAO_VERIFICADO"]
+            cameras = r.get("cameras") or []
+            offline = [(i, c) for i, c in enumerate(cameras) if isinstance(c, dict)
+                       and not _cam_is_online(c) and c.get("status_comunicacao") != "NAO_VERIFICADO"]
             if not offline:
                 continue
             nvr = None
             if machine_id is not None:
-                nvr = db.query(NVR).filter(NVR.machine_id == machine_id, NVR.name == r.get("nome")).first()
-            imgs = {}
-            if nvr is not None:
-                imgs = {
-                    c.canal: c.perfect_image_base64
-                    for c in db.query(NVRCamera).filter(NVRCamera.nvr_id == nvr.id).all()
-                    if c.perfect_image_base64
-                }
-            for cam in offline:
-                b64 = imgs.get(_canal_int(cam.get("canal")))
+                nvr = (db.query(NVR).filter(NVR.machine_id == machine_id, NVR.name == r.get("nome"))
+                       .order_by(NVR.active.desc()).first())
+            imagem_de = _imagens_de_referencia(db, nvr, cameras)
+            for i, cam in offline:
+                b64 = imagem_de(i, cam)
                 if not b64:
                     without_image += 1
                     continue
@@ -679,29 +684,6 @@ def send_backup_report(
 
 # ─── E-mail único por rodada do Cliente ────────────────────────────────────
 
-RUN_TRIGGER_LABELS = {
-    "scheduled": "Agendado",
-    "queue": "Fila (disparado pelo painel)",
-    "manual_machine": "Avulso",
-}
-
-_OK_STATUSES = ("OK", "SEM_ARQUIVOS")
-
-
-def _machine_summary_line(entry: dict) -> str:
-    """Linha do resumo: nome, status e contagem de equipamentos OK / com erro (ou 'não executou')."""
-    name = entry.get("name") or "?"
-    status = entry.get("status")
-    if not status:
-        return f"  ❌ {name}: não executou (offline/sem retorno)"
-    results = entry.get("nvr_results") or []
-    ok = sum(1 for r in results if _norm_status(r) in _OK_STATUSES)
-    err = len(results) - ok
-    st = _norm_status({"status": status})  # PARTIAL/ERROR -> PARCIAL/ERRO
-    icon = "✅" if st in _OK_STATUSES else "⚠️" if st == "PARCIAL" else "❌"
-    return f"  {icon} {name}: {st} — {ok} equipamento(s) OK, {err} com erro"
-
-
 def send_customer_report(
     customer_name: str,
     run_id: str,
@@ -743,10 +725,8 @@ def send_customer_report(
     titulo = _titulo_relatorio(tipos)
 
     subject = f"{customer_name} - {titulo} — {date_str}"
-    tipo = RUN_TRIGGER_LABELS.get(run_trigger, run_trigger)
     if run_trigger == "manual_machine" and manual_machine_name:
         subject += f" (backup avulso: {manual_machine_name})"
-        tipo = f"Avulso ({manual_machine_name})"
 
     msg = EmailMessage()
     msg_id = make_msgid()

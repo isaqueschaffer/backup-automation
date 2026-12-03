@@ -1,23 +1,20 @@
+"""Dados dos widgets de um layout (Dashboard por Cliente e Visão Geral) e as opções para configurá-los."""
 import logging
 from dataclasses import replace
-from typing import Any, Dict, List
+from typing import Any, Dict
 
 from sqlalchemy.orm import Session
 
 from auth import Contexto
 from models import Customer
+from .contexto import ContextoDados, carregar_contexto, carregar_contexto_visao_geral, equipamentos_ativos, iso
 from .layout import DashboardLayout
 from .registro import REGISTRO
-from .widgets import (
-    ContextoDados,
-    carregar_contexto,
-    carregar_contexto_visao_geral,
-    equipamentos_ativos,
-    iso,
-    telemetria_equipamento_publica,
-)
+from .telemetria import telemetria_equipamento_publica
 
 logger = logging.getLogger(__name__)
+
+_ERRO_WIDGET = {"ok": False, "erro": "Não foi possível carregar este widget."}
 
 
 def montar_dados(db: Session, customer: Customer, layout: DashboardLayout, publico: bool = False) -> Dict[str, Any]:
@@ -26,6 +23,7 @@ def montar_dados(db: Session, customer: Customer, layout: DashboardLayout, publi
 
 
 def montar_dados_visao_geral(db: Session, ctx: Contexto, layout: DashboardLayout) -> Dict[str, Any]:
+    """Cada componente pode somar só alguns Clientes (`clientes` do widget; vazio = todos)."""
     dados = carregar_contexto_visao_geral(db, ctx, layout.filtros.periodo)
 
     def recorte(w):
@@ -38,24 +36,20 @@ def montar_dados_visao_geral(db: Session, ctx: Contexto, layout: DashboardLayout
 
 
 def _montar(ctx: ContextoDados, layout: DashboardLayout, de_quem: str, recorte=None) -> Dict[str, Any]:
+    """Monta cada widget; a falha de um vira {"ok": False} sem derrubar os demais."""
     resultado: Dict[str, Any] = {}
-
     for w in layout.widgets:
         tipo = REGISTRO.get(w.tipo)
         if tipo is None:
-            resultado[w.id] = {"ok": False, "erro": "Não foi possível carregar este widget."}
+            resultado[w.id] = dict(_ERRO_WIDGET)
             continue
         try:
             config = tipo.config_model.model_validate(w.config)
             resultado[w.id] = {"ok": True, "dados": tipo.construir(recorte(w) if recorte else ctx, config)}
         except Exception:
             logger.exception("Falha ao montar widget %s (tipo %s) de %s", w.id, w.tipo, de_quem)
-            resultado[w.id] = {"ok": False, "erro": "Não foi possível carregar este widget."}
-
-    return {
-        "gerado_em": iso(ctx.agora),
-        "widgets": resultado,
-    }
+            resultado[w.id] = dict(_ERRO_WIDGET)
+    return {"gerado_em": iso(ctx.agora), "widgets": resultado}
 
 
 def listar_opcoes(db: Session, customer: Customer) -> Dict[str, Any]:
@@ -71,20 +65,12 @@ def listar_opcoes_visao_geral(db: Session, ctx: Contexto) -> Dict[str, Any]:
 
 
 def _opcoes(ctx: ContextoDados) -> Dict[str, Any]:
-    maquinas = [{"id": m.id, "nome": m.name} for m in ctx.maquinas]
+    """Máquinas e equipamentos ativos do contexto, com os discos de cada gravador (sem repetir)."""
     equipamentos = []
     for m in ctx.maquinas:
         for e in equipamentos_ativos(m):
             t = telemetria_equipamento_publica(e.last_telemetry_status)
-            discos: List[str] = []
-            if t and isinstance(t.get("disks"), list):
-                vistos = set()
-                for d in t["disks"]:
-                    if isinstance(d, dict):
-                        dev = d.get("device")
-                        if dev and dev not in vistos:
-                            vistos.add(dev)
-                            discos.append(dev)
+            discos = list(dict.fromkeys(d["device"] for d in (t or {}).get("disks") or [] if d.get("device")))
             equipamentos.append({
                 "id": e.id,
                 "nome": e.name,
@@ -93,7 +79,4 @@ def _opcoes(ctx: ContextoDados) -> Dict[str, Any]:
                 "maquina": m.name,
                 "discos": discos,
             })
-    return {
-        "maquinas": maquinas,
-        "equipamentos": equipamentos,
-    }
+    return {"maquinas": [{"id": m.id, "nome": m.name} for m in ctx.maquinas], "equipamentos": equipamentos}

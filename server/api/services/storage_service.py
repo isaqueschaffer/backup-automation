@@ -4,6 +4,7 @@ import re
 import shutil
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import UUID
 
 from config import settings
@@ -30,7 +31,11 @@ def _dir_por_uuid(pai: Path, uid) -> Path | None:
     sufixo = f"_{uid}"
     if not pai.is_dir():
         return None
-    for entrada in pai.iterdir():
+    try:
+        entradas = list(pai.iterdir())
+    except OSError:
+        return None  # pasta sem permissão: não derruba a busca
+    for entrada in entradas:
         if entrada.is_dir() and entrada.name.endswith(sufixo):
             return entrada
     return None
@@ -60,10 +65,8 @@ def pastas_da_maquina(machine_id: UUID, machine_name: str, customer=None) -> lis
             achadas.append(p)
 
     _add(pasta_canonica_da_maquina(machine_id, machine_name, customer))
-    clean_name = _sanitize_name(machine_name)
     for legado in (
         base / _get_machine_dir_name(machine_id, machine_name),
-        base / f"{clean_name}_{machine_id}",
         base / f"{machine_name}_{machine_id}",
         base / str(machine_id),
     ):
@@ -289,8 +292,12 @@ def get_zip_path(
                 found = _find_by_name(d)
                 if found:
                     return found
-            # Subpastas de clientes
-            for sub in d.iterdir():
+            # Subpastas de clientes (uma pasta sem permissão não derruba a busca)
+            try:
+                subpastas = list(d.iterdir())
+            except OSError:
+                continue
+            for sub in subpastas:
                 if sub.is_dir() and str(machine_id) in sub.name and sub not in checked:
                     checked.add(sub)
                     found = _find_by_name(sub)
@@ -576,6 +583,16 @@ def nome_arquivo_camera(camera, irmas=None) -> str:
     return base
 
 
+def _apagar_outros(arquivos: list[Path], manter: Path) -> None:
+    """Apaga os arquivos da lista (imagem com o nome antigo da câmera), menos o próprio `manter`."""
+    for a in arquivos:
+        try:
+            if a.resolve() != manter.resolve():
+                a.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def salvar_imagem_referencia(camera, nome_antigo: str | None = None) -> Path | None:
     """Salva a imagem de referência (perfect_image_base64) na pasta de imagens do NVR.
 
@@ -614,13 +631,7 @@ def salvar_imagem_referencia(camera, nome_antigo: str | None = None) -> Path | N
     arquivos_antigos: list[Path] = []
     nome_atual_camera = getattr(camera, "nome", None)
     if nome_antigo and nome_antigo != nome_atual_camera:
-        class _CameraAntiga:
-            def __init__(self, cid, canal, nome):
-                self.id = cid
-                self.canal = canal
-                self.nome = nome
-
-        cam_antiga = _CameraAntiga(getattr(camera, "id", None), getattr(camera, "canal", 0), nome_antigo)
+        cam_antiga = SimpleNamespace(id=getattr(camera, "id", None), canal=getattr(camera, "canal", 0), nome=nome_antigo)
         nome_antigo_base = nome_arquivo_camera(cam_antiga, irmas)
         for ext_teste in (".jpg", ".png", ".webp"):
             antigo_path = pasta_nvr / f"{nome_antigo_base}{ext_teste}"
@@ -631,12 +642,7 @@ def salvar_imagem_referencia(camera, nome_antigo: str | None = None) -> Path | N
     if caminho_final.is_file():
         try:
             if caminho_final.read_bytes() == dados:
-                for a in arquivos_antigos:
-                    try:
-                        if a.resolve() != caminho_final.resolve():
-                            a.unlink(missing_ok=True)
-                    except OSError:
-                        pass
+                _apagar_outros(arquivos_antigos, caminho_final)
                 return caminho_final
         except Exception:
             pass
@@ -652,13 +658,7 @@ def salvar_imagem_referencia(camera, nome_antigo: str | None = None) -> Path | N
             pass
         raise
 
-    for a in arquivos_antigos:
-        try:
-            if a.resolve() != caminho_final.resolve():
-                a.unlink(missing_ok=True)
-        except OSError:
-            pass
-
+    _apagar_outros(arquivos_antigos, caminho_final)
     return caminho_final
 
 

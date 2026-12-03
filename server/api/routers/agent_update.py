@@ -4,6 +4,8 @@ OTA Update router.
 - POST /api/v1/admin/agent-version   → admin registra uma nova versão (URL do GitHub Release + hash)
 - GET  /api/v1/admin/agent-version   → admin lista versões cadastradas
 - PUT  /api/v1/admin/agent-version/{version_id}/toggle → ativa/desativa uma versão
+- PUT  /api/v1/admin/agent-version/{version_id}         → edita uma versão
+- DELETE /api/v1/admin/agent-version/{version_id}       → apaga uma versão
 """
 from datetime import datetime, timedelta
 from typing import Dict, List
@@ -49,6 +51,22 @@ COMANDOS_ENCERRAR_PROCESSO_ANTIGO = (
 OTA_PILOTO_MAQUINAS: set = set()
 
 
+def _versao_tupla(v: str) -> tuple:
+    """Versão X.Y.Z como tupla numérica para comparar (REGRA-009); fora do formato vale (0, 0, 0)."""
+    try:
+        return tuple(int(x) for x in v.strip().split("."))
+    except Exception:
+        return (0, 0, 0)
+
+
+def _versao_ou_404(db: Session, version_id: UUID) -> AgentVersion:
+    """Versão cadastrada pelo id; inexistente = 404."""
+    version = db.query(AgentVersion).filter(AgentVersion.id == version_id).first()
+    if not version:
+        raise HTTPException(status_code=404, detail="Versão não encontrada.")
+    return version
+
+
 @agent_router.get("/update-check", response_model=UpdateCheckResponse)
 def check_for_update(
     current_version: str = "0.0.0",
@@ -65,50 +83,40 @@ def check_for_update(
     (`url_linux` + `sha256_linux`); sem ele a máquina fica na versão que tem, sem oferta inútil.
     """
     linux = plataforma.strip().lower() == "linux"
-    # Compara versões semânticas X.Y.Z como tuplas numéricas
-    def _parse(v: str):
-        try:
-            return tuple(int(x) for x in v.strip().split("."))
-        except Exception:
-            return (0, 0, 0)
-
     # Escolhe a MAIOR versão ativa (e não a mais recentemente criada)
     ativas = db.query(AgentVersion).filter(AgentVersion.active == True).all()
     if linux:
         ativas = [av for av in ativas if av.url_linux and av.sha256_linux]
-    latest = max(ativas, key=lambda av: _parse(av.version), default=None)
-
-    if not latest:
+    latest = max(ativas, key=lambda av: _versao_tupla(av.version), default=None)
+    if not latest or _versao_tupla(latest.version) <= _versao_tupla(current_version):
         return UpdateCheckResponse(has_update=False)
 
-    if _parse(latest.version) > _parse(current_version):
-        if OTA_PILOTO_MAQUINAS and machine.id not in OTA_PILOTO_MAQUINAS:
-            return UpdateCheckResponse(has_update=False)
-        agora = datetime.utcnow()
-        ultima = _ultima_oferta_atualizacao.get(machine.id)
-        if ultima is not None and agora - ultima < INTERVALO_OFERTA_ATUALIZACAO:
-            return UpdateCheckResponse(has_update=False)
-        _ultima_oferta_atualizacao[machine.id] = agora
-        versao = latest.version
-        if linux:
-            # O agente Linux não usa .exe nem o .bat: recebe só o pacote de código
-            return UpdateCheckResponse(
-                has_update=True, version=versao, notes=latest.notes,
-                url_linux=latest.url_linux, sha256_linux=latest.sha256_linux,
-            )
-        if _parse(current_version) < VERSAO_SCRIPT_CORRIGIDO:
-            versao += COMANDOS_ENCERRAR_PROCESSO_ANTIGO
-        return UpdateCheckResponse(
-            has_update=True,
-            version=versao,
-            url_service=latest.url_service,
-            url_tray=latest.url_tray,
-            sha256_service=latest.sha256_service,
-            sha256_tray=latest.sha256_tray,
-            notes=latest.notes,
-        )
+    if OTA_PILOTO_MAQUINAS and machine.id not in OTA_PILOTO_MAQUINAS:
+        return UpdateCheckResponse(has_update=False)
+    agora = datetime.utcnow()
+    ultima = _ultima_oferta_atualizacao.get(machine.id)
+    if ultima is not None and agora - ultima < INTERVALO_OFERTA_ATUALIZACAO:
+        return UpdateCheckResponse(has_update=False)
+    _ultima_oferta_atualizacao[machine.id] = agora
 
-    return UpdateCheckResponse(has_update=False)
+    versao = latest.version
+    if linux:
+        # O agente Linux não usa .exe nem o .bat: recebe só o pacote de código
+        return UpdateCheckResponse(
+            has_update=True, version=versao, notes=latest.notes,
+            url_linux=latest.url_linux, sha256_linux=latest.sha256_linux,
+        )
+    if _versao_tupla(current_version) < VERSAO_SCRIPT_CORRIGIDO:
+        versao += COMANDOS_ENCERRAR_PROCESSO_ANTIGO
+    return UpdateCheckResponse(
+        has_update=True,
+        version=versao,
+        url_service=latest.url_service,
+        url_tray=latest.url_tray,
+        sha256_service=latest.sha256_service,
+        sha256_tray=latest.sha256_tray,
+        notes=latest.notes,
+    )
 
 
 # ── Admin endpoints ───────────────────────────────────────────────────────────
@@ -158,13 +166,12 @@ def list_versions(db: Session = Depends(get_db)):
 )
 def toggle_version(version_id: UUID, db: Session = Depends(get_db)):
     """Ativa ou desativa uma versão (rollback de emergência)."""
-    version = db.query(AgentVersion).filter(AgentVersion.id == version_id).first()
-    if not version:
-        raise HTTPException(status_code=404, detail="Versão não encontrada.")
+    version = _versao_ou_404(db, version_id)
     version.active = not version.active
     db.commit()
     db.refresh(version)
     return version
+
 
 @admin_router.delete(
     "/agent-version/{version_id}",
@@ -172,12 +179,10 @@ def toggle_version(version_id: UUID, db: Session = Depends(get_db)):
 )
 def delete_version(version_id: UUID, db: Session = Depends(get_db)):
     """Deleta uma versão."""
-    version = db.query(AgentVersion).filter(AgentVersion.id == version_id).first()
-    if not version:
-        raise HTTPException(status_code=404, detail="Versão não encontrada.")
-    db.delete(version)
+    db.delete(_versao_ou_404(db, version_id))
     db.commit()
     return {"status": "ok"}
+
 
 @admin_router.put(
     "/agent-version/{version_id}",
@@ -186,10 +191,8 @@ def delete_version(version_id: UUID, db: Session = Depends(get_db)):
 )
 def edit_version(version_id: UUID, payload: AgentVersionUpdate, db: Session = Depends(get_db)):
     """Edita uma versão."""
-    version = db.query(AgentVersion).filter(AgentVersion.id == version_id).first()
-    if not version:
-        raise HTTPException(status_code=404, detail="Versão não encontrada.")
-    
+    version = _versao_ou_404(db, version_id)
+
     if payload.version is not None:
         version.version = payload.version
     if payload.url_service is not None:

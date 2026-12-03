@@ -9,6 +9,27 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-03] — Revisão e limpeza do código da API (etapa 1 de 3) e correção de bugs encontrados
+
+- **Pedido do usuário**: revisar o código e deixá-lo limpo, eficiente e organizado, em etapas (API, agente, painel), sem mudar comportamento; depois pediu para corrigir também os bugs que a revisão achou.
+- **Limpeza (sem mudar contratos)**: código morto removido (funções, schemas `AgentNVR`/`SettingUpdate`, imports), duplicação centralizada: `services/datas.py` (`ler_data_status`, `iso_utc_z`, `FORMATO_STATUS`), `routers/_comum.py` (filtro de dia de Brasília, `escapar_like`, `senha_decifrada`, ZIP da rodada, log do e-mail), helpers locais nos routers (`_obter_equipamento`, antes repetido 20 vezes em `equipamentos.py`; `_recusar_se_bloqueada`; `_conta_ou_404`...). `services/dashboards/widgets.py` (1432 linhas) dividido em `contexto.py`, `telemetria.py` e `status_equipamentos.py`, com os nomes ainda importáveis de `widgets`. `main.py`: os quatro laços de fundo viraram um só `_laco_periodico` (mesma ordem, intervalos e logs); SQL das migrações intocado. Alertas leem as preferências uma vez por conta (antes uma por máquina). Rotas, parâmetros, mensagens, textos do MCP e catálogo de ferramentas iguais (conferido gerando OpenAPI e catálogo do MCP antes e depois). API: ~900 linhas a menos.
+- **Bugs corrigidos**:
+  - E-mail de câmeras offline em DIGIFORT/DEFENSE pegava a foto de referência pelo canal (que não é o da Galeria) e podia anexar a foto de outra câmera: agora pareia como a Galeria e os alertas (`parear_cameras`).
+  - E-mail: câmera sem `online` aparecia "DESCONHECIDO" na linha e "OFFLINE" no resultado; agora OFFLINE nos dois.
+  - Galeria: relatório com `imagem_noite: null` dava erro 500. Download de backup sem máquina vinculada dava 500.
+  - Sincronização de câmeras avulsas com senha antiga sem criptografia dava 500 (agora usa a senha como está, como no resto).
+  - Relatórios do agente (câmeras e backup) e e-mail: com dois equipamentos de mesmo nome (um pausado), atualizavam o primeiro que o banco devolvesse; agora o ativo tem prioridade.
+  - ZIP do Cliente: se o pyzipper falhasse no meio, o `zipfile` gravava de novo o que já tinha entrado (entradas repetidas).
+  - Busca do ZIP no disco caía com uma pasta sem permissão na base dos backups.
+  - Alerta de alarmes: `atualizado_em` fora do formato derrubava a verificação daquele DEFENSE (agora conta como "sem dados").
+  - Lista de backups por Cliente: a subconsulta das máquinas passa a filtrar a conta também (REGRA-010; antes dependia da ordem dos filtros).
+  - OAuth do MCP: o POST do login também exige PKCE S256 (antes só o GET conferia; o `/oauth/token` já recusava).
+  - Widget de câmeras usa o mesmo relógio dos outros widgets da resposta.
+  - E-mail: tipos de equipamento do relatório numa consulta só (antes uma por máquina, com a linha inteira).
+- **Não corrigido (de propósito)**: rotas de salvar/restaurar a Visão Geral não viram ferramenta do MCP (preferência de tela pessoal); limite do link público aceita 239 e não 240 por minuto; `services/dashboards` importa `check_machine_online` de `routers.machines` (camada invertida, sem efeito hoje); `layout_do_banco` descarta layout v1 com altura inválida. Suspeita de câmera trocada no `offline_desde` do relatório de backup conferida e descartada (todas as etapas mantêm ordem e tamanho).
+- **Skills**: `criar-widget-dashboard` (Claude e Gemini) e `especialista-dashboard` apontam os módulos novos de `services/dashboards/`.
+- **Testes**: 302 OK, 2 pulados (eram 297); novos em `tests/test_correcoes_revisao.py` e `tests/test_email_offline_images.py`. Só servidor. Branch `isaque`.
+
 ### [2026-12-03] — Consulta de câmeras pela IA também espera até 45 s (era 90 s)
 
 - **Pedido do usuário**: igualar a consulta de câmeras à de ONUs (entrada abaixo). `ESPERA_MAXIMA_S` em `server/api/services/consultas_cameras_agora.py` caiu para 45 s; vale para `consultar_cameras` e `visao_geral_cliente`. Gravador que passar disso volta com o status guardado e o motivo em `leitura_na_hora`. Textos do MCP, da rota e do `PROJECT_SPEC.md` atualizados. Só servidor. Branch `isaque`.

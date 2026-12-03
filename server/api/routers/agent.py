@@ -1,18 +1,17 @@
 """
-Agent-facing router.
-Windows agent authenticates with X-Client-ID + X-API-Key headers.
+Rotas usadas pelo agente (Windows e Mikrotik).
+O agente se autentica pelos headers X-Client-ID (id da Máquina) + X-API-Key (REGRA-003).
 """
 import asyncio
 import logging
 import re
 from datetime import datetime, timedelta
 from types import SimpleNamespace
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 from uuid import UUID
 
 from pydantic import BaseModel, Field
 from fastapi import APIRouter, Depends, UploadFile, File, HTTPException, Request, Query
-from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from auth import get_current_machine
@@ -38,8 +37,20 @@ from schemas import (
     RTSPTestResponse,
     TIPOS_EQUIPAMENTO,
 )
+from routers._comum import nome_zip_com_maquina, registrar_resultado_email, senha_decifrada
 from routers.machines import check_machine_online
 from services.agent_logs import EVENTO_DETALHE, podar_logs
+# Horário agendado e fuso da máquina: services/agenda.py (também usado pela Visão Geral).
+# `_ultimo_horario_agendado` é importado daqui pelos testes.
+from services.agenda import (
+    RECUPERACAO_TOLERANCIA_MIN,
+    agenda_do_equipamento,
+    descrever_agenda,
+    equipamentos_atrasados,
+    faz_backup,
+    offset_utc_min as _offset_utc_min,
+    ultimo_horario_agendado as _ultimo_horario_agendado,  # noqa: F401
+)
 from services.crypto_service import decrypt
 from services.galeria_vms import (
     parear_cameras,
@@ -58,14 +69,53 @@ from services import aviso_ping, discos_gravador, eventos_sistema, hardware, lei
 from config import settings
 
 logger = logging.getLogger(__name__)
+_logger_notificacoes = logging.getLogger("trilan.notificacoes")
 
 router = APIRouter(prefix="/api/v1/agent", tags=["agent"])
+
+_SENHA_CAMERA_PADRAO = "navarro@123"  # senha padrão das câmeras da Galeria cadastradas sem senha
+_MSG_IP_COMPARTILHADO = "IP compartilhado: informe o canal da câmera na Galeria (e use um agente que envie o canal)."
+
+
+def _recusar_se_bloqueada(machine: Machine) -> None:
+    """Conta vencida/suspensa: 403 nas rotas que gravam dados vindos do agente."""
+    if maquina_bloqueada(machine):
+        raise HTTPException(status_code=403, detail="Conta bloqueada: backups suspensos até a renovação.")
+
+
+def _eh_vms(nvr: NVR) -> bool:
+    """DIGIFORT/DEFENSE: as câmeras são casadas pelo nome (o canal do agente não é o da Galeria)."""
+    return (nvr.tipo or "NVR").upper() in ("DIGIFORT", "DEFENSE")
+
+
+def _equipamento_ativo_por_nome(db: Session, machine: Machine, nome: str):
+    """Equipamento ativo da máquina com esse nome (os relatórios periódicos do agente identificam pelo nome)."""
+    return db.query(NVR).filter(NVR.machine_id == machine.id, NVR.name == nome, NVR.active == True).first()  # noqa: E712
+
+
+def _equipamento_por_nome(db: Session, machine: Machine, nome: str):
+    """Equipamento da máquina com esse nome, o ativo primeiro (com um homônimo pausado, o relatório vai para o
+    ativo); só um pausado com o nome = ele mesmo, como antes."""
+    return (db.query(NVR).filter(NVR.machine_id == machine.id, NVR.name == nome)
+            .order_by(NVR.active.desc()).first())
+
+
+def _backup_da_maquina_ou_404(db: Session, machine: Machine, backup_id: str) -> Backup:
+    """Backup desta máquina pelo id (texto); id inválido ou de outra máquina = 404."""
+    try:
+        backup_uuid = UUID(backup_id)
+    except (ValueError, AttributeError, TypeError):
+        raise HTTPException(status_code=404, detail="Backup record not found")
+    backup = db.query(Backup).filter(Backup.id == backup_uuid, Backup.machine_id == machine.id).first()
+    if not backup:
+        raise HTTPException(status_code=404, detail="Backup record not found")
+    return backup
 
 
 def _build_cameras_config(machine: Machine, nvr: NVR):
     """Monta a lista de câmeras RTSP (ip/usuário/senha decriptada/modelo) de um equipamento
     DIGIFORT/DEFENSE para o agente capturar a imagem da noite no backup. None para outros tipos."""
-    if (nvr.tipo or "NVR").upper() not in ("DIGIFORT", "DEFENSE"):
+    if not _eh_vms(nvr):
         return None
     cams_db = sorted(nvr.cameras_status or [], key=lambda c: c.canal)
     compartilhados = ips_compartilhados(cams_db)
@@ -73,16 +123,12 @@ def _build_cameras_config(machine: Machine, nvr: NVR):
     for c in cams_db:
         if not c.ip:
             continue
-        try:
-            pwd = decrypt(c.password) if c.password else "navarro@123"
-        except Exception:
-            pwd = c.password or "navarro@123"
         out.append({
             "canal": c.canal,
             "nome": c.nome,
             "ip": c.ip,
             "username": c.username or "admin",
-            "password": pwd,
+            "password": senha_decifrada(c.password, _SENHA_CAMERA_PADRAO),
             "modelo": c.modelo or "Hikvision",
             "canal_rtsp": c.canal_rtsp,
             "ip_compartilhado": (c.ip or "").strip() in compartilhados,
@@ -97,16 +143,12 @@ def _build_cameras_config(machine: Machine, nvr: NVR):
     # Fallback: usa câmeras avulsas (tipo == "CAMERA") cadastradas na máquina
     machine_cams = [e for e in machine.equipamentos if (e.tipo or "").upper() == "CAMERA" and e.active and e.ip]
     for idx, mc in enumerate(machine_cams, start=1):
-        try:
-            pwd = decrypt(mc.password) if mc.password else "navarro@123"
-        except Exception:
-            pwd = mc.password or "navarro@123"
         out.append({
             "canal": idx,
             "nome": mc.name,
             "ip": mc.ip,
             "username": mc.username or "admin",
-            "password": pwd,
+            "password": senha_decifrada(mc.password, _SENHA_CAMERA_PADRAO),
             "modelo": (mc.config_extra or {}).get("modelo") or "Hikvision",
             "canal_rtsp": None,
             "ip_compartilhado": False,
@@ -205,6 +247,7 @@ def _limpar_motivos(cameras):
 
 
 def _canal_chave(valor):
+    """Canal como chave de comparação: número quando der, senão texto."""
     try:
         return int(valor)
     except (ValueError, TypeError):
@@ -250,17 +293,6 @@ ESPERA_LONGA_S = 13
 PASSO_LONGO_S = 3
 
 BACKUP_TRAVADO_MIN = 120  # backup em andamento há mais que isso: o painel pode reiniciar o agente mesmo assim
-# Horário agendado e fuso da máquina: services/agenda.py (também usado pela Visão Geral)
-from services.agenda import (  # noqa: E402
-    OFFSET_UTC_PADRAO_MIN,
-    RECUPERACAO_TOLERANCIA_MIN,
-    agenda_do_equipamento,
-    descrever_agenda,
-    equipamentos_atrasados,
-    faz_backup,
-    offset_utc_min as _offset_utc_min,
-    ultimo_horario_agendado as _ultimo_horario_agendado,
-)
 
 
 @router.post("/ping", response_model=PingResponse)
@@ -391,6 +423,7 @@ async def _pedido_pendente(machine_id, machine_id_str: str, em_backup: bool, sup
 
 
 def _iniciar_ping(db: Session, machine: Machine, body: PingRequest | None) -> None:
+    """Parte inicial do ping (roda em thread): last_seen, telemetria, versão e histórico, já gravados."""
     agora = datetime.utcnow()
     visto_antes = machine.last_seen
     machine.last_seen = agora
@@ -463,13 +496,14 @@ def _concluir_ping(db: Session, machine_id, body: PingRequest | None, em_backup:
     if should_backup and backup_equipamentos:
         log_msg += f" (só {len(backup_equipamentos)} equipamento(s))"
     db.add(AgentLog(machine_id=machine.id, event_type="ping", message=log_msg))
-    
+
     # Poda dos logs: política de retenção (pings e eventos da máquina)
     podar_logs(db, machine.id, datetime.utcnow())
 
     db.commit()
     return PingResponse(status="ok", restart=should_restart, backup=should_backup,
                         backup_equipamentos=backup_equipamentos if should_backup else None)
+
 
 @router.post("/rtsp-result")
 async def receive_rtsp_result(
@@ -484,6 +518,7 @@ async def receive_rtsp_result(
         task_data["result"] = result
         task_data["event"].set()
     return {"status": "ok"}
+
 
 @router.post("/conexao-progresso")
 def receive_conexao_progresso(
@@ -527,12 +562,15 @@ def receive_leitura_cameras(
 ):
     """Agente envia as câmeras lidas a pedido do painel: primeiro a lista, depois com a verificação de gravação.
     Grava no equipamento como o relatório de backup faria, sem contar como backup."""
-    if maquina_bloqueada(machine):
-        raise HTTPException(status_code=403, detail="Conta bloqueada: backups suspensos até a renovação.")
+    _recusar_se_bloqueada(machine)
     eq_id = leitura_cameras.equipamento_da(str(machine.id), body.task_id)
     if eq_id is None:
         return {"status": "ignorado"}
-    nvr = db.query(NVR).filter(NVR.id == UUID(eq_id), NVR.machine_id == machine.id).first()
+    try:
+        eq_uuid = UUID(str(eq_id))
+    except ValueError:
+        return {"status": "ignorado"}
+    nvr = db.query(NVR).filter(NVR.id == eq_uuid, NVR.machine_id == machine.id).first()
     if nvr is not None and body.cameras:
         _aplicar_leitura(db, nvr, _limpar_motivos(body.cameras), body.etapa, datetime.utcnow())  # REGRA-001
         db.commit()
@@ -547,7 +585,7 @@ def _aplicar_leitura(db: Session, nvr: NVR, cameras: list, etapa: str, agora: da
     Etapa "final": substitui a lista, com a gravação verificada agora.
     Etapa "status": como a "lista"; no Digifort só muda online/offline das câmeras já conhecidas (o status vem de
     ping e não cobre câmera sem IP, que sumiria se a lista fosse substituída)."""
-    vms = (nvr.tipo or "NVR").upper() in ("DIGIFORT", "DEFENSE")
+    vms = _eh_vms(nvr)
     anteriores = nvr.last_recording_status if isinstance(nvr.last_recording_status, list) else []
     if etapa == "status" and (nvr.tipo or "").upper() == "DIGIFORT" and anteriores:
         novas, _ = atualizar_presenca(anteriores, cameras, agora, por_nome=True)
@@ -591,6 +629,7 @@ async def receive_alarme_comando_resultado(
         comando["event"].set()
     return {"status": "ok"}
 
+
 @router.post("/nvr-cameras/night-image")
 def receive_night_image(
     body: NVRCameraNightImage,
@@ -598,15 +637,11 @@ def receive_night_image(
     db: Session = Depends(get_db),
 ):
     """Agent posts the night image of an NVR channel."""
-    nvr = db.query(NVR).filter(
-        NVR.machine_id == machine.id, 
-        NVR.name == body.nvr_name,
-        NVR.active == True
-    ).first()
+    nvr = _equipamento_ativo_por_nome(db, machine, body.nvr_name)
     if not nvr:
         return {"status": "error", "message": "NVR não encontrado ou inativo"}
 
-    vms = (nvr.tipo or "NVR").upper() in ("DIGIFORT", "DEFENSE")
+    vms = _eh_vms(nvr)
     canal = body.canal
     camera = None
     if vms:
@@ -617,20 +652,14 @@ def receive_night_image(
         _, _, camera, canal = parear_cameras(cameras_db, entrada)[0]
 
         if camera is not None:
-            if bloqueada_por_ip_compartilhado(camera, cameras_db) or (
+            ip_ambiguo = bloqueada_por_ip_compartilhado(camera, cameras_db) or (
                 (camera.ip or "").strip() in ips_compartilhados(cameras_db) and body.canal_rtsp != camera.canal_rtsp
-            ):
-                return {
-                    "status": "ignored",
-                    "message": "IP compartilhado: informe o canal da câmera na Galeria (e use um agente que envie o canal).",
-                }
+            )
         else:
             body_ip = (body.ip or "").strip()
-            if body_ip and any((c.ip or "").strip() == body_ip for c in cameras_db):
-                return {
-                    "status": "ignored",
-                    "message": "IP compartilhado: informe o canal da câmera na Galeria (e use um agente que envie o canal).",
-                }
+            ip_ambiguo = bool(body_ip) and any((c.ip or "").strip() == body_ip for c in cameras_db)
+        if ip_ambiguo:
+            return {"status": "ignored", "message": _MSG_IP_COMPARTILHADO}
     else:
         camera = db.query(NVRCamera).filter(NVRCamera.nvr_id == nvr.id, NVRCamera.canal == canal).first()
 
@@ -656,6 +685,7 @@ def receive_night_image(
     db.commit()
     return {"status": "ok"}
 
+
 @router.post("/olt/status")
 def receive_olt_status(
     body: StatusOltReport,
@@ -663,12 +693,11 @@ def receive_olt_status(
     db: Session = Depends(get_db),
 ):
     """Status periódico das OLTs de uma UNM2000 (ONUs, PONs, placas por SNMP)."""
-    if maquina_bloqueada(machine):
-        raise HTTPException(status_code=403, detail="Conta bloqueada: backups suspensos até a renovação.")
+    _recusar_se_bloqueada(machine)
 
     atualizados = 0
     for item in body.equipamentos:
-        nvr = db.query(NVR).filter(NVR.machine_id == machine.id, NVR.name == item.nome, NVR.active == True).first()
+        nvr = _equipamento_ativo_por_nome(db, machine, item.nome)
         if not nvr or (nvr.tipo or "").upper() != "OLT":
             continue
         # Naive em UTC (REGRA-001)
@@ -681,7 +710,7 @@ def receive_olt_status(
             try:
                 verificar_olt_equipamento(db, nvr)
             except Exception:
-                logging.getLogger("trilan.notificacoes").exception("Falha ao verificar as ONUs de '%s'", nvr.name)
+                _logger_notificacoes.exception("Falha ao verificar as ONUs de '%s'", nvr.name)
     db.commit()
     return {"status": "ok", "atualizados": atualizados}
 
@@ -697,13 +726,12 @@ def receive_antenas_status(
     from services.antenas import mesclar_status
     from services.notificacoes import verificar_antenas_equipamento
 
-    if maquina_bloqueada(machine):
-        raise HTTPException(status_code=403, detail="Conta bloqueada: backups suspensos até a renovação.")
+    _recusar_se_bloqueada(machine)
 
     agora = datetime.utcnow()  # naive em UTC (REGRA-001)
     atualizados = 0
     for item in body.equipamentos:
-        nvr = db.query(NVR).filter(NVR.machine_id == machine.id, NVR.name == item.nome, NVR.active == True).first()
+        nvr = _equipamento_ativo_por_nome(db, machine, item.nome)
         if not nvr or (nvr.tipo or "").upper() != "ANTENA":
             continue
         nvr.antena_status = mesclar_status(nvr.antena_status, item.model_dump(), agora)
@@ -712,7 +740,7 @@ def receive_antenas_status(
         try:
             verificar_antenas_equipamento(db, nvr, agora)
         except Exception:
-            logging.getLogger("trilan.notificacoes").exception("Falha ao verificar as antenas de '%s'", nvr.name)
+            _logger_notificacoes.exception("Falha ao verificar as antenas de '%s'", nvr.name)
     db.commit()
     return {"status": "ok", "atualizados": atualizados}
 
@@ -727,16 +755,14 @@ def receive_alarmes_status(
     Já verifica as notificações ALARME do equipamento: um disparo não espera o ciclo de 10 min das notificações."""
     from services.notificacoes import verificar_alarmes_equipamento
 
-    if maquina_bloqueada(machine):
-        raise HTTPException(status_code=403, detail="Conta bloqueada: backups suspensos até a renovação.")
+    _recusar_se_bloqueada(machine)
 
     atualizados = 0
-    agora = datetime.utcnow()
+    agora = datetime.utcnow()  # naive em UTC (REGRA-001)
     for item in body.equipamentos:
-        nvr = db.query(NVR).filter(NVR.machine_id == machine.id, NVR.name == item.nome, NVR.active == True).first()
+        nvr = _equipamento_ativo_por_nome(db, machine, item.nome)
         if not nvr or (nvr.tipo or "").upper() != "DEFENSE":
             continue
-        # Naive em UTC (REGRA-001)
         nvr.last_alarm_status = {
             "atualizado_em": agora.strftime("%Y-%m-%dT%H:%M:%S"),
             "ip": item.ip, "erro": item.erro, "alarmes": item.alarmes, "incendio": item.incendio,
@@ -758,18 +784,17 @@ def receive_cameras_status(
     db: Session = Depends(get_db),
 ):
     """Heartbeat periódico de status de presença online/offline das câmeras."""
-    if maquina_bloqueada(machine):
-        raise HTTPException(status_code=403, detail="Conta bloqueada: backups suspensos até a renovação.")
+    _recusar_se_bloqueada(machine)
 
     agora = datetime.utcnow()
     total = 0
 
     for item in body.equipamentos:
-        nvr = db.query(NVR).filter(NVR.machine_id == machine.id, NVR.name == item.nome).first()
+        nvr = _equipamento_por_nome(db, machine, item.nome)
         if not nvr or not nvr.active or not isinstance(nvr.last_recording_status, list) or not nvr.last_recording_status:
             continue
 
-        vms = (nvr.tipo or "NVR").upper() in ("DIGIFORT", "DEFENSE")
+        vms = _eh_vms(nvr)
         leituras = [c.model_dump() for c in item.cameras]
         nova_lista, qtd = atualizar_presenca(nvr.last_recording_status, leituras, agora, por_nome=vms)
         if qtd > 0:
@@ -800,11 +825,8 @@ def receive_backup_report(
     db: Session = Depends(get_db),
 ):
     """Agent posts the backup result. Server creates a Backup record."""
-    if maquina_bloqueada(machine):
-        raise HTTPException(status_code=403, detail="Conta bloqueada: backups suspensos até a renovação.")
+    _recusar_se_bloqueada(machine)
 
-    from datetime import datetime
-    
     # Usa a hora real do servidor, ignorando o relógio da máquina
     server_finished_at = datetime.utcnow()
     # Subtrai o tempo que a máquina diz que levou para achar o "started_at" real do servidor
@@ -814,7 +836,7 @@ def receive_backup_report(
     nvr_results_with_type = []
     for r in body.nvr_results:
         r_dict = r.model_dump()
-        nvr = db.query(NVR).filter(NVR.machine_id == machine.id, NVR.name == r.nome).first()
+        nvr = _equipamento_por_nome(db, machine, r.nome)
         if nvr:
             r_dict["tipo"] = nvr.tipo
             # Base do "backup perdido" por equipamento (cada um com a sua agenda)
@@ -825,11 +847,9 @@ def receive_backup_report(
                 # não apaga a lista conhecida, só marca o estado de cada câmera como não verificado
                 nvr.last_recording_status = _cameras_nao_verificadas(nvr.last_recording_status)
             elif r.cameras is not None:
-                vms = (nvr.tipo or "NVR").upper() in ("DIGIFORT", "DEFENSE")
+                vms = _eh_vms(nvr)
                 anteriores = nvr.last_recording_status
-                novas = _manter_imagem_noite(
-                    anteriores, _limpar_motivos(r.cameras), por_nome=vms
-                )
+                novas = _manter_imagem_noite(anteriores, _limpar_motivos(r.cameras), por_nome=vms)
                 novas = aplicar_presenca(anteriores, novas, server_finished_at, por_nome=vms)
                 nvr.last_recording_status = novas
                 if r.status != "ERRO" or novas:
@@ -850,7 +870,7 @@ def receive_backup_report(
                 historico.com_seguranca(db, "gravador", lambda: historico.registrar_gravador(
                     db, nvr, telemetria_gravador, server_finished_at))
         else:
-            r_dict["tipo"] = "NVR" # default fallback se foi excluido
+            r_dict["tipo"] = "NVR"  # equipamento excluído depois do backup
         nvr_results_with_type.append(r_dict)
 
     backup = Backup(
@@ -901,12 +921,11 @@ def receive_backup_report(
                 next_online_machine = m
                 next_idx = idx
                 break
-            else:
-                db.add(AgentLog(
-                    machine_id=m.id,
-                    event_type="queue_backup_skipped",
-                    message=f"Máquina '{m.name}' está OFFLINE. Pulada na fila do Cliente '{customer.name}'."
-                ))
+            db.add(AgentLog(
+                machine_id=m.id,
+                event_type="queue_backup_skipped",
+                message=f"Máquina '{m.name}' está OFFLINE. Pulada na fila do Cliente '{customer.name}'."
+            ))
 
         if next_online_machine is not None:
             customer.queue_current_index = next_idx
@@ -928,11 +947,10 @@ def receive_backup_report(
     return BackupReportResponse(backup_id=backup.id)
 
 
-# Rota síncrona (def): o FastAPI a executa no threadpool, então DB, disco e SMTP
-# (que pode levar dezenas de segundos) não bloqueiam o event loop.
 def _registrar_zip_recebido(db, request, machine, backup, backup_id, zip_path, zip_size, date_str):
     """Passos de depois de gravar o ZIP: tamanho no registro, e-mail do relatório (ou rodada do Cliente).
-    Compartilhado pelo envio comum (multipart) e pelo envio em túnel (corpo em pedaços)."""
+    Compartilhado pelo envio comum (multipart) e pelo envio em túnel (corpo em pedaços). Síncrono: roda no
+    threadpool, então banco, disco e SMTP (que pode levar dezenas de segundos) não bloqueiam o laço de eventos."""
     backup.zip_filename = zip_path.name
     backup.zip_size = (backup.zip_size or 0) + zip_size
     db.commit()
@@ -942,13 +960,11 @@ def _registrar_zip_recebido(db, request, machine, backup, backup_id, zip_path, z
     if machine.customer_id is not None and backup.run_id is not None:
         return {"status": "ok", "zip_size": zip_size, "email_sent": False}
 
-    # Send email (máquina sem Cliente)
-    nvr_results = backup.nvr_results or []
-
+    # Máquina sem Cliente: e-mail a cada envio
     email_sent = send_backup_report(
         machine_name=machine.name,
         date_str=date_str,
-        nvr_results=nvr_results,
+        nvr_results=backup.nvr_results or [],
         recipients=machine.email_to or [],
         db=db,
         zip_path=zip_path,
@@ -958,23 +974,7 @@ def _registrar_zip_recebido(db, request, machine, backup, backup_id, zip_path, z
         machine_id=machine.id,
     )
     backup.email_sent = email_sent or backup.email_sent
-
-    if email_sent:
-        recipients_str = ", ".join(machine.email_to) if machine.email_to else "destinatários configurados"
-        db.add(AgentLog(
-            machine_id=machine.id,
-            event_type="email_sent",
-            message=f"E-mail de relatório enviado com sucesso para: {recipients_str}."
-        ))
-    else:
-        recipients_str = ", ".join(machine.email_to) if machine.email_to else "nenhum destinatário cadastrado"
-        db.add(AgentLog(
-            machine_id=machine.id,
-            event_type="email_error",
-            nivel="ERROR",
-            message=f"Falha no envio de e-mail de relatório ({recipients_str}). Verifique configurações SMTP e destinatários."
-        ))
-
+    registrar_resultado_email(db, machine, email_sent)
     db.commit()
 
     return {"status": "ok", "zip_size": zip_size, "email_sent": email_sent}
@@ -988,19 +988,8 @@ def _preparar_upload(db: Session, machine: Machine, backup_id: str, device_type:
     disco lento) e antes a sessão ficava "idle in transaction" segurando uma conexão do pool durante todo o envio
     (pool esgotado em 24/11/2026). Por isso a pasta do Cliente vai como cópia simples (id e nome), sem lazy load.
     Retorna (backup, date_str, clean_device_type, filename, dados_da_pasta)."""
-    if maquina_bloqueada(machine):
-        raise HTTPException(status_code=403, detail="Conta bloqueada: backups suspensos até a renovação.")
-
-    try:
-        backup_uuid = UUID(backup_id)
-    except (ValueError, AttributeError, TypeError):
-        raise HTTPException(status_code=404, detail="Backup record not found")
-
-    backup = db.query(Backup).filter(
-        Backup.id == backup_uuid, Backup.machine_id == machine.id
-    ).first()
-    if not backup:
-        raise HTTPException(status_code=404, detail="Backup record not found")
+    _recusar_se_bloqueada(machine)
+    backup = _backup_da_maquina_ou_404(db, machine, backup_id)
 
     clean_device_type = (device_type or tipo_padrao).strip().upper()
     if clean_device_type not in TIPOS_EQUIPAMENTO and clean_device_type != "MIXED":
@@ -1010,15 +999,8 @@ def _preparar_upload(db: Session, machine: Machine, backup_id: str, device_type:
         )
 
     date_str = (backup.started_at or datetime.utcnow()).strftime("%d-%m-%Y")
-    clean_machine = _sanitize_name(machine.name)
-    raw_filename = nome_arquivo or f"backup_{clean_device_type.lower()}_{date_str}.zip"
-    if clean_machine.lower() not in raw_filename.lower():
-        if raw_filename.startswith("backup_"):
-            filename = f"backup_{clean_machine}_{raw_filename[7:]}"
-        else:
-            filename = f"backup_{clean_machine}_{raw_filename}"
-    else:
-        filename = raw_filename
+    filename = nome_zip_com_maquina(
+        _sanitize_name(machine.name), nome_arquivo or f"backup_{clean_device_type.lower()}_{date_str}.zip")
 
     customer = machine.customer
     pasta = {
@@ -1112,6 +1094,7 @@ async def upload_backup_zip_stream(
 
 
 class ResultadoEquipamento(BaseModel):
+    """Correção do status de um equipamento num backup já relatado (agente em túnel)."""
     nome: str
     status: str = Field(..., min_length=1, max_length=40)
 
@@ -1125,13 +1108,7 @@ def corrigir_resultado_equipamento(
 ):
     """Agente em túnel (Mikrotik): o relatório sai antes do envio, com o status provisório; se a leitura ou o envio
     falhar no meio (tamanho/hash divergente, SMB caiu), o agente corrige o status do equipamento aqui."""
-    try:
-        backup_uuid = UUID(backup_id)
-    except (ValueError, AttributeError, TypeError):
-        raise HTTPException(status_code=404, detail="Backup record not found")
-    backup = db.query(Backup).filter(Backup.id == backup_uuid, Backup.machine_id == machine.id).first()
-    if not backup:
-        raise HTTPException(status_code=404, detail="Backup record not found")
+    backup = _backup_da_maquina_ou_404(db, machine, backup_id)
 
     novo = body.status.strip().upper()
     itens = [dict(i) if isinstance(i, dict) else i for i in (backup.nvr_results or [])]
@@ -1148,7 +1125,9 @@ def corrigir_resultado_equipamento(
              "ERROR" if all(s == "ERRO" for s in statuses) else "PARTIAL")
     backup.nvr_results = itens          # reatribui: o JSON só é gravado se o objeto mudar
     backup.status = geral
-    if machine.last_backup_at is not None and backup.finished_at is not None             and abs((machine.last_backup_at - backup.finished_at).total_seconds()) < 1:
+    # Só mexe no status da máquina se este backup for o último dela
+    if (machine.last_backup_at is not None and backup.finished_at is not None
+            and abs((machine.last_backup_at - backup.finished_at).total_seconds()) < 1):
         machine.last_backup_status = geral
     db.commit()
     return {"status": "ok", "geral": geral}

@@ -7,6 +7,8 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
+from services.datas import FORMATO_STATUS as FORMATO_DATA  # `offline_desde`: texto UTC naive (REGRA-001)
+
 
 def formatar_offline_ha(segundos: int, aprox: bool = False) -> str:
     """Formata o tempo em que a câmera está offline para exibição legível (ex.: 'há 3h', 'há 5 dias')."""
@@ -70,6 +72,38 @@ def comunicacao_camera(st: dict) -> Optional[str]:
     return None
 
 
+def _limpar_offline(destino: dict) -> None:
+    destino.pop("offline_desde", None)
+    destino.pop("offline_desde_aprox", None)
+
+
+def _herdar_offline_desde(destino: dict, anterior: Optional[dict]) -> bool:
+    """Copia `offline_desde` (e a marca de aproximado) do registro anterior. False se ele não tinha a data."""
+    desde = anterior.get("offline_desde") if anterior else None
+    if not (isinstance(desde, str) and desde.strip()):
+        return False
+    destino["offline_desde"] = desde
+    if anterior.get("offline_desde_aprox"):
+        destino["offline_desde_aprox"] = True
+    else:
+        destino.pop("offline_desde_aprox", None)
+    return True
+
+
+def _marcar_offline(destino: dict, anterior: Optional[dict], agora: datetime) -> None:
+    """Câmera offline agora: mantém a data de início da queda ou começa a contar."""
+    if _herdar_offline_desde(destino, anterior):
+        return
+    if anterior is not None and comunicacao_camera(anterior) == "OFFLINE":
+        # Já estava offline antes de existir `offline_desde`: conta 1 dia, marcado como aproximado
+        destino["offline_desde"] = (agora - timedelta(days=1)).strftime(FORMATO_DATA)
+        destino["offline_desde_aprox"] = True
+    else:
+        # Câmera nova ou que estava ONLINE/desconhecida
+        destino["offline_desde"] = agora.strftime(FORMATO_DATA)
+        destino.pop("offline_desde_aprox", None)
+
+
 def aplicar_presenca(
     anterior: Optional[List[Any]],
     novo: Optional[List[Any]],
@@ -99,33 +133,12 @@ def aplicar_presenca(
         ant = mapa_antigos.get(k) if k is not None else None
 
         if com == "ONLINE":
-            copia.pop("offline_desde", None)
-            copia.pop("offline_desde_aprox", None)
+            _limpar_offline(copia)
         elif com == "OFFLINE":
-            ant_offline_desde = ant.get("offline_desde") if ant else None
-            if ant and isinstance(ant_offline_desde, str) and ant_offline_desde.strip():
-                copia["offline_desde"] = ant_offline_desde
-                if ant.get("offline_desde_aprox"):
-                    copia["offline_desde_aprox"] = True
-                else:
-                    copia.pop("offline_desde_aprox", None)
-            elif ant is not None and comunicacao_camera(ant) == "OFFLINE":
-                # Já estava offline antes desta funcionalidade
-                copia["offline_desde"] = (agora - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%S")
-                copia["offline_desde_aprox"] = True
-            else:
-                # Câmera nova ou que estava ONLINE/desconhecida
-                copia["offline_desde"] = agora.strftime("%Y-%m-%dT%H:%M:%S")
-                copia.pop("offline_desde_aprox", None)
+            _marcar_offline(copia, ant, agora)
         else:
             # Estado incerto (None, "ERRO_COMUNICACAO", "DESCONHECIDO"...): não zera contagem
-            ant_offline_desde = ant.get("offline_desde") if ant else None
-            if ant and isinstance(ant_offline_desde, str) and ant_offline_desde.strip():
-                copia["offline_desde"] = ant_offline_desde
-                if ant.get("offline_desde_aprox"):
-                    copia["offline_desde_aprox"] = True
-                else:
-                    copia.pop("offline_desde_aprox", None)
+            _herdar_offline_desde(copia, ant)
 
         saida.append(copia)
 
@@ -163,24 +176,9 @@ def atualizar_presenca(
             entrada["online"] = is_online
 
             if is_online:
-                entrada.pop("offline_desde", None)
-                entrada.pop("offline_desde_aprox", None)
+                _limpar_offline(entrada)
             else:
-                ant_offline_desde = item.get("offline_desde")
-                if isinstance(ant_offline_desde, str) and ant_offline_desde.strip():
-                    entrada["offline_desde"] = ant_offline_desde
-                    if item.get("offline_desde_aprox"):
-                        entrada["offline_desde_aprox"] = True
-                    else:
-                        entrada.pop("offline_desde_aprox", None)
-                elif comunicacao_camera(item) == "OFFLINE":
-                    # Já estava offline antes, mas sem offline_desde
-                    entrada["offline_desde"] = (agora - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%S")
-                    entrada["offline_desde_aprox"] = True
-                else:
-                    # Estava online ou desconhecido
-                    entrada["offline_desde"] = agora.strftime("%Y-%m-%dT%H:%M:%S")
-                    entrada.pop("offline_desde_aprox", None)
+                _marcar_offline(entrada, item, agora)
 
             qtd_atualizadas += 1
 
@@ -199,7 +197,7 @@ def segundos_offline(st: dict, agora: datetime) -> Tuple[Optional[int], bool]:
         return None, False
 
     try:
-        dt = datetime.strptime(offline_desde, "%Y-%m-%dT%H:%M:%S")
+        dt = datetime.strptime(offline_desde, FORMATO_DATA)
     except (ValueError, TypeError):
         return None, False
 

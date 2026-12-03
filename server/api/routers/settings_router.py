@@ -1,4 +1,6 @@
-﻿from typing import Dict
+﻿"""Configurações do sistema (SMTP, retenção) e troca da senha do login legado. Só o super admin (verify_admin_token)."""
+from typing import Dict
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
@@ -17,9 +19,8 @@ ALLOWED_KEYS = {"smtp_server", "smtp_port", "smtp_email", "smtp_password", "rete
 # para ninguém trocar a senha gravando um hash escolhido por ele. O GET nunca devolve a chave.
 
 
-@router.get("", response_model=SettingsResponse, dependencies=[Depends(verify_admin_token)])
-def get_settings(db: Session = Depends(get_db)):
-    """Configurações do sistema (SMTP, retenção dos backups)."""
+def _resposta(db: Session) -> SettingsResponse:
+    """Configurações gravadas, sem as senhas (SMTP e administrador)."""
     rows = {r.key: r.value for r in db.query(Setting).all()}
     return SettingsResponse(
         smtp_server=rows.get("smtp_server"),
@@ -27,6 +28,12 @@ def get_settings(db: Session = Depends(get_db)):
         smtp_email=rows.get("smtp_email"),
         retention_days=rows.get("retention_days"),
     )
+
+
+@router.get("", response_model=SettingsResponse, dependencies=[Depends(verify_admin_token)])
+def get_settings(db: Session = Depends(get_db)):
+    """Configurações do sistema (SMTP, retenção dos backups)."""
+    return _resposta(db)
 
 
 @router.put("", response_model=SettingsResponse, dependencies=[Depends(verify_admin_token)])
@@ -49,10 +56,4 @@ def update_settings(body: Dict[str, str], db: Session = Depends(get_db)):
         else:
             db.add(Setting(key=key, value=value))
     db.commit()
-    rows = {r.key: r.value for r in db.query(Setting).all()}
-    return SettingsResponse(
-        smtp_server=rows.get("smtp_server"),
-        smtp_port=rows.get("smtp_port"),
-        smtp_email=rows.get("smtp_email"),
-        retention_days=rows.get("retention_days"),
-    )
+    return _resposta(db)

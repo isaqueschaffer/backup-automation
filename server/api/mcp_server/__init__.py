@@ -5,4 +5,5 @@
 - executor.py: chama a rota dentro do próprio processo com um JWT curto do usuário (marca "via": "mcp").
 - oauth.py: servidor OAuth 2.1 (PKCE, registro dinâmico e metadados por URL) para os conectores dos apps.
 - tokens.py: tokens pessoais e OAuth (só o hash no banco).
+- imagens.py: tira as fotos de câmera do JSON e as entrega como imagem, link temporário e quadro de fotos (widget).
 """

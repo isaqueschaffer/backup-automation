@@ -12,11 +12,11 @@ RUN_UPLOAD_GRACE_SECONDS (tempo para o ZIP chegar), ou `now >= deadline_at`.
 Datetimes gravados são naive UTC (REGRA-001).
 """
 import logging
-from pathlib import Path
 import tempfile
-from types import SimpleNamespace
 import zipfile
 from datetime import datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Iterator, List, Optional
 from uuid import UUID
 
@@ -515,6 +515,13 @@ def write_extracted_backup(
             logger.warning("Falha ao decriptar a senha da máquina %s — tentando sem senha.", machine_name)
 
     extracted_any = False
+    gravados: set = set()  # se o pyzipper falhar no meio, o zipfile padrão não grava de novo o que já entrou
+
+    def _gravar(nome: str, dados: bytes) -> None:
+        if nome not in gravados:
+            gravados.add(nome)
+            zf_out.writestr(nome, dados)
+
     try:
         # Tenta abrir com pyzipper (suporta AES e padrão)
         with pyzipper.AESZipFile(str(path), "r") as zf_in:
@@ -534,14 +541,13 @@ def write_extracted_backup(
                                     if not nested_name.endswith("/"):
                                         nested_data = nested_zf.read(nested_name)
                                         target_name = f"{folder}/{parent_dir}/{nested_name}" if parent_dir else f"{folder}/{nested_name}"
-                                        zf_out.writestr(target_name, nested_data)
+                                        _gravar(target_name, nested_data)
                                 extracted_any = True
                                 continue
                         except Exception as e_nested:
                             logger.debug("Arquivo %s não é um zip aninhado válido: %s", inner_name, e_nested)
 
-                    arcname = f"{folder}/{inner_name}"
-                    zf_out.writestr(arcname, data)
+                    _gravar(f"{folder}/{inner_name}", data)
                     extracted_any = True
                 except Exception as ex:
                     logger.warning("Falha ao extrair '%s' do ZIP de %s: %s", inner_name, machine_name, ex)
@@ -554,9 +560,9 @@ def write_extracted_backup(
                 for inner_name in zf_std.namelist():
                     if inner_name.endswith("/"):
                         continue
-                    data = zf_std.read(inner_name)
-                    arcname = f"{folder}/{inner_name}"
-                    zf_out.writestr(arcname, data)
+                    if f"{folder}/{inner_name}" in gravados:
+                        continue
+                    _gravar(f"{folder}/{inner_name}", zf_std.read(inner_name))
                     extracted_any = True
         except Exception as ex2:
             logger.error("Falha total ao abrir o ZIP de %s: %s — incluindo o ZIP original.", machine_name, ex2)
@@ -632,24 +638,6 @@ def _montar_zip(db: Session, itens: List[dict], client_password: Optional[str]):
         return None
     tmp.seek(0)
     return tmp
-
-
-def build_single_backup_zip_with_customer_password(
-    db: Session,
-    backup: Backup,
-    client_password: Optional[str] = None,
-):
-    """Gera o arquivo de um backup individual de máquina utilizando a senha do Cliente.
-    Se o cliente possuir senha configurada, protege o ZIP com a senha do cliente (AES-WZ).
-    Se o cliente usar padrão (sem senha), gera o ZIP sem senha.
-    Os arquivos internos da máquina são desencriptados com a senha da máquina e gravados sem senha interna.
-    """
-    machine = backup.machine
-    if not machine or not backup.zip_filename:
-        return None
-    customer = machine.customer
-    itens = [_item_zip(machine, backup, customer)]
-    return _montar_zip(db, itens, _senha_do_cliente(customer, client_password))
 
 
 def build_run_zip(db: Session, run: CustomerBackupRun, client_password: Optional[str] = None):

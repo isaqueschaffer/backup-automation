@@ -1,3 +1,4 @@
+"""Layout do dashboard (grade, migração dos schemas antigos, layouts padrão) e validação das referências."""
 import copy
 from typing import Any, Dict, List, Literal, Optional, Set, Tuple
 from uuid import UUID
@@ -219,42 +220,39 @@ def _parse_uuid(val: Any) -> Optional[UUID]:
         return None
 
 
+# Widgets cuja config escolhe equipamentos (`equipamentos` e, na telemetria, as chaves de `discos`)
+_TIPOS_COM_EQUIPAMENTOS = ("cameras", "telemetria_equipamentos", "status_nvr", "antenas", "status_olt", "alarmes_defense")
+
+
+def _uuids(valores: Any) -> Set[UUID]:
+    """UUIDs válidos de uma lista ou das chaves de um dicionário; o resto é ignorado."""
+    if not isinstance(valores, (list, dict)):
+        return set()
+    return {u for u in (_parse_uuid(v) for v in valores) if u}
+
+
 def ids_referenciados(layout: DashboardLayout) -> Tuple[Set[UUID], Set[UUID]]:
+    """(ids de máquinas, ids de equipamentos) citados nas configs dos widgets."""
     ids_de_maquinas: Set[UUID] = set()
     ids_de_equipamentos: Set[UUID] = set()
     for w in layout.widgets:
-        maqs = w.config.get("maquinas")
-        if isinstance(maqs, list):
-            for m in maqs:
-                u = _parse_uuid(m)
-                if u:
-                    ids_de_maquinas.add(u)
-        if w.tipo in ("cameras", "telemetria_equipamentos", "status_nvr", "antenas", "status_olt", "alarmes_defense"):
-            eqs = w.config.get("equipamentos")
-            if isinstance(eqs, list):
-                for e in eqs:
-                    u = _parse_uuid(e)
-                    if u:
-                        ids_de_equipamentos.add(u)
-            if w.tipo == "telemetria_equipamentos":
-                discos_cfg = w.config.get("discos")
-                if isinstance(discos_cfg, dict):
-                    for chave in discos_cfg.keys():
-                        u = _parse_uuid(chave)
-                        if u:
-                            ids_de_equipamentos.add(u)
+        if isinstance(w.config.get("maquinas"), list):
+            ids_de_maquinas |= _uuids(w.config["maquinas"])
+        if w.tipo in _TIPOS_COM_EQUIPAMENTOS:
+            if isinstance(w.config.get("equipamentos"), list):
+                ids_de_equipamentos |= _uuids(w.config["equipamentos"])
+            if w.tipo == "telemetria_equipamentos" and isinstance(w.config.get("discos"), dict):
+                ids_de_equipamentos |= _uuids(w.config["discos"])
     return ids_de_maquinas, ids_de_equipamentos
 
 
 def validar_referencias(db: Session, customer_id: UUID, layout: DashboardLayout) -> None:
     if any(REGISTRO[w.tipo].so_visao_geral for w in layout.widgets):
         raise HTTPException(status_code=422, detail="Este componente só existe na Visão Geral.")
-    maq_rows = db.query(Machine.id).filter(Machine.customer_id == customer_id).all()
-    maq_ids = {r[0] for r in maq_rows}
+    maq_ids = {r[0] for r in db.query(Machine.id).filter(Machine.customer_id == customer_id)}
     eq_ids: Set[UUID] = set()
     if maq_ids:
-        eq_rows = db.query(NVR.id).filter(NVR.machine_id.in_(maq_ids)).all()
-        eq_ids = {r[0] for r in eq_rows}
+        eq_ids = {r[0] for r in db.query(NVR.id).filter(NVR.machine_id.in_(maq_ids))}
     ids_m, ids_e = ids_referenciados(layout)
     if not ids_m.issubset(maq_ids) or not ids_e.issubset(eq_ids):
         raise HTTPException(

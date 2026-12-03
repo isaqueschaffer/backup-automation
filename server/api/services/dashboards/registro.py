@@ -1,3 +1,4 @@
+"""Registro dos tipos de widget: cada módulo de widgets chama `registrar` ao ser importado."""
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Type
 

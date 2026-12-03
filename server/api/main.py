@@ -1,22 +1,28 @@
+"""Aplicação FastAPI: migrações inline no início (REGRA-007), rotas, MCP, tarefas de fundo e /api/v1/stats."""
 import asyncio
 import logging
 from datetime import datetime
-from fastapi import FastAPI, Depends
+from typing import Callable
+
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import func, inspect, text
 from sqlalchemy.orm import Session, selectinload
-from sqlalchemy import func, text, inspect
 
-from database import Base, engine, get_db, SessionLocal
-from models import Machine, Customer, Backup, Plano
-from schemas import StatsResponse
 from auth import Contexto, get_contexto
-from services.escopo import filtrar_maquinas, filtrar_por_conta
-from services.agenda import inicio_do_dia_brasilia_utc, maquina_online, sem_backup_desde_o_agendado
 from config import settings
-from routers import auth_router, machines, customers, nvrs, backups, agent, settings_router, equipamentos, dashboards, public_dashboard, visao_geral, storage_admin, contas_admin, conta, notificacoes, auditoria, consultas, historico
-from routers.agent_update import agent_router as update_agent_router, admin_router as update_admin_router
+from database import Base, SessionLocal, engine, get_db
+from models import Backup, Customer, Machine, Plano
+from routers import (
+    agent, auditoria, auth_router, backups, consultas, conta, contas_admin, customers, dashboards, equipamentos,
+    historico, machines, notificacoes, nvrs, public_dashboard, settings_router, storage_admin, visao_geral,
+)
+from routers.agent_update import admin_router as update_admin_router, agent_router as update_agent_router
+from schemas import StatsResponse
+from services.agenda import inicio_do_dia_brasilia_utc, maquina_online, sem_backup_desde_o_agendado
+from services.escopo import filtrar_maquinas, filtrar_por_conta
 
-# ─── Create tables on startup ──────────────────────────────────────────────
+# ─── Tabelas novas (create_all não altera tabela existente: colunas novas vão nas migrações abaixo) ───
 Base.metadata.create_all(bind=engine)
 
 logger = logging.getLogger("trilan.api")
@@ -461,13 +467,22 @@ app.include_router(mcp_servidor.tokens_router)
 app.include_router(mcp_oauth.router)
 
 
-# ─── Tarefa de fundo: fechamento das rodadas de backup do Cliente ──────────
-# A cada 30s fecha as rodadas vencidas/completas e envia o e-mail do Cliente.
-# LIMITAÇÃO (a mesma do pending_rtsp_tasks em routers/agent.py): pensado para 1 worker
-# uvicorn. Com vários workers cada processo rodaria o seu loop; o fechamento é protegido
-# por UPDATE condicional (closed_at IS NULL), então o e-mail não duplica, mas o trabalho sim.
+# ─── Tarefas de fundo ──────────────────────────────────────────────────────
+# LIMITAÇÃO (a mesma do pending_rtsp_tasks em routers/agent.py): pensado para 1 worker uvicorn. Com vários
+# workers cada processo rodaria os seus laços; o fechamento das rodadas é protegido por UPDATE condicional
+# (closed_at IS NULL) e os avisos de vencimento pelo marco gravado, então o e-mail não duplica, mas o trabalho sim.
+# Rodadas de backup do Cliente: fecha as vencidas/completas e envia o e-mail do Cliente
 RUN_CLOSER_INTERVAL_SECONDS = 30
-_run_closer_task = None
+# Contas: e-mails de 7/3/1 dia e do vencimento (marcos em contas.avisos_enviados)
+VENCIMENTOS_INTERVAL_SECONDS = 3600
+# Notificações do painel (licença UNM2000, backup com falha, agente offline...): abre, atualiza e resolve; a de
+# licença também manda e-mail (1 por dia corrido, dedup em notificacoes.ultimo_email_em) quando faltam <= 10 dias
+NOTIFICACOES_INTERVAL_SECONDS = 600
+# Histórico: a cada minuto grava que a API está de pé (um buraco vira o período "sistema fora do ar"); de hora em
+# hora apaga o detalhe vencido (services/historico.py)
+HISTORICO_INTERVAL_SECONDS = 60
+HISTORICO_MANUTENCAO_A_CADA = 60  # ciclos
+_tarefas: list = []
 
 
 def _close_due_runs_once() -> None:
@@ -476,118 +491,16 @@ def _close_due_runs_once() -> None:
         close_due_runs(db)
 
 
-async def _run_closer_loop() -> None:
-    while True:
-        try:
-            # SMTP e banco são bloqueantes: roda no threadpool para não travar o event loop
-            await asyncio.to_thread(_close_due_runs_once)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.exception("Falha na tarefa de fechamento das rodadas de backup")
-        await asyncio.sleep(RUN_CLOSER_INTERVAL_SECONDS)
-
-
-@app.on_event("startup")
-async def _start_run_closer() -> None:
-    global _run_closer_task
-    _run_closer_task = asyncio.create_task(_run_closer_loop())
-
-
-@app.on_event("shutdown")
-async def _stop_run_closer() -> None:
-    if _run_closer_task is not None:
-        _run_closer_task.cancel()
-
-
-# ─── Tarefa de fundo: avisos de vencimento das Contas (multi-contas) ───────
-# A cada hora envia os e-mails de 7/3/1 dia e do vencimento (marcos em contas.avisos_enviados).
-# Mesma limitação de 1 worker uvicorn do laço acima; o marco gravado evita e-mail repetido.
-VENCIMENTOS_INTERVAL_SECONDS = 3600
-_vencimentos_task = None
-
-
 def _verificar_vencimentos_once() -> None:
     from services.avisos_conta import verificar_vencimentos
     with SessionLocal() as db:
         verificar_vencimentos(db)
 
 
-async def _vencimentos_loop() -> None:
-    while True:
-        try:
-            await asyncio.to_thread(_verificar_vencimentos_once)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.exception("Falha na tarefa de avisos de vencimento das contas")
-        await asyncio.sleep(VENCIMENTOS_INTERVAL_SECONDS)
-
-
-@app.on_event("startup")
-async def _start_vencimentos() -> None:
-    global _vencimentos_task
-    _vencimentos_task = asyncio.create_task(_vencimentos_loop())
-
-
-@app.on_event("shutdown")
-async def _stop_vencimentos() -> None:
-    if _vencimentos_task is not None:
-        _vencimentos_task.cancel()
-
-
-# ─── Tarefa de fundo: notificações (licença UNM2000, backup com falha, agente offline) ────────────
-# A cada 10 min abre/atualiza/resolve as notificações do painel; a de licença também manda e-mail
-# (1 por dia corrido, dedup em notificacoes.ultimo_email_em) enquanto faltar <= 10 dias para vencer.
-NOTIFICACOES_INTERVAL_SECONDS = 600
-_notificacoes_task = None
-
-
 def _verificar_notificacoes_once() -> None:
     from services.notificacoes import verificar_notificacoes
     with SessionLocal() as db:
         verificar_notificacoes(db)
-
-
-async def _notificacoes_loop() -> None:
-    while True:
-        try:
-            await asyncio.to_thread(_verificar_notificacoes_once)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.exception("Falha na tarefa de notificações")
-        await asyncio.sleep(NOTIFICACOES_INTERVAL_SECONDS)
-
-
-@app.on_event("startup")
-async def _start_notificacoes() -> None:
-    global _notificacoes_task
-    _notificacoes_task = asyncio.create_task(_notificacoes_loop())
-
-
-@app.on_event("shutdown")
-async def _stop_notificacoes() -> None:
-    if _notificacoes_task is not None:
-        _notificacoes_task.cancel()
-
-
-@app.on_event("startup")
-async def _sincronizar_imagens_cameras() -> None:
-    from services.storage_service import sincronizar_imagens_existentes
-    try:
-        res = await asyncio.to_thread(sincronizar_imagens_existentes, SessionLocal)
-        logger.info("Imagens das câmeras gravadas em pasta: %s", res)
-    except Exception:
-        logger.exception("Falha ao gravar as imagens das câmeras existentes em pasta")
-
-
-# ─── Tarefa de fundo: histórico (sinal do servidor e limpeza do detalhe vencido) ───────────────────
-# A cada minuto grava que a API está de pé (um buraco vira o período "sistema fora do ar"); de hora em hora
-# apaga o detalhe vencido (services/historico.py).
-HISTORICO_INTERVAL_SECONDS = 60
-HISTORICO_MANUTENCAO_A_CADA = 60  # ciclos
-_historico_task = None
 
 
 def _historico_once(manutencao: bool) -> None:
@@ -599,29 +512,48 @@ def _historico_once(manutencao: bool) -> None:
             servico.manutencao(db, agora)
 
 
-async def _historico_loop() -> None:
+async def _laco_periodico(descricao: str, funcao: Callable[[int], None], intervalo_s: int) -> None:
+    """Chama `funcao(ciclo)` a cada `intervalo_s`, no threadpool (banco e SMTP são bloqueantes e travariam o
+    event loop). Uma falha só vai para o log; o laço continua."""
     ciclo = 0
     while True:
         try:
-            await asyncio.to_thread(_historico_once, ciclo % HISTORICO_MANUTENCAO_A_CADA == 0)
+            await asyncio.to_thread(funcao, ciclo)
         except asyncio.CancelledError:
             raise
         except Exception:
-            logger.exception("Falha na tarefa do histórico")
+            logger.exception("Falha na tarefa %s", descricao)
         ciclo += 1
-        await asyncio.sleep(HISTORICO_INTERVAL_SECONDS)
+        await asyncio.sleep(intervalo_s)
+
+
+def _iniciar(descricao: str, funcao: Callable[[int], None], intervalo_s: int) -> None:
+    _tarefas.append(asyncio.create_task(_laco_periodico(descricao, funcao, intervalo_s)))
 
 
 @app.on_event("startup")
-async def _start_historico() -> None:
-    global _historico_task
-    _historico_task = asyncio.create_task(_historico_loop())
+async def _iniciar_tarefas_de_fundo() -> None:
+    _iniciar("de fechamento das rodadas de backup", lambda _c: _close_due_runs_once(), RUN_CLOSER_INTERVAL_SECONDS)
+    _iniciar("de avisos de vencimento das contas", lambda _c: _verificar_vencimentos_once(),
+             VENCIMENTOS_INTERVAL_SECONDS)
+    _iniciar("de notificações", lambda _c: _verificar_notificacoes_once(), NOTIFICACOES_INTERVAL_SECONDS)
+
+    # Uma vez no início, antes do histórico: grava em pasta as imagens das câmeras que só estavam no banco
+    from services.storage_service import sincronizar_imagens_existentes
+    try:
+        res = await asyncio.to_thread(sincronizar_imagens_existentes, SessionLocal)
+        logger.info("Imagens das câmeras gravadas em pasta: %s", res)
+    except Exception:
+        logger.exception("Falha ao gravar as imagens das câmeras existentes em pasta")
+
+    _iniciar("do histórico", lambda ciclo: _historico_once(ciclo % HISTORICO_MANUTENCAO_A_CADA == 0),
+             HISTORICO_INTERVAL_SECONDS)
 
 
 @app.on_event("shutdown")
-async def _stop_historico() -> None:
-    if _historico_task is not None:
-        _historico_task.cancel()
+async def _parar_tarefas_de_fundo() -> None:
+    for tarefa in _tarefas:
+        tarefa.cancel()
 
 
 # ─── Stats endpoint ────────────────────────────────────────────────────────
@@ -631,11 +563,12 @@ def get_stats(db: Session = Depends(get_db), ctx: Contexto = Depends(get_context
     agora = datetime.utcnow()
     dia_inicio = inicio_do_dia_brasilia_utc(agora)
 
-    maquinas = filtrar_maquinas(filtrar_por_conta(db.query(Machine), Machine.conta_id, ctx), Machine.id, ctx)         .options(selectinload(Machine.customer), selectinload(Machine.equipamentos)).all()
-
-    q_customers = db.query(func.count(Customer.id))
-    q_customers = filtrar_por_conta(q_customers, Customer.conta_id, ctx)
-    customers_total = q_customers.scalar()
+    maquinas = (
+        filtrar_maquinas(filtrar_por_conta(db.query(Machine), Machine.conta_id, ctx), Machine.id, ctx)
+        .options(selectinload(Machine.customer), selectinload(Machine.equipamentos))
+        .all()
+    )
+    customers_total = filtrar_por_conta(db.query(func.count(Customer.id)), Customer.conta_id, ctx).scalar()
 
     q_backup = db.query(
         func.count(Backup.id),
@@ -650,8 +583,10 @@ def get_stats(db: Session = Depends(get_db), ctx: Contexto = Depends(get_context
     q_backup = filtrar_maquinas(q_backup, Backup.machine_id, ctx)
     b_today, b_ok, b_parcial, b_err = q_backup.one()
 
-    sem_backup = [s for s in (sem_backup_desde_o_agendado(m, agora) for m in maquinas) if s is not None]
-    sem_backup.sort(key=lambda s: -s["minutos_de_atraso"])
+    sem_backup = sorted(
+        (s for s in (sem_backup_desde_o_agendado(m, agora) for m in maquinas) if s is not None),
+        key=lambda s: -s["minutos_de_atraso"],
+    )
 
     return StatsResponse(
         machines_total=len(maquinas),

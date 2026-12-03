@@ -24,24 +24,35 @@ class _Obj:
 
 
 class _FakeQuery:
-    """Simula db.query(...).filter(...).first()/.all() para NVR e NVRCamera."""
+    """Simula db.query(...).filter(...).order_by(...).first()/.all() para NVR e NVRCamera (igualdade, `== True`,
+    `in_`); `coluna` = consulta de uma coluna só (devolve tuplas)."""
 
-    def __init__(self, rows, model):
-        self.rows, self.model = rows, model
+    def __init__(self, rows, model, coluna=None):
+        self.rows, self.model, self.coluna = rows, model, coluna
 
     def filter(self, *criteria):
         rows = self.rows
         for c in criteria:
             col = c.left.key if hasattr(c.left, "key") else c.left.name
-            val = c.right.value
             attr = {"client_id": "machine_id"}.get(col, col)
-            rows = [r for r in rows if getattr(r, attr) == val]
-        return _FakeQuery(rows, self.model)
+            if getattr(c.operator, "__name__", "") == "in_op":
+                valores = set(c.right.value)
+                rows = [r for r in rows if getattr(r, attr) in valores]
+            else:
+                val = getattr(c.right, "value", True)  # `coluna == True` vira o literal true
+                rows = [r for r in rows if getattr(r, attr) == val]
+        return _FakeQuery(rows, self.model, self.coluna)
+
+    def order_by(self, *_):
+        # O código só ordena por `active desc` (equipamento ativo antes do homônimo pausado)
+        return _FakeQuery(sorted(self.rows, key=lambda r: not getattr(r, "active", True)), self.model, self.coluna)
 
     def first(self):
         return self.rows[0] if self.rows else None
 
     def all(self):
+        if self.coluna:
+            return [(getattr(r, self.coluna),) for r in self.rows]
         return list(self.rows)
 
 
@@ -50,6 +61,9 @@ class _FakeDB:
         self.data = {NVR: nvrs, NVRCamera: cams}
 
     def query(self, model):
+        dono = getattr(model, "class_", None)  # NVR.tipo -> NVR
+        if dono is not None:
+            return _FakeQuery(self.data.get(dono, []), dono, coluna=model.key)
         return _FakeQuery(self.data.get(model, []), model)
 
 
@@ -178,3 +192,36 @@ def run_all():
 
 if __name__ == "__main__":
     run_all()
+
+
+def test_vms_foto_pela_camera_pareada_e_nao_pelo_canal():
+    """DIGIFORT/DEFENSE: o canal do agente não é o da Galeria; a foto vem da câmera pareada (nome)."""
+    machine_id = uuid.uuid4()
+    nvr = _Obj(id=uuid.uuid4(), machine_id=machine_id, name="Digifort", tipo="DIGIFORT", active=True)
+    foto_b = base64.b64encode(b"\xff\xd8\xff\xe0foto-B").decode()
+    foto_a = base64.b64encode(b"\xff\xd8\xff\xe0foto-A").decode()
+    cams_db = [
+        _Obj(id=uuid.uuid4(), nvr_id=nvr.id, canal=1, nome="Entrada", ip=None, pasta_gravacao=None,
+             perfect_image_base64=foto_a),
+        _Obj(id=uuid.uuid4(), nvr_id=nvr.id, canal=2, nome="Garagem", ip=None, pasta_gravacao=None,
+             perfect_image_base64=foto_b),
+    ]
+    # No relatório a "Garagem" vem no canal 1 (o da "Entrada" na Galeria)
+    results = [{"nome": "Digifort", "status": "OK", "cameras": [
+        {"canal": 1, "nome": "Garagem", "status_comunicacao": "OFFLINE"},
+        {"canal": 2, "nome": "Entrada", "status_comunicacao": "ONLINE"},
+    ]}]
+    info = email_service._collect_offline_images(_FakeDB([nvr], cams_db), [(machine_id, results)])
+    assert info["with_image"] == 1
+    assert [dados for _, dados in info["attachments"]] == [b"\xff\xd8\xff\xe0foto-B"]
+
+
+def test_equipamento_ativo_tem_prioridade_sobre_homonimo_pausado():
+    machine_id = uuid.uuid4()
+    pausado = _Obj(id=uuid.uuid4(), machine_id=machine_id, name="NVR", tipo="NVR", active=False)
+    ativo = _Obj(id=uuid.uuid4(), machine_id=machine_id, name="NVR", tipo="NVR", active=True)
+    cams = [_Obj(nvr_id=ativo.id, canal=1, perfect_image_base64=B64)]
+    results = [{"nome": "NVR", "status": "OK", "cameras": [{"canal": 1, "nome": "C1", "status_comunicacao": "OFFLINE"}]}]
+
+    info = email_service._collect_offline_images(_FakeDB([pausado, ativo], cams), [(machine_id, results)])
+    assert info["with_image"] == 1

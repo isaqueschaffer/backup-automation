@@ -81,7 +81,7 @@ Feche com um resumo de 3 a 6 linhas: o widget (nome e tipo), o que mostra, as co
 ## 4. Construir
 
 Siga a `criar-widget-dashboard` (config Pydantic, `construir_x`, `registrar`, componente, `registry.tsx`, campos). Além dela:
-- **Lista branca do dado**: crie `<tipo>_publico(raw)` em `widgets.py`, no molde de `telemetria_equipamento_publica`: copia só as chaves escolhidas, valida tipo numérico, corta strings, limita listas. Nunca repasse a coluna JSON inteira.
+- **Lista branca do dado**: crie `<tipo>_publico(raw)` em `services/dashboards/status_equipamentos.py` (reexportada por `widgets.py`), no molde de `telemetria_equipamento_publica` (`telemetria.py`): copia só as chaves escolhidas, valida tipo numérico, corta strings, limita listas. Nunca repasse a coluna JSON inteira.
 - **Filtro por tipo**: só equipamentos `e.tipo == "<TIPO>"` de `equipamentos_ativos(m)` das máquinas do contexto; config com `equipamentos: List[UUID]` (vazio = todos) e confira `ids_referenciados` em `layout.py` para incluir o widget novo na lista que lê `equipamentos`.
 - **Atualidade**: devolva `atualizado_em` (via `iso`) e `segundos_desde`; no front, marque como "sem atualização" quando passar do intervalo do agente (status a cada 5 min → velho após ~15 min). Datas em UTC naive (REGRA-001).
 - **Estados vazios**: "nenhum equipamento deste tipo" e "ainda não recebeu status" com texto próprio, sem quebrar o quadro.

@@ -26,7 +26,7 @@ from services.dashboards.widgets import (
     olt_publico,
     telemetria_equipamento_publica,
 )
-from services.datas import para_utc_naive
+from services.datas import iso_utc_z as _iso
 from services.escopo import filtrar_maquinas, filtrar_por_conta, obter_cliente, obter_maquina
 
 # O que cada tipo é, para a IA não confundir (ex.: contar equipamentos como "gravadores").
@@ -48,11 +48,6 @@ TIPOS_TALVEZ_CAMERAS = ("DEFENSE", "HIKCENTRAL", "MIXED")
 TIPOS_COM_CAMERAS = TIPOS_SEMPRE_CAMERAS + TIPOS_TALVEZ_CAMERAS
 SITUACOES_CAMERA = ("PROBLEMAS", "OFFLINE", "SEM_GRAVACAO", "ONLINE", "TODAS")
 LIMITE_PADRAO_CAMERAS = 500
-
-
-def _iso(dt: Optional[datetime]) -> Optional[str]:
-    dt = para_utc_naive(dt)
-    return dt.strftime("%Y-%m-%dT%H:%M:%SZ") if dt else None
 
 
 def _tipo(e: NVR) -> str:

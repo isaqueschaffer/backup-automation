@@ -1,5 +1,7 @@
+"""Dashboard por Cliente no painel: layout (com controle de versão), dados dos widgets e link de compartilhamento.
+O dashboard junta todas as máquinas do Cliente: usuário restrito a parte delas não o abre."""
 from datetime import datetime
-from typing import Any, List
+from typing import List
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
@@ -36,13 +38,14 @@ router = APIRouter(tags=["Dashboards"])
 
 
 def _cliente_ou_404(db: Session, ctx: Contexto, customer_id: UUID) -> Customer:
-    # O dashboard junta todas as máquinas do cliente: usuário restrito a parte delas não o abre
+    """Cliente da conta (REGRA-010) que o usuário vê inteiro; senão 404/403."""
     cliente = obter_cliente(db, ctx, customer_id)
     exigir_cliente_inteiro(ctx, cliente)
     return cliente
 
 
 def _obter_ou_criar(db: Session, customer: Customer) -> CustomerDashboard:
+    """Dashboard do Cliente; o primeiro acesso cria com o layout padrão (e já grava)."""
     dashboard = (
         db.query(CustomerDashboard)
         .filter(CustomerDashboard.customer_id == customer.id)
@@ -61,21 +64,20 @@ def _obter_ou_criar(db: Session, customer: Customer) -> CustomerDashboard:
 
 
 def _compartilhamento(d: CustomerDashboard) -> CompartilhamentoResposta:
-    agora = datetime.utcnow()
-    expirado = bool(d.share_expires_at and d.share_expires_at <= agora)
-    tem_link = bool(d.share_token_hash)
+    """Situação do link de compartilhamento (sem o token)."""
     return CompartilhamentoResposta(
         ativo=bool(d.share_enabled),
-        tem_link=tem_link,
+        tem_link=bool(d.share_token_hash),
         expira_em=d.share_expires_at,
         permite_edicao=bool(d.share_allow_edit),
         criado_em=d.share_created_at,
         ultimo_acesso=d.last_viewed_at,
-        expirado=expirado,
+        expirado=bool(d.share_expires_at and d.share_expires_at <= datetime.utcnow()),
     )
 
 
 def _resposta_admin(d: CustomerDashboard) -> DashboardAdminResposta:
+    """Dashboard no formato do painel (layout, versão e compartilhamento)."""
     return DashboardAdminResposta(
         id=d.id,
         customer_id=d.customer_id,
@@ -85,6 +87,20 @@ def _resposta_admin(d: CustomerDashboard) -> DashboardAdminResposta:
         atualizado_em=d.updated_at,
         compartilhamento=_compartilhamento(d),
     )
+
+
+def _dados(db: Session, customer: Customer, layout) -> DadosResposta:
+    """Dados de cada widget do layout para o Cliente."""
+    dados = montar_dados(db, customer, layout)
+    return DadosResposta(gerado_em=dados["gerado_em"], widgets=dados["widgets"])
+
+
+def _validar_expiracao(expira_em):
+    """Data de expiração em UTC naive (REGRA-001); no passado = 422."""
+    expira_em = para_utc_naive(expira_em)
+    if expira_em is not None and expira_em <= datetime.utcnow():
+        raise HTTPException(status_code=422, detail="A data de expiração deve estar no futuro.")
+    return expira_em
 
 
 @router.get("/api/v1/dashboards/widgets", response_model=List[dict])
@@ -168,8 +184,7 @@ def get_customer_dashboard_data(
     response.headers["Cache-Control"] = "no-store"
     customer = _cliente_ou_404(db, ctx, customer_id)
     dashboard = _obter_ou_criar(db, customer)
-    dados = montar_dados(db, customer, layout_do_banco(dashboard))
-    return DadosResposta(gerado_em=dados["gerado_em"], widgets=dados["widgets"])
+    return _dados(db, customer, layout_do_banco(dashboard))
 
 
 @router.post("/api/v1/clients/{customer_id}/dashboard/preview", response_model=DadosResposta)
@@ -184,8 +199,7 @@ def preview_customer_dashboard_layout(
     response.headers["Cache-Control"] = "no-store"
     customer = _cliente_ou_404(db, ctx, customer_id)
     validar_referencias(db, customer_id, body.layout)
-    dados = montar_dados(db, customer, body.layout)
-    return DadosResposta(gerado_em=dados["gerado_em"], widgets=dados["widgets"])
+    return _dados(db, customer, body.layout)
 
 
 @router.get("/api/v1/clients/{customer_id}/dashboard/opcoes", response_model=OpcoesResposta)
@@ -214,10 +228,8 @@ def generate_customer_dashboard_share_link(
     customer = _cliente_ou_404(db, ctx, customer_id)
     dashboard = _obter_ou_criar(db, customer)
 
-    expira_em = para_utc_naive(body.expira_em)
+    expira_em = _validar_expiracao(body.expira_em)
     agora = datetime.utcnow()
-    if expira_em is not None and expira_em <= agora:
-        raise HTTPException(status_code=422, detail="A data de expiração deve estar no futuro.")
 
     token_puro, token_hash = gerar_token()
     dashboard.share_token_hash = token_hash
@@ -266,10 +278,7 @@ def update_customer_dashboard_share_link(
     if body.limpar_expiracao:
         dashboard.share_expires_at = None
     elif body.expira_em is not None:
-        exp = para_utc_naive(body.expira_em)
-        if exp is not None and exp <= datetime.utcnow():
-            raise HTTPException(status_code=422, detail="A data de expiração deve estar no futuro.")
-        dashboard.share_expires_at = exp
+        dashboard.share_expires_at = _validar_expiracao(body.expira_em)
 
     db.commit()
     db.refresh(dashboard)

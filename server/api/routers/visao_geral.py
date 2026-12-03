@@ -25,14 +25,17 @@ router = APIRouter(prefix="/api/v1/visao-geral", tags=["Dashboards"])
 
 
 def _chave(ctx: Contexto) -> str:
+    """Chave da Visão Geral salva: uma por usuário e conta (login legado = "legado")."""
     return f"{ctx.usuario_id or 'legado'}:{ctx.conta_id or ''}"
 
 
 def _salva(db: Session, ctx: Contexto) -> Optional[VisaoGeralDashboard]:
+    """Visão Geral salva pelo usuário do contexto (None enquanto ele não salvar)."""
     return db.query(VisaoGeralDashboard).filter(VisaoGeralDashboard.chave == _chave(ctx)).first()
 
 
 def _layout(linha: Optional[VisaoGeralDashboard]):
+    """Layout salvo ou o padrão."""
     return layout_do_banco(linha, layout_padrao_visao_geral) if linha else layout_padrao_visao_geral()
 
 
@@ -45,6 +48,7 @@ def _completo(db: Session, ctx: Contexto, linha: Optional[VisaoGeralDashboard]):
 
 
 def _gravar(db: Session, ctx: Contexto, linha: Optional[VisaoGeralDashboard], layout) -> LayoutSalvoResposta:
+    """Grava o layout (cria a linha na primeira vez) e sobe a versão."""
     if linha is None:
         linha = VisaoGeralDashboard(chave=_chave(ctx), usuario_id=ctx.usuario_id, conta_id=ctx.conta_id, version=1)
         db.add(linha)
