@@ -49,12 +49,15 @@ repositório **público** `isaqueschaffer/backup-automation` (as máquinas dos c
 
 A versão fica em três lugares: `agent/src/application/updater.py` (`CURRENT_VERSION`), `agent/installer.iss` (`AppVersion`) e `server/dashboard/package.json`.
 
-## Cadastro da versão no painel (sob demanda)
+## Cadastro da versão no painel (autorizado sem perguntar desde 04/12/2026)
 
-O cadastro da versão no painel NÃO é automático: libera a versão para todos os agentes de uma vez.
-Depois da release, informar os links e os hashes e esperar o usuário dizer "publique" e passar a senha do painel na hora.
+O cadastro libera a versão para todos os agentes de uma vez. Em 04/12/2026 o usuário autorizou o Claude a usar a
+senha guardada em `CLAUDE.local.md` e publicar sem perguntar: depois da release e da conferência dos hashes, cadastrar,
+reiniciar os agentes (passo 8 do checklist) e informar o resultado. **Parar antes de cadastrar** se algum teste falhar,
+o build ou os hashes não conferirem ou a revisão achar algo arriscado. Se `CLAUDE.local.md` não existir (outra máquina),
+pedir a senha na hora.
 
-- Então rodar, em `agent/`: `./publish_version.ps1 -Version <versão> -ServerUrl https://server.suportetrilan.com.br -AdminPassword <senha> -Notes "<resumo>" -UrlService <url do Service> -UrlTray <url do Tray> -UrlLinux <url do TrilanAgentLinux.tar.gz>` (sem `-UrlLinux` o agente do Mikrotik não recebe a versão)
+- Rodar, em `agent/`: `./publish_version.ps1 -Version <versão> -ServerUrl https://server.suportetrilan.com.br -AdminPassword <senha> -Notes "<resumo>" -UrlService <url do Service> -UrlTray <url do Tray> -UrlLinux <url do TrilanAgentLinux.tar.gz>` (sem `-UrlLinux` o agente do Mikrotik não recebe a versão)
 - Antes, conferir que os links e os hashes SHA-256 batem com os assets da release.
 - Nunca gravar a senha em arquivo, memória, commit ou log; usá-la só nesse comando e informar o resultado.
 - O servidor também aceita um token só de publicação (`PUBLISH_TOKEN` no servidor, `TRILAN_PUBLISH_TOKEN` na máquina), mas ele está desativado por padrão e não é usado hoje.
@@ -66,7 +69,7 @@ Depois da release, informar os links e os hashes e esperar o usuário dizer "pub
 3. Gerar os executáveis: `agent/build.ps1` e depois `ISCC.exe installer.iss` (Inno Setup 7). Encerrar antes processos `TrilanAgent*` abertos.
 4. Calcular os SHA-256 de `TrilanAgentService.exe`, `TrilanAgentTray.exe`, `TrilanAgentSetup.exe` e `TrilanAgentLinux.tar.gz`.
 5. Criar a release em `isaqueschaffer/backup-automation` (tag = versão, título `v<versão>`) com os quatro arquivos (Service, Tray, Setup e Linux) e conferir que os `digest` dos assets batem com os hashes. Se o `requirements-linux.txt` mudou, gerar também a imagem nova do Mikrotik (`agent/README_MIKROTIK.md`), porque a OTA do Linux recusa essa versão.
-6. Informar ao usuário os links de download e os hashes e **parar**. Cadastrar só quando ele disser "publique" e passar a senha na hora.
+6. Com os `digest` conferidos e os testes passando, seguir direto para o cadastro (autorização permanente de 04/12/2026; ver "Cadastro da versão no painel"). Informar no fim os links e os hashes.
 7. Cadastrar com `agent/publish_version.ps1` (API em `https://server.suportetrilan.com.br`; o painel `backups.suportetrilan.com.br` é só a tela e não atende `/api`). Depois conferir via `GET /api/v1/admin/agent-version` que links e hashes ficaram corretos.
 8. **Reiniciar todos os agentes logo depois do cadastro** (etapa fixa desde 12/11/2026, a pedido do usuário): rodar, em `agent/`, `./reiniciar_agentes.ps1 -AdminPassword <senha>`. Ele percorre cada conta (`GET /api/v1/admin/contas`) e chama `POST /api/v1/machines/restart-agent-all` com `X-Conta-ID` (o endpoint age só na conta do contexto). Reinicia só máquinas online (offline pegam a versão pela OTA ao voltar); o reinício vale no próximo ping (~15 s) e, com backup em andamento, espera ele terminar. Informar quantas máquinas receberam o pedido. Vale também no fluxo "merge com a Helena" (passo 3) quando houver cadastro de versão; sem cadastro (só servidor/painel), não reiniciar.
 9. Lembrar o usuário: o cadastro libera a versão a todos os agentes (atualizam em até 1 h, ou logo após o reinício do passo 8); a senha do painel deve ser forte.
