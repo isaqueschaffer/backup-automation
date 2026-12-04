@@ -64,6 +64,9 @@ REGRAS PARA NÃO ERRAR:
    Para ONUs/OLTs (status, sem energia, sinal, "a ONU X está online?") use SEMPRE consultar_onus: ela manda o agente
    ler a OLT na hora (pode levar até 45 s; lista recebida há menos de 45 s já vale e volta na hora) e diz se os
    dados são de agora; não use get_olt_status (lista guardada, sem dizer se é de agora).
+   Para PABX/telefonia (ramal online/offline, troncos/linhas, filas, saúde do PABX) use SEMPRE consultar_pabx: ela
+   manda o agente ler o PABX na hora (poucos segundos, até 45 s) e diz se os dados são de agora; não use
+   get_pabx_status nem os resumos de visao_geral_cliente/panorama_da_conta para dizer se um ramal está online agora.
    Para o hardware dos computadores (processador, geração, memória DDR, slots, placa de vídeo, Windows) use
    consultar_hardware.
 2. Prefira essas consultas (categoria Consultas) às rotas de listagem crua: list_equipamentos e get_nvr_cameras

@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Bell, BellOff, RefreshCw } from "lucide-react";
 import api from "../../../../api/client";
-import { PabxLinha, PabxStatusResponse, SituacaoPabx } from "../../../../api/types";
+import { ConexaoTeste, PabxLinha, PabxStatusResponse, SituacaoPabx } from "../../../../api/types";
 import CampoBusca from "../../../../components/CampoBusca";
 import Modal from "../../../../components/Modal";
 import { useToast } from "../../../../components/Toast";
-import { useSomenteLeitura } from "../../../../contexts/AuthContext";
+import { usePodeTestar, useSomenteLeitura } from "../../../../contexts/AuthContext";
 import { casaBusca } from "../../../../utils/busca";
 import { fmtDate } from "../../../../utils/date";
 import { fmtDuracao, numeroBr } from "../historico/formatos";
+import { fmtCronometro, percentualTeste, useTesteConexao } from "../useTesteConexao";
+import { serverUtcMs } from "../utils";
 
-const ATUALIZAR_A_CADA_MS = 60_000;
+// O agente (>= 1.1.86) lê o PABX de 30 s em 30 s; a tela relê o último status salvo a cada 15 s
+const ATUALIZAR_A_CADA_MS = 15_000;
 // Iguais aos limites do servidor (services/pabx.py)
 const LIMITE_DISCO_PCT = 90;
 const LIMITE_RELOGIO_S = 5 * 60;
@@ -69,6 +72,14 @@ function Desde({ item }: { item: { status?: SituacaoPabx; offline_desde?: string
   );
 }
 
+function idadeTexto(seg: number | null): string {
+  if (seg === null) return "";
+  const s = Math.max(0, Math.floor(seg));
+  if (s < 60) return `há ${s} s`;
+  if (s < 3600) return `há ${Math.floor(s / 60)} min`;
+  return `há ${Math.floor(s / 3600)} h ${String(Math.floor((s % 3600) / 60)).padStart(2, "0")} min`;
+}
+
 function Quadro({ rotulo, valor, detalhe, alerta }: { rotulo: string; valor: ReactNode; detalhe?: string | null; alerta?: boolean }) {
   return (
     <div style={{ padding: "8px 12px", borderRadius: 8, background: "var(--surface-2)", border: `1px solid ${alerta ? "var(--warn)" : "var(--border)"}` }}>
@@ -118,6 +129,21 @@ export default function PabxModal({ machineId, nvrId, nvrName, onAlterado, onClo
     return () => clearInterval(t);
   }, [carregar]);
 
+  // "Atualizar" pede ao agente uma leitura nova do PABX agora (como na tela das OLTs)
+  const aoConcluir = useCallback((t: ConexaoTeste | null) => {
+    carregar();
+    if (!t) toast("Não foi possível acompanhar a atualização.", "error");
+    else if (t.ok) toast(`PABX lido agora (${t.segundos} s).`, "success");
+    else toast(t.mensagem || "A atualização falhou.", "error");
+  }, [carregar, toast]);
+  const leitura = useTesteConexao(machineId, nvrId, { onConcluido: aoConcluir });
+  const podeTestar = usePodeTestar();
+  const [agoraMs, setAgoraMs] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setAgoraMs(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+
   const semAviso = new Set(dados?.sem_aviso || []);
 
   const alternarAviso = async (chave: string, nome: string) => {
@@ -163,20 +189,45 @@ export default function PabxModal({ machineId, nvrId, nvrName, onAlterado, onClo
   const discoCheio = (saude.disco_pct ?? 0) >= LIMITE_DISCO_PCT;
   const relogioErrado = Math.abs(saude.relogio_diferenca_s ?? 0) > LIMITE_RELOGIO_S;
   const comLeitura = !!dados?.atualizado_em;
+  const idadeS = dados?.atualizado_em ? (agoraMs - serverUtcMs(dados.atualizado_em)) / 1000 : null;
 
   return (
     <Modal wide={true} title={`Telefonia — ${nvrName}`} onClose={onClose}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
-        {comLeitura && (
+        {comLeitura && !leitura.emAndamento && (
           <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
-            Coletado em {fmtDate(dados!.atualizado_em)} · {online} de {ramais.length} ramais online
+            Última leitura: {fmtDate(dados!.atualizado_em, { short: true })} ({idadeTexto(idadeS)}) · {online} de {ramais.length} ramais online
+            {leitura.terminado && leitura.teste?.ok && <span style={{ color: "var(--ok)" }}> · lido agora em {leitura.teste.segundos} s</span>}
           </span>
         )}
-        <button className="btn btn-secondary btn-sm" style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 6 }}
-          onClick={carregar} disabled={carregando}>
-          <RefreshCw size={13} /> Atualizar
-        </button>
+        {podeTestar && (
+          <button className="btn btn-secondary btn-sm" style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 6 }}
+            onClick={leitura.iniciar} disabled={leitura.emAndamento} title="Pede ao agente da máquina uma leitura nova do PABX agora">
+            <RefreshCw size={13} style={leitura.emAndamento ? { animation: "spin 0.9s linear infinite" } : undefined} />
+            {leitura.emAndamento ? "Lendo o PABX..." : "Atualizar"}
+          </button>
+        )}
       </div>
+      {leitura.emAndamento && (
+        <div style={{ marginBottom: 12 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, marginBottom: 6, gap: 12 }}>
+            <span style={{ color: "var(--text-primary)", fontWeight: 600 }}>
+              {leitura.teste?.etapas.find(e => e.estado === "andamento")?.rotulo || "Pedindo ao agente da máquina..."}
+            </span>
+            <span style={{ fontFamily: "monospace", color: "var(--text-muted)" }}>{fmtCronometro(leitura.segundos)}</span>
+          </div>
+          <div role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(percentualTeste(leitura.teste))}
+            style={{ height: 8, borderRadius: 999, background: "var(--surface-2, rgba(255,255,255,0.06))", border: "1px solid var(--border)", overflow: "hidden" }}>
+            <div className="barra-progresso-ativa"
+              style={{ width: `${percentualTeste(leitura.teste)}%`, height: "100%", background: "var(--accent)", borderRadius: 999, transition: "width 0.5s ease" }} />
+          </div>
+        </div>
+      )}
+      {leitura.terminado && (leitura.erro || (leitura.teste && !leitura.teste.ok)) && (
+        <div style={{ marginBottom: 12, padding: "8px 12px", borderRadius: "var(--radius-sm)", fontSize: 12, background: "var(--err-bg)", color: "var(--err)" }}>
+          Não foi possível ler agora: {leitura.erro || leitura.teste?.mensagem}
+        </div>
+      )}
 
       {erro && <div className="empty-state" style={{ color: "var(--err)" }}>{erro}</div>}
       {dados && !dados.monitorar && (
@@ -202,7 +253,7 @@ export default function PabxModal({ machineId, nvrId, nvrName, onAlterado, onClo
       )}
       {!erro && !comLeitura && !carregando && (
         <div className="empty-state">
-          Ainda sem leitura. O agente consulta o PABX a cada 3 minutos; use "Testar" no card para conferir o acesso já agora.
+          Ainda sem leitura. O agente consulta o PABX de 30 em 30 segundos (a cada 3 min na 1.1.85); use "Atualizar" para ler agora ou "Testar" no card para conferir o acesso.
         </div>
       )}
 

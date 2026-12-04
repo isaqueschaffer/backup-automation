@@ -644,11 +644,24 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
                          "Falha no ciclo de status das antenas")
 
     def _pabx_loop(self, conf: dict):
-        """Ramais, troncos, filas e saúde dos PABX Issabel, lidos pela interface web (só consultas)."""
-        from src.application.api_client import send_status_pabx
-        from src.application.status_pabx import INTERVALO_PABX_S, coletar_status_pabx
-        self._ciclo_loop(conf, 105, INTERVALO_PABX_S, coletar_status_pabx, send_status_pabx,
-                         "Falha no ciclo de status do PABX")
+        """Ramais, troncos, filas e saúde dos PABX Issabel, lidos pela interface web (só consultas): de 30 s em 30 s,
+        ou mais em PABX lento (`status_pabx.proxima_espera`); a leitura pedida pelo painel ou pela IA tem prioridade."""
+        from src.application.api_client import fetch_server_config, send_status_pabx
+        from src.application.status_olt import CadastroGuardado
+        from src.application.status_pabx import ESPERA_INICIAL_S, INTERVALO_SEM_PABX_S, ciclo_periodico
+        from src.core.config import equipamentos_do_config
+
+        if self._esperar_parada(ESPERA_INICIAL_S):
+            return
+        cadastro = CadastroGuardado(lambda: equipamentos_do_config(fetch_server_config(conf)))
+        while not self.stop_requested:
+            espera = INTERVALO_SEM_PABX_S
+            try:
+                espera = ciclo_periodico(cadastro, lambda lista: send_status_pabx(conf, lista))
+            except Exception as e:
+                log(f"Falha no ciclo de status do PABX: {e}", is_error=True)
+            if self._esperar_parada(espera):
+                return
 
     def _alarmes_loop(self, conf: dict):
         """Alarmes das centrais Intelbras cadastradas nos equipamentos DEFENSE, independente do backup diário."""

@@ -72,7 +72,7 @@ export default function EquipamentoFormModal({ machineId, agenteTipo, agendaMaqu
                 Monitorar ramais, troncos, filas e saúde do PABX
               </label>
               <span style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 4, display: "block" }}>
-                PABX Issabel: a cada 3 minutos o agente entra na interface web e só consulta (o usuário precisa do menu
+                PABX Issabel: de 30 em 30 segundos o agente consulta a interface web, sem alterar nada (o usuário precisa do menu
                 "Asterisk CLI"). O resultado aparece no botão "Telefonia" do card, onde se escolhe quais ramais e troncos avisam.
               </span>
             </div>

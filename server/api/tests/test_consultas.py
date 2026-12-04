@@ -129,13 +129,14 @@ def test_catalogo_mcp_traz_consultas_primeiro():
     cat = montar_catalogo(main.app)
     nomes = [f.nome for f in cat]
     for n in ("visao_geral_cliente", "consultar_cameras", "panorama_da_conta", "buscar_no_sistema"):
-        assert n in nomes[:6]
+        assert n in nomes[:8]
     visao = next(f for f in cat if f.nome == "visao_geral_cliente")
     assert visao.leitura and "TODAS as máquinas" in visao.descricao
     assert "cliente" in visao.esquema["required"]
     lista = next(f for f in cat if f.nome == "list_customers")
     assert "nvr_count" in lista.descricao  # explica que não é contagem de gravadores
     assert "nvr_count" in INSTRUCOES and "DEFENSE" in INSTRUCOES
+    assert "consultar_pabx" in nomes[:8] and "consultar_pabx" in INSTRUCOES
 
 
 # ─── Com banco (SQLite em memória): busca do Cliente pelo nome e isolamento por conta ────────────────────────

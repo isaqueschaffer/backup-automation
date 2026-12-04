@@ -93,6 +93,22 @@ class Execucao(unittest.TestCase):
         self.assertIn("3 ONU", r["mensagem"])
         self.assertEqual(enviados, [lista])
 
+    def test_pabx_leitura_na_hora_sem_novo_login(self):
+        estado = {"nome": "p", "erro": None, "asterisk": {"ativo": True}, "filas": [], "troncos": [{}],
+                  "ramais": [{"status": "ONLINE"}, {"status": "OFFLINE"}]}
+        enviados = []
+        with mock.patch("src.application.status_pabx.coletar_pabx", return_value=estado) as coletar, \
+             mock.patch("src.pabx.issabel.login") as login, \
+             mock.patch("src.application.api_client.send_status_pabx", side_effect=lambda c, l: enviados.append(l) or True):
+            r = self._rodar({"tipo": "PABX", "name": "p", "ip": "10.255.255.1", "password": "x", "username": "u",
+                             "leitura_status": True})
+        self.assertTrue(r["ok"], r)
+        self.assertIn("1 de 2 ramal", r["mensagem"])
+        self.assertEqual([e["id"] for e in self.estados[-1]["etapas"]], ["leitura", "envio"])
+        login.assert_not_called()
+        coletar.assert_called_once()
+        self.assertEqual(enviados, [[estado]])
+
 
 if __name__ == "__main__":
     unittest.main()

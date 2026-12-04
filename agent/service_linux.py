@@ -138,11 +138,9 @@ def iniciar_coletas(conf):
     from src.application.status_alarmes_defense import INTERVALO_ALARMES_S, coletar_status_alarmes
     from src.application.status_antena import INTERVALO_ANTENA_S, coletar_status_antenas
     from src.application.status_hikcentral import INTERVALO_HIKCENTRAL_S, coletar_status_hikcentral
-    from src.application.status_pabx import INTERVALO_PABX_S, coletar_status_pabx
     coletas = (
         ("presença de câmeras", 90, INTERVALO_PRESENCA_S, coletar_presenca, api.send_presenca_cameras, True),
         ("status das antenas", 90, INTERVALO_ANTENA_S, coletar_status_antenas, api.send_status_antenas, False),
-        ("status do PABX", 105, INTERVALO_PABX_S, coletar_status_pabx, api.send_status_pabx, False),
         ("alarmes do DEFENSE", 150, INTERVALO_ALARMES_S, coletar_status_alarmes, api.send_status_alarmes, False),
         ("leitura do HikCentral", 120, INTERVALO_HIKCENTRAL_S, coletar_status_hikcentral,
          api.send_status_hikcentral, False),
@@ -150,6 +148,7 @@ def iniciar_coletas(conf):
     for args in coletas:
         threading.Thread(target=ciclo_loop, args=(conf, *args), daemon=True).start()
     threading.Thread(target=olt_loop, args=(conf,), daemon=True).start()
+    threading.Thread(target=pabx_loop, args=(conf,), daemon=True).start()
 
 def olt_loop(conf):
     """Status das OLTs de 30 s em 30 s, ou mais em OLT lenta (mesma rotina do agente Windows)."""
@@ -164,6 +163,22 @@ def olt_loop(conf):
             espera = ciclo_periodico(cadastro, lambda lista: api.send_status_olts(conf, lista))
         except Exception as exc:
             LOG.error("Falha no ciclo de status das OLTs: %s", exc)
+        STOP.wait(espera)
+
+def pabx_loop(conf):
+    """Status dos PABX de 30 s em 30 s, ou mais em PABX lento (mesma rotina do agente Windows)."""
+    from src.application import api_client as api
+    from src.application.status_olt import CadastroGuardado
+    from src.application.status_pabx import ESPERA_INICIAL_S, INTERVALO_SEM_PABX_S, ciclo_periodico
+    if STOP.wait(ESPERA_INICIAL_S):
+        return
+    cadastro = CadastroGuardado(lambda: _equipamentos(conf))
+    while not STOP.is_set():
+        espera = INTERVALO_SEM_PABX_S
+        try:
+            espera = ciclo_periodico(cadastro, lambda lista: api.send_status_pabx(conf, lista))
+        except Exception as exc:
+            LOG.error("Falha no ciclo de status do PABX: %s", exc)
         STOP.wait(espera)
 
 def run_connection_test(conf, task):

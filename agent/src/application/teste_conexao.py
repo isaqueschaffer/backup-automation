@@ -353,6 +353,10 @@ def _testar_pabx(t: _Teste, eq: dict, cfg: dict, conf: dict = None) -> str:
     ip = (eq.get("ip") or "").strip()
     url_base = ip if ip.startswith("http") else f"https://{ip}"
     monitorar = cfg.get("monitorar", True) is not False
+    if monitorar and eq.get("leitura_status"):
+        # Pedido de leitura na hora (consulta da IA): reaproveita a sessão da leitura periódica, sem novo login
+        t.planejar(("leitura", "Lendo ramais, troncos e filas"), ("envio", "Atualizando o painel"))
+        return _ler_e_enviar_pabx(t, eq, ip, conf)
     etapas = [("rede", "Alcançando o PABX"), ("login", "Autenticando no Issabel")]
     if monitorar:
         etapas += [("leitura", "Lendo ramais, troncos e filas"), ("envio", "Atualizando o painel")]
@@ -376,7 +380,10 @@ def _testar_pabx(t: _Teste, eq: dict, cfg: dict, conf: dict = None) -> str:
     t.ok("login", "Acesso ao menu de backup liberado")
     if not monitorar:
         return "Conectado ao Issabel: login e acesso ao backup ok."
+    return _ler_e_enviar_pabx(t, eq, ip, conf)
 
+
+def _ler_e_enviar_pabx(t: _Teste, eq: dict, ip: str, conf: dict = None) -> str:
     from src.application.api_client import send_status_pabx
     from src.application.status_pabx import coletar_pabx
 

@@ -9,6 +9,16 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-04] — Agente 1.1.86: PABX lido de 30 em 30 s e consulta na hora para as IAs
+
+- **Pedido do usuário**: o PABX precisa de retorno rápido para os técnicos, atualizado o tempo todo como a OLT, e a IA tem de consultar os dados na hora.
+- **Agente**: a leitura do PABX passou de 3 min para 30 s (`status_pabx.ciclo_periodico`, mesmo molde das OLTs): ramais, troncos, registros e filas a cada ciclo; memória, disco e relógio guardados por 5 min; aparelho e lista de backups por 6 h; PABX lento aumenta o intervalo até 5 min; leitura pedida e periódica nunca rodam juntas no mesmo equipamento. Pedido com `leitura_status` (consulta da IA) lê com a sessão já aberta, sem novo login no Issabel. Windows e Mikrotik.
+- **Servidor**: `GET /api/v1/consultas/pabx` (`services/consultas_pabx.py`, ferramenta `consultar_pabx` no MCP): pede ao agente a leitura na hora e espera até 45 s; leitura com menos de 20 s vale como de agora; agente que responde sem mandar leitura nova (anterior à 1.1.85) não conta como "lido agora". As instruções do MCP mandam usá-la para qualquer pergunta de ramal, tronco ou fila. `consultas_onus._pedir_leituras`/`_esperar` passaram a servir aos dois tipos.
+- **Painel**: na tela "Telefonia", "Atualizar" pede a leitura ao agente com barra de andamento (antes só relia o salvo) e a tela relê sozinha a cada 15 s.
+- **Testes**: API 333 (2 pulados), agente 510 (1 pulado), build do painel OK.
+
+---
+
 ### [2026-12-04] — PABX: ramal que nunca esteve online não avisa
 
 - **Motivo**: na primeira leitura de um PABX em produção, uma grande parte dos ramais estava offline desde o início (sem aparelho), o que abriria um alerta para cada um.

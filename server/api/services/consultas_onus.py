@@ -88,24 +88,28 @@ def idade_da_lista(status: Optional[dict], agora: Optional[datetime] = None) -> 
     return max(0.0, ((agora or datetime.utcnow()) - recebida) / timedelta(seconds=1))
 
 
-def _pedir_leituras(pares: List[tuple], pode_testar: bool, montar_tarefa: Callable) -> Dict[str, Dict[str, Any]]:
-    """Cria um pedido de leitura por OLT cuja máquina está online. {equipamento_id: {"task_id"|"motivo"|"ok"}}."""
+def _pedir_leituras(pares: List[tuple], pode_testar: bool, montar_tarefa: Callable, idade: Optional[Callable] = None,
+                    recente_s: float = LEITURA_RECENTE_S, guardada: str = "lista guardada") -> Dict[str, Dict[str, Any]]:
+    """Cria um pedido de leitura por equipamento cuja máquina está online (OLT por padrão; o PABX passa a própria
+    `idade`). {equipamento_id: {"task_id"|"motivo"|"ok"}}."""
+    idade = idade or (lambda e: idade_da_lista(e.olt_status))
     pedidos: Dict[str, Dict[str, Any]] = {}
     for m, e in pares:
-        idade = idade_da_lista(e.olt_status)
-        if idade is not None and idade <= LEITURA_RECENTE_S:
-            pedidos[str(e.id)] = {"ok": True, "lido_ha_s": int(idade)}
+        lida_ha = idade(e)
+        if lida_ha is not None and lida_ha <= recente_s:
+            pedidos[str(e.id)] = {"ok": True, "lido_ha_s": int(lida_ha)}
         elif not pode_testar:
-            pedidos[str(e.id)] = {"motivo": "o seu perfil não pode pedir leituras ao agente; lista guardada"}
+            pedidos[str(e.id)] = {"motivo": f"o seu perfil não pode pedir leituras ao agente; {guardada}"}
         elif not check_machine_online(m):
-            pedidos[str(e.id)] = {"motivo": "a máquina está offline; lista guardada da última leitura"}
+            pedidos[str(e.id)] = {"motivo": f"a máquina está offline; {guardada} da última leitura"}
         else:
             resposta = teste_conexao.criar(str(m.id), str(e.id), montar_tarefa(m, e))
             pedidos[str(e.id)] = {"task_id": resposta["task_id"], "machine_id": str(m.id)}
     return pedidos
 
 
-def _esperar(pedidos: Dict[str, Dict[str, Any]], espera_s: float, dormir: Callable = time.sleep) -> None:
+def _esperar(pedidos: Dict[str, Dict[str, Any]], espera_s: float, dormir: Callable = time.sleep,
+             equipamento: str = "a OLT", guardada: str = "lista guardada") -> None:
     """Espera os pedidos terminarem (ou o prazo). Preenche "ok"/"motivo" em cada pedido."""
     limite = time.monotonic() + espera_s
     pendentes = {k for k, p in pedidos.items() if p.get("task_id")}
@@ -114,19 +118,19 @@ def _esperar(pedidos: Dict[str, Dict[str, Any]], espera_s: float, dormir: Callab
             p = pedidos[eq_id]
             estado = teste_conexao.estado(p["machine_id"], p["task_id"])
             if estado is None:
-                p["motivo"] = "o pedido de leitura expirou; lista guardada"
+                p["motivo"] = f"o pedido de leitura expirou; {guardada}"
                 pendentes.discard(eq_id)
             elif estado["concluido"]:
                 p["ok"] = bool(estado["ok"])
                 if not estado["ok"]:
-                    p["motivo"] = f"a leitura na hora falhou ({estado.get('mensagem') or 'sem detalhe'}); lista guardada"
+                    p["motivo"] = f"a leitura na hora falhou ({estado.get('mensagem') or 'sem detalhe'}); {guardada}"
                 pendentes.discard(eq_id)
         if not pendentes:
             break
         if time.monotonic() >= limite:
             for eq_id in pendentes:
-                pedidos[eq_id]["motivo"] = (f"a OLT não respondeu em {int(espera_s)} s; lista guardada da última leitura "
-                                            "(a leitura continua e atualiza o painel quando terminar)")
+                pedidos[eq_id]["motivo"] = (f"{equipamento} não respondeu em {int(espera_s)} s; {guardada} da última "
+                                            "leitura (a leitura continua e atualiza o painel quando terminar)")
             break
         dormir(INTERVALO_CONSULTA_S)
 

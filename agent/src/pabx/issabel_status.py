@@ -293,9 +293,11 @@ def montar_ramais_e_troncos(peers: list, nomes: Dict[str, str], das_rotas: Dict[
 
 
 def ler_pabx(session: requests.Session, host: str, aparelho: Optional[Callable[[str, Optional[str]], Optional[str]]] = None,
-             ultimo_backup: Optional[Callable[[], Optional[dict]]] = None) -> Dict[str, Any]:
-    """Estado completo do PABX numa sessão já autenticada. `aparelho(numero, ip)` e `ultimo_backup()` deixam o chamador
-    guardar o que é caro de ler. Uma parte que falhe vira aviso; sem o Asterisk CLI a leitura inteira falha."""
+             ultimo_backup: Optional[Callable[[], Optional[dict]]] = None,
+             saude_guardada: Optional[dict] = None) -> Dict[str, Any]:
+    """Estado completo do PABX numa sessão já autenticada. `aparelho(numero, ip)`, `ultimo_backup()` e
+    `saude_guardada` (memória, disco e relógio lidos há pouco) deixam o chamador guardar o que é caro de ler. Uma parte
+    que falhe vira aviso; sem o Asterisk CLI a leitura inteira falha."""
     avisos: List[str] = []
 
     def opcional(descricao: str, funcao: Callable[[], Any], padrao: Any) -> Any:
@@ -332,16 +334,19 @@ def ler_pabx(session: requests.Session, host: str, aparelho: Optional[Callable[[
                 if r["status"] != "OFFLINE":
                     r["aparelho"] = opcional("aparelho", lambda r=r: aparelho(r["numero"], r["ip"]), None)
 
-    saude: Dict[str, Any] = {}
-    saude.update(opcional("memória", lambda: ler_quadro_recursos(_quadro(session, host, "SystemResources")), {}))
-    saude.update(opcional("disco", lambda: ler_quadro_disco(_quadro(session, host, "HardDrives")), {}))
-    saude.update(opcional("relógio", lambda: ler_relogio(_pagina(session, host, "menu=time_config")), {}))
-    relogio_lido_em = time.monotonic()
+    if saude_guardada is not None:
+        saude: Dict[str, Any] = dict(saude_guardada)
+    else:
+        saude = {}
+        saude.update(opcional("memória", lambda: ler_quadro_recursos(_quadro(session, host, "SystemResources")), {}))
+        saude.update(opcional("disco", lambda: ler_quadro_disco(_quadro(session, host, "HardDrives")), {}))
+        saude.update(opcional("relógio", lambda: ler_relogio(_pagina(session, host, "menu=time_config")), {}))
+        relogio_lido_em = time.monotonic()
+        if saude.get("relogio_hora"):
+            # O servidor compara com o relógio dele: informa há quanto tempo o horário foi lido
+            saude["relogio_lido_ha_s"] = int(time.monotonic() - relogio_lido_em)
     if ultimo_backup:
         saude.update(opcional("backups guardados", ultimo_backup, None) or {})
-    if saude.get("relogio_hora"):
-        # O servidor compara com o relógio dele: informa há quanto tempo o horário foi lido
-        saude["relogio_lido_ha_s"] = int(time.monotonic() - relogio_lido_em)
 
     return {"asterisk": asterisk, "ramais": ramais, "troncos": troncos, "registros": registros, "filas": filas,
             "saude": saude, "avisos": list(dict.fromkeys(avisos))[:20]}

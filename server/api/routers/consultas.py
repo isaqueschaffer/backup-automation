@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from auth import Contexto, get_contexto
 from database import get_db
-from services import consultas, consultas_cameras_agora, consultas_onus
+from services import consultas, consultas_cameras_agora, consultas_onus, consultas_pabx
 
 router = APIRouter(prefix="/api/v1/consultas", tags=["Consultas"])
 
@@ -103,6 +103,32 @@ def consultar_onus(
     filtrada (nome, serial/MAC, índice, modelo, estado, sinal em dBm). Sempre diga ao usuário se os dados são de
     agora ('lido_agora') ou de quando ('dados_de')."""
     return consultas_onus.consultar_onus(db, ctx, cliente, machine_id, equipamento_id, situacao, busca, atualizar, limite)
+
+
+@router.get("/pabx")
+def consultar_pabx(
+    cliente: Optional[str] = Query(None, description="Id ou nome do Cliente (vazio = todos os PABX da conta)"),
+    machine_id: Optional[UUID] = Query(None, description="Só os PABX desta máquina"),
+    equipamento_id: Optional[UUID] = Query(None, description="Só este PABX (equipamento tipo PABX)"),
+    situacao: str = Query("PROBLEMAS", description=(
+        "Filtro de ramais e troncos: PROBLEMAS (só os offline, padrão), TODOS, OFFLINE ou ONLINE")),
+    busca: Optional[str] = Query(None, description="Número ou nome do ramal, nome do tronco, IP ou aparelho"),
+    atualizar: bool = Query(True, description="true (padrão): o agente lê o PABX AGORA antes de responder (até 45 s)"),
+    limite: int = Query(consultas_pabx.LIMITE_PADRAO_RAMAIS, ge=1, le=1000, description="Máximo de ramais na lista"),
+    db: Session = Depends(get_db),
+    ctx: Contexto = Depends(get_contexto),
+):
+    """USE PARA QUALQUER PERGUNTA SOBRE PABX/TELEFONIA ("o ramal 2010 está online?", "quais ramais caíram?", "os
+    troncos/linhas estão no ar?", "tem gente esperando na fila?", "como está o PABX do X?"). Por padrão pede ao agente
+    da máquina a leitura do PABX Issabel NA HORA e espera até 45 s (leva poucos segundos; se o agente leu há menos de
+    20 s, responde na hora com essa leitura e 'lido_ha_s'); se não der (máquina offline, agente antigo, PABX sem
+    resposta), devolve a última leitura guardada com 'aviso' e 'dados_de'. Traz, por PABX: Asterisk (versão, chamadas
+    em curso), resumo (ramais online/offline, troncos fora, filas), problemas, ramais e troncos filtrados (situação,
+    desde quando estão fora, IP, aparelho, se avisam), registros no provedor, filas (esperando, atendidas, membros) e
+    saúde (memória, disco, relógio, backups guardados no PABX). Sempre diga ao usuário se os dados são de agora
+    ('lido_agora') ou de quando ('dados_de')."""
+    return consultas_pabx.consultar_pabx(db, ctx, cliente, machine_id, equipamento_id, situacao, busca, atualizar,
+                                         limite)
 
 
 @router.get("/panorama")

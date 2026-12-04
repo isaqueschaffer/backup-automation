@@ -247,7 +247,8 @@ class Backup(unittest.TestCase):
 
 class Coleta(unittest.TestCase):
     def setUp(self):
-        for guardado in (status_pabx._sessoes, status_pabx._recusadas, status_pabx._aparelhos, status_pabx._backups):
+        for guardado in (status_pabx._sessoes, status_pabx._recusadas, status_pabx._aparelhos, status_pabx._backups,
+                         status_pabx._saudes, status_pabx._lida_em, status_pabx._ultimo):
             guardado.clear()
 
     def _falso(self):
@@ -297,6 +298,44 @@ class Coleta(unittest.TestCase):
         self.assertEqual(falso.comandos.count("sip show peer 100"), 1)   # aparelho guardado entre os ciclos
         self.assertTrue(all(c.split()[0] in ("core", "database", "sip", "pjsip", "dialplan", "queue") and "show" in c
                             for c in falso.comandos))
+
+    def test_saude_guardada_entre_ciclos_e_comandos_a_cada_ciclo(self):
+        falso = self._falso()
+        paginas = []
+        get_original = falso.get
+
+        def get(url, **kw):
+            paginas.append(url)
+            return get_original(url, **kw)
+
+        falso.get = get
+        with mock.patch.object(issabel, "_nova_sessao", return_value=falso):
+            primeiro = status_pabx.coletar_pabx(EQ)
+            telas = sum(1 for u in paginas if "SystemResources" in u or "time_config" in u)
+            segundo = status_pabx.coletar_pabx(EQ)
+        self.assertEqual(sum(1 for u in paginas if "SystemResources" in u or "time_config" in u), telas)
+        self.assertEqual(falso.comandos.count("sip show peers"), 2)
+        self.assertEqual(segundo["saude"]["disco_pct"], primeiro["saude"]["disco_pct"])
+        self.assertGreaterEqual(segundo["saude"]["relogio_lido_ha_s"], primeiro["saude"]["relogio_lido_ha_s"])
+
+    def test_periodica_pula_lido_ha_pouco_e_pedida_le_de_novo(self):
+        chamadas = []
+        with mock.patch.object(status_pabx, "_ler_equipamento", side_effect=lambda eq: chamadas.append(1) or {"nome": "x"}):
+            self.assertIsNotNone(status_pabx.coletar_pabx(EQ, periodico=True))
+            self.assertIsNone(status_pabx.coletar_pabx(EQ, periodico=True))
+            self.assertEqual(status_pabx.coletar_status_pabx([EQ], periodico=True), [])
+            self.assertIsNotNone(status_pabx.coletar_pabx(EQ))
+        self.assertEqual(len(chamadas), 2)
+
+    def test_intervalo_adaptativo(self):
+        self.assertEqual(status_pabx.proxima_espera(3, True), 30)
+        self.assertEqual(status_pabx.proxima_espera(40, True), 80)
+        self.assertEqual(status_pabx.proxima_espera(400, True), 300)
+        self.assertEqual(status_pabx.proxima_espera(1, False), 300)
+        enviados = []
+        espera = status_pabx.ciclo_periodico(lambda: [EQ], enviados.append,
+                                             coletar=lambda eqs, periodico: [{"nome": "x"}])
+        self.assertEqual((espera, enviados), (30, [[{"nome": "x"}]]))
 
     def test_sessao_expirada_entra_de_novo(self):
         falso = self._falso()

@@ -43,7 +43,7 @@ TIPOS_INFO: Dict[str, str] = {
     "OLT": "OLT de fibra óptica (rede GPON): status das ONUs dos clientes.",
     "ONU": "ONU de fibra óptica.",
     "PABX": "Central telefônica (PABX Issabel): backup e, com o monitoramento do agente, ramais, troncos, filas e "
-            "saúde em 'pabx' (detalhe por ramal em get_pabx_status).",
+            "saúde em 'pabx' (leitura guardada; para ramais e troncos lidos na hora, use consultar_pabx).",
     "MIKROTIK": "Roteador Mikrotik.",
     "ANTENA": "Monitor de antenas Wi-Fi/rádio (online/offline e latência).",
 }

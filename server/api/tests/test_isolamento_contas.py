@@ -290,6 +290,8 @@ def test_isolamento_contas():
         assert str(mA_id) in ids_hw and str(mB_id) not in ids_hw, "Inventário da conta A não pode trazer máquina da B"
         r = client.get(f"/api/v1/consultas/hardware?machine_id={mB_id}", headers=headers_A)
         assert r.status_code == 404, f"Esperado 404 no inventário de máquina de outra conta, obteve {r.status_code}"
+        r = client.get(f"/api/v1/consultas/pabx?machine_id={mB_id}&atualizar=false", headers=headers_A)
+        assert r.status_code == 404, f"Esperado 404 na consulta de PABX de outra conta, obteve {r.status_code}"
 
         # 3. adminA POST /api/v1/clients/{cA}/machines/{mB} -> 404
         r = client.post(f"/api/v1/clients/{cA_id}/machines/{mB_id}", headers=headers_A)

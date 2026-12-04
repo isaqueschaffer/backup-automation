@@ -101,7 +101,7 @@ Todas são daemon e terminam no evento de parada do serviço.
 | Imagem da noite | 10 min (1ª após 120 s) | Só entre 19h30 e 4h: captura um quadro ao vivo por RTSP das câmeras Digifort/Defense, uma vez por noite e por câmera; repete as que falharam a cada 30 min. |
 | Status das OLTs | 5 min (1ª após 150 s) | Coleta ONUs, PONs, placas e sinal óptico e envia a `/agent/olt/status`. |
 | Leitura do HikCentral | 5 min (1ª após 120 s) | Só nos HIKCENTRAL com a leitura ligada (`config_extra.ler_api`): alarmes, saúde, gravadores, câmeras offline, disponibilidade, licença e backup próprio, enviados a `/agent/hikcentral/status` (>= 1.1.84). |
-| Status do PABX | 3 min (1ª após 105 s) | PABX Issabel monitorados: ramais, troncos, registros, filas e saúde, enviados a `/agent/pabx/status` (>= 1.1.85). |
+| Status do PABX | 30 s, ou o dobro da duração da leitura até 5 min (1ª após 105 s; 3 min na 1.1.85) | PABX Issabel monitorados: ramais, troncos, registros, filas e saúde (memória, disco e relógio guardados por 5 min), enviados a `/agent/pabx/status`. |
 | Vigia de backup | 1 min | Se um backup passa de **6 h**, reinicia o serviço à força (§5.4). |
 | Logs remotos | 20 s | Envia os logs acumulados ao servidor (§9). |
 | Agenda | 5 min | Relê `/agent/config`; se a agenda de algum equipamento mudou, o loop principal recalcula o próximo backup (1.1.75). |
@@ -236,8 +236,11 @@ sempre tenta. Cada bloco é lido à parte: o que falhar vira um aviso e o resto 
 ## PABX Issabel: leitura pela interface web (>= 1.1.85)
 
 `src/pabx/issabel_status.py` só consulta: comandos `show` no menu "Asterisk CLI" (o usuário cadastrado precisa desse
-menu), quadros "Recursos do Sistema" e "Discos" do painel e as telas de data/hora e de backup. `status_pabx.py` roda a
-cada 3 min, reaproveita a sessão web, lê o modelo do aparelho no máximo a cada 6 h e a lista de backups a cada 6 h.
+menu), quadros "Recursos do Sistema" e "Discos" do painel e as telas de data/hora e de backup. `status_pabx.py` roda de
+30 em 30 s (>= 1.1.86; o dobro da duração da leitura em PABX lento, até 5 min), reaproveita a sessão web, lê memória,
+disco e relógio a cada 5 min, o modelo do aparelho no máximo a cada 6 h e a lista de backups a cada 6 h. A leitura
+pedida pelo painel ou pela IA ("Testar conexão"; com `leitura_status`, sem novo login) nunca roda junto com a
+periódica no mesmo PABX.
 Senha recusada só é tentada de novo depois de 30 min (para o Fail2Ban do PABX não banir o agente); "Testar conexão"
 sempre tenta. `config_extra.monitorar = false` desliga a leitura. Nomes de aparelho vão sem MAC e número de série, e
 membro de fila que é telefone externo vai como "Número externo".
