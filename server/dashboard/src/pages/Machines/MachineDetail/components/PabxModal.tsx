@@ -208,7 +208,7 @@ export default function PabxModal({ machineId, nvrId, nvrName, onAlterado, onClo
 
       {comLeitura && (
         <>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 8 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(250px, 45%), 1fr))", gap: 8 }}>
             <Quadro rotulo="Asterisk" valor={asterisk.ativo === false ? "Parado" : asterisk.versao || "No ar"} alerta={asterisk.ativo === false}
               detalhe={asterisk.ligado_s != null ? `ligado há ${fmtDuracao(asterisk.ligado_s)}` : null} />
             <Quadro rotulo="Chamadas agora" valor={asterisk.chamadas ?? "—"}
@@ -225,7 +225,7 @@ export default function PabxModal({ machineId, nvrId, nvrName, onAlterado, onClo
 
           <div style={{ marginTop: 14 }}>
             <CampoBusca valor={busca} onChange={setBusca} largura={320} achados={ramaisVisiveis.length + troncosVisiveis.length}
-              total={ramais.length + troncos.length} placeholder="Pesquisar ramal, nome, IP, aparelho, offline..." />
+              total={ramais.length + troncos.length} placeholder="Ramal, nome, IP, offline..." />
           </div>
 
           <div style={titulo}>Troncos (linhas)</div>

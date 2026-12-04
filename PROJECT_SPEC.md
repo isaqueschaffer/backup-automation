@@ -149,7 +149,7 @@ trilan-nvr-backup-automation/
 │       │   ├── intelbras/       <- NVR Intelbras: telemetria por SNMP; planilha .xlsx pelo CGI Dahua (câmeras e gravações usam o ISAPI de hikvision/)
 │       │   └── motorola/        <- NVR Motorola/NVMS-9000 (cameras, recordings, queryChlRecLog, telemetry, planilha .xlsx)
 │       ├── olt/                 <- huawei_active, unm2000, vsol
-│       ├── pabx/issabel.py
+│       ├── pabx/                <- issabel (backup) e issabel_status (leitura de ramais, troncos, filas e saúde)
 │       ├── mikrotik/routeros.py
 │       ├── vms/defense.py       <- Intelbras Defense
 │       └── utils/               <- http.py, xml_parser.py
@@ -296,6 +296,7 @@ No ambiente local (`docker-compose.local.yml`) o layout é outro: Nginx na porta
 | olt_alertas | JSON | dict | NULL | OLT: estado dos alertas `{"onu": {chave: desde}, "sinal": {chave: desde}, "avisadas": {categoria: {olt: [chaves]}}}` (chave = `<OLT>|<índice ou slot/pon/onu>`, datas naive em UTC) |
 | antena_status | JSON | dict | NULL | ANTENA: `{"atualizado_em", "erro", "mikrotik": {identidade, ip, dispositivos}, "antenas": [...], "descobertas": [...]}` enviado pelo agente a cada 3 min (SSH no MikroTik + ping) |
 | hikcentral_status | JSON | dict | NULL | HIKCENTRAL com `config_extra.ler_api`: leitura do web client enviada pelo agente (>= 1.1.84) a cada 5 min `{"atualizado_em", "versao", "erro", "servidor", "cameras", "gravadores", "backup", "licenca", "entradas_alarme", "disponibilidade", "alarmes", "avisos"}`; apagada quando a leitura é desligada. `config_extra`: `ler_api`, `api_url` (padrão no agente `https://127.0.0.1`), `api_usuario`, `api_senha` (guardada cifrada em `api_senha_enc`) |
+| pabx_status | JSON | dict | NULL | PABX (Issabel): `{"atualizado_em", "erro", "erro_desde", "asterisk", "ramais", "troncos", "registros", "filas", "saude", "avisos"}` enviado pelo agente (>= 1.1.85) a cada 3 min; cada item offline guarda `offline_desde` (naive em UTC); `saude.relogio_hora` e `ultimo_backup_no_pabx` são o horário local do PABX. `config_extra`: `monitorar` (padrão ligado) e `sem_aviso` (`"ramal:<número>"`, `"tronco:<peer>"`) |
 | conexao_status | JSON | dict | NULL | Último "Testar conexão": `{"ok", "mensagem", "etapas": [{"id", "rotulo", "estado", "detalhe"}], "segundos", "testado_em"}` (`testado_em` naive em UTC) |
 | agenda | JSON | dict | NULL | Agenda própria `{"frequencia", "hora", "minuto", "dia_semana", "dia_mes"}`; NULL = segue a da Máquina/Cliente |
 | ultimo_backup_em | TIMESTAMP WITHOUT TIME ZONE | datetime naive | NULL | Último relatório que trouxe o equipamento (UTC); base do "backup perdido" por equipamento (sem ele, vale `clients.last_backup_at`) |
@@ -713,6 +714,7 @@ X-Dashboard-Token: dsh_<token>      (somente nas rotas /api/v1/public/dashboard/
 | POST | `/api/v1/agent/defense/alarmes/comando-resultado` | Agente (>= 1.1.44) devolve o resultado do `alarme_task` recebido no ping: `{"sucesso", "mensagem"}` |
 | POST | `/api/v1/agent/defense/alarmes/status` | Agente envia o status das centrais de alarme dos DEFENSE da máquina: `{"equipamentos": [{"nome", "ip", "erro", "alarmes": [...]}]}`; grava `nvrs.last_alarm_status` e já verifica as notificações ALARME; 403 com conta bloqueada |
 | POST | `/api/v1/agent/olt/status` | Agente (>= 1.1.38) envia o status das OLTs das UNM2000 da máquina: `{"equipamentos": [{"nome", "olts": [...]}]}` (até 50 equipamentos e 100 OLTs); grava `nvrs.olt_status` só em equipamento OLT ativo DA máquina; 403 com conta bloqueada |
+| POST | `/api/v1/agent/pabx/status` | Agente (>= 1.1.85) envia o estado dos PABX Issabel: `{"equipamentos": [{"nome", "erro", "asterisk", "ramais", "troncos", "registros", "filas", "saude", "avisos"}]}` (até 50); grava `nvrs.pabx_status` só em equipamento PABX ativo DA máquina, registra o histórico e verifica as notificações PABX e PABX_RAMAL; 403 com conta bloqueada |
 | POST | `/api/v1/agent/hikcentral/status` | Agente (>= 1.1.84) envia a leitura dos HIKCENTRAL com a opção ligada: `{"equipamentos": [{"nome", "erro", ...}]}` (até 20); grava `nvrs.hikcentral_status` só em equipamento HIKCENTRAL ativo DA máquina com `ler_api`; 403 com conta bloqueada |
 
 ### Endpoints de Admin (Bearer Token)
@@ -753,6 +755,8 @@ Todas as rotas de dados abaixo (máquinas, equipamentos, Clientes/Setores, dashb
 | GET | `/api/v1/machines/{id}/equipamentos/{nvr_id}/alarmes` | Último status das centrais de alarme de um DEFENSE (`last_alarm_status`; vazio `{"atualizado_em": null, "alarmes": []}` se ainda não chegou) |
 | GET | `/api/v1/machines/{id}/equipamentos/{nvr_id}/olt-status` | Último status das OLTs/ONUs de uma UNM2000 (`olt_status`; vazio `{"atualizado_em": null, "olts": []}` se ainda não chegou) |
 | GET | `/api/v1/machines/{id}/equipamentos/{nvr_id}/hikcentral` | Última leitura do HikCentral com os problemas classificados: `{"ler_api", "atualizado_em", "status"}` (`status` null se ainda não chegou) |
+| GET | `/api/v1/machines/{id}/equipamentos/{nvr_id}/pabx-status` | Último estado de um PABX mais `monitorar` e `sem_aviso` (listas vazias se ainda não chegou); 400 se não for PABX |
+| PUT | `/api/v1/machines/{id}/equipamentos/{nvr_id}/pabx-avisos` | Define a lista completa de ramais e troncos que não notificam: `{"sem_aviso": ["ramal:1009", "tronco:LINHA"]}` |
 | POST | `/api/v1/machines/{id}/equipamentos/{nvr_id}/cameras/perfect-image` | Salvar imagem de referência |
 | POST | `/api/v1/machines/{id}/equipamentos/{nvr_id}/cameras/import` | Importar câmeras para a galeria (lista `cameras` lida do CSV/XLSX pelo painel) ou, com `sync_from_machine=true`, copiar as câmeras avulsas (tipo `CAMERA`) da máquina |
 | PUT/DELETE | `/api/v1/machines/{id}/equipamentos/{nvr_id}/cameras/{canal}` | Editar / remover uma câmera da galeria (DIGIFORT e DEFENSE) |
@@ -792,7 +796,7 @@ Todas as rotas de dados abaixo (máquinas, equipamentos, Clientes/Setores, dashb
 | DELETE | `/api/v1/admin/agent-version/{id}` | Deletar versao |
 | GET | `/api/v1/stats` | Estatisticas da Visão Geral: dia de Brasília (OK, parciais, erros), máquinas online e `sem_backup` (sem backup desde o último horário agendado, 2 h de folga; `services/agenda.py`) |
 | GET | `/api/v1/consultas/onus` | ONUs das OLTs do escopo (`cliente`, `machine_id`, `equipamento_id`, `situacao` TODAS/PROBLEMAS/ONLINE/OFFLINE/SEM_ENERGIA/FALHA/SINAL_RUIM, `busca`, `limite`). Lista recebida há menos de 45 s, sem erro, vale como leitura de agora (`lido_agora=true`, `lido_ha_s`), sem novo pedido ao agente. Com `atualizar=true` (padrão) cria o pedido do "Testar conexão" para cada OLT de máquina online e espera até 45 s a leitura nova (`services/consultas_onus.py`); sem leitura a tempo (offline, perfil LEITURA, OLT sem resposta) devolve a lista guardada com `aviso` e `dados_de`. Feita para o MCP (`consultar_onus`) |
-| GET | `/api/v1/notificacoes` | Notificações da conta (licença UNM2000 vencendo, backup com falha, agente offline, disco do servidor `DISCO_SERVIDOR`: um alerta por disco físico com SMART em atenção/crítico, `referencia` = nº de série, e-mail ao abrir e um por dia, não muda com máquina sem ping ou leitura com mais de 90 min; e um alerta com `referencia` = `eventos-windows` quando o Windows registrou erro grave de disco/NTFS nas últimas 24 h); `apenas_abertas=false` traz também as resolvidas; isolada por conta (REGRA-010) |
+| GET | `/api/v1/notificacoes` | Notificações da conta (licença UNM2000 vencendo, backup com falha, agente offline, disco do servidor `DISCO_SERVIDOR`: um alerta por disco físico com SMART em atenção/crítico, `referencia` = nº de série, e-mail ao abrir e um por dia, não muda com máquina sem ping ou leitura com mais de 90 min; e um alerta com `referencia` = `eventos-windows` quando o Windows registrou erro grave de disco/NTFS nas últimas 24 h; PABX: `PABX` com `referencia` `FALHA`, `ASTERISK`, `DISCO`, `RELOGIO`, `TRONCO:<peer>` ou `REGISTRO:<servidor>`, e `PABX_RAMAL` com `referencia` = ramal, offline há mais de 10 min, vários num e-mail só; leitura com mais de 20 min não abre nem fecha); `apenas_abertas=false` traz também as resolvidas; isolada por conta (REGRA-010) |
 | GET | `/api/v1/notificacoes/config` | Preferência (ativo/inativo) da conta para cada tipo (ausente = ativo) |
 | PUT | `/api/v1/notificacoes/config/{tipo}` | Liga/desliga um tipo para a conta (ADMIN da conta ou super admin) |
 | GET | `/api/v1/notificacoes/personalizadas` | Definições de notificação personalizada da conta (qualquer papel vê) |
@@ -1030,7 +1034,7 @@ Historico: o merge de 06/10 (`538600f`) levou datas com fuso (ADR-006), compose 
 | Motorola (NVMS-9000) | NVR com `config_extra.marca = "Motorola"` (o agente o detecta como `MOTOROLA`) | src/nvr/motorola/ + camera/rtsp_client.py | HTTP + RTSP (`chID=N`); imagem da noite via `queryChlRecLog` |
 | OLT (Huawei, UNM2000, V-SOL) | OLT | src/olt/ (huawei_active, unm2000, vsol) | SSH Paramiko; UNM2000: cópia da pasta de exportação e, no backup manual (`manual` da bandeja ou `manual_dashboard` do painel/fila do Cliente), uma exportação nova pela API local antes de copiar |
 | ONU | ONU | — | — |
-| PABX | PABX | src/pabx/ | — |
+| PABX (Issabel) | PABX | src/pabx/ (issabel: backup; issabel_status: leitura) + src/application/status_pabx.py (server: services/pabx.py) | Interface web HTTPS: backup completo (apaga do PABX só o `.tar` que criou, depois de conferido) e, a cada 3 min, consultas no menu "Asterisk CLI", painel do sistema, data/hora e backups |
 | Mikrotik | MIKROTIK | src/mikrotik/routeros.py | SSH/SFTP |
 | Antenas (Wi-Fi) | ANTENA | src/mikrotik/antenas.py + src/application/status_antena.py (server: services/antenas.py) | SSH no MikroTik (só leitura: vizinhos, ARP, DHCP, bridge) + ping ICMP do agente |
 | Digifort | DIGIFORT | src/application/webhook_digifort.py (ping ICMP) + src/vms/digifort_gravacoes.py (tempo gravado pelos índices `.dix`) | Ping + leitura dos arquivos de gravação |

@@ -9,6 +9,17 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-04] — Agente 1.1.85: monitoramento do PABX Issabel e correções no backup dele
+
+- **Pedido do usuário**: explorar o PABX Issabel e, sem mexer no equipamento, fazer o sistema abranger o que faltava (até aqui só o backup). Escolhas dele: ler ramais, troncos, filas e saúde; mostrar na tela do equipamento, em alertas, no Dashboard por Cliente e nas consultas das IAs com histórico; qualquer ramal offline avisa, com opção de desmarcar; no link público, resumo e problemas, sem dados do servidor; apagar do PABX só o `.tar` criado pelo próprio backup; gravações sempre incluídas no backup.
+- **Agente**: `src/pabx/issabel_status.py` lê pela interface web, só com consultas (comandos `show` do menu "Asterisk CLI", quadros do painel, telas de data/hora e de backup): ramais, troncos, registros no provedor, filas, memória, disco, relógio e o backup mais novo guardado. `src/application/status_pabx.py` envia a cada 3 min (Windows e Mikrotik), reaproveitando a sessão; senha recusada só é tentada de novo depois de 30 min. Telefones não saem do agente (membro externo de fila vira "Número externo"). "Testar conexão" passou a testar o PABX (rede, login, leitura e envio).
+- **Backup do PABX, bugs corrigidos**: senha errada não era percebida no login; a falha não informava o motivo; o HTML da resposta ia para o log; o `.tar` gerado ficava acumulando no equipamento. Agora o download é conferido (tamanho e conteúdo) e só então o arquivo daquela execução é apagado (nome no padrão do Issabel, com o sufixo da sessão e ausente da lista antes do disparo); no túnel do Mikrotik, só depois de o servidor confirmar o recebimento.
+- **Servidor**: coluna `nvrs.pabx_status`; `config_extra.monitorar` (padrão ligado) e `sem_aviso`; `POST /api/v1/agent/pabx/status`, `GET .../pabx-status` e `PUT .../pabx-avisos`; notificações `PABX` (leitura, telefonia parada, tronco, registro, disco a partir de 90%, relógio com mais de 5 min de diferença) e `PABX_RAMAL` (ramal offline há mais de 10 min; vários num e-mail só), com liga/desliga por conta; histórico; consultas das IAs.
+- **Painel**: botão "Telefonia" no card do PABX (saúde, troncos, ramais, filas e o sino de cada item), opção "Monitorar" no cadastro e widget **PABX (telefonia)** no Dashboard por Cliente (sem IP, aparelho, provedor, saúde do servidor nem telefones).
+- **O que falta no cliente**: o PABX precisa estar cadastrado como equipamento numa máquina com o agente que o alcance; o usuário do Issabel precisa ter o menu "Asterisk CLI".
+- **Ainda não exercitado em equipamento real**: a leitura foi conferida num Issabel real (só consultas); o disparo do backup com a exclusão do `.tar` foi testado só com respostas simuladas. Conferir no primeiro backup real.
+- **Testes**: API 326 (2 pulados), isolamento entre contas e migração sobre o banco da 1.1.84 num PostgreSQL temporário OK; agente 506 (1 pulado) OK; build do painel OK; telas e link público conferidos num navegador sem tela com dados fictícios.
+
 ### [2026-12-04] — Agente 1.1.84: leitura do HikCentral (alarmes, saúde, licença, backup próprio, gravadores e câmeras)
 
 - **Pedido do usuário**: explorar o que dá para acrescentar no HikCentral (até aqui só havia o backup pela pasta) e implementar. Escolhas dele: as quatro frentes (alarmes e eventos, backup do HikCentral, saúde e licença, gravadores e câmeras), no painel e no Dashboard por Cliente; no link público só alarmes e saúde; agente com um usuário somente leitura.

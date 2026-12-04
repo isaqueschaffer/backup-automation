@@ -101,6 +101,7 @@ Todas são daemon e terminam no evento de parada do serviço.
 | Imagem da noite | 10 min (1ª após 120 s) | Só entre 19h30 e 4h: captura um quadro ao vivo por RTSP das câmeras Digifort/Defense, uma vez por noite e por câmera; repete as que falharam a cada 30 min. |
 | Status das OLTs | 5 min (1ª após 150 s) | Coleta ONUs, PONs, placas e sinal óptico e envia a `/agent/olt/status`. |
 | Leitura do HikCentral | 5 min (1ª após 120 s) | Só nos HIKCENTRAL com a leitura ligada (`config_extra.ler_api`): alarmes, saúde, gravadores, câmeras offline, disponibilidade, licença e backup próprio, enviados a `/agent/hikcentral/status` (>= 1.1.84). |
+| Status do PABX | 3 min (1ª após 105 s) | PABX Issabel monitorados: ramais, troncos, registros, filas e saúde, enviados a `/agent/pabx/status` (>= 1.1.85). |
 | Vigia de backup | 1 min | Se um backup passa de **6 h**, reinicia o serviço à força (§5.4). |
 | Logs remotos | 20 s | Envia os logs acumulados ao servidor (§9). |
 | Agenda | 5 min | Relê `/agent/config`; se a agenda de algum equipamento mudou, o loop principal recalcula o próximo backup (1.1.75). |
@@ -163,7 +164,7 @@ arquivo (`BACKUP_ANTIGO`, `BACKUP_INCOMPLETO`, `BACKUP_INCONSISTENTE`, `BACKUP_N
 |---|---|---|
 | `NVR` | `src/nvr` | Detecta a marca, lista as câmeras, confere gravação, coleta telemetria e baixa a configuração. Detalhes em §5.5. |
 | `OLT` / `DIGIFORT` | `src/olt` | Backup por fabricante: `vsol` (HTTP, baixa `usrcfg.conf`), `huawei` (ativo, via FTP), `unm`/`unm2000` (copia arquivos exportados pelo UNM2000 de uma pasta local, `pasta_origem`). No gatilho manual pede uma exportação nova antes de copiar. |
-| `PABX` | `src/pabx/issabel.py` | Faz login no Issabel, dispara o backup completo e baixa o `.tar`. |
+| `PABX` | `src/pabx/issabel.py` | Faz login no Issabel, dispara o backup completo, baixa e confere o `.tar` e apaga do PABX o arquivo que criou. A leitura periódica é à parte (ver "PABX Issabel: leitura pela interface web"). |
 | `MIKROTIK` | `src/mikrotik/routeros.py` | SSH (paramiko) e baixa o backup do RouterOS. |
 | `DEFENSE` | `src/vms/defense.py` | API do Defense (autenticação por assinatura) para exportar o backup do VMS. |
 | `HIKCENTRAL` | `src/backup/file_manager/parsers.py` (`HikCentralParser`) | Copia a pasta `VSM_V..._BACKUP_<data>_<n>` mais recente da pasta de origem (local, SMB ou SFTP). A leitura periódica pela API é à parte (ver "HikCentral: leitura pelo web client"). |
@@ -231,6 +232,19 @@ A senha vai cifrada com a chave RSA que o HikCentral entrega no início do login
 consulta (`MT=GET`); a lista de dispositivos com as senhas dos gravadores não é pedida. A sessão é reaproveitada entre as
 coletas. Login recusado não é repetido por 6 h (o HikCentral bloqueia o usuário após várias tentativas); "Testar conexão"
 sempre tenta. Cada bloco é lido à parte: o que falhar vira um aviso e o resto é enviado.
+
+## PABX Issabel: leitura pela interface web (>= 1.1.85)
+
+`src/pabx/issabel_status.py` só consulta: comandos `show` no menu "Asterisk CLI" (o usuário cadastrado precisa desse
+menu), quadros "Recursos do Sistema" e "Discos" do painel e as telas de data/hora e de backup. `status_pabx.py` roda a
+cada 3 min, reaproveita a sessão web, lê o modelo do aparelho no máximo a cada 6 h e a lista de backups a cada 6 h.
+Senha recusada só é tentada de novo depois de 30 min (para o Fail2Ban do PABX não banir o agente); "Testar conexão"
+sempre tenta. `config_extra.monitorar = false` desliga a leitura. Nomes de aparelho vão sem MAC e número de série, e
+membro de fila que é telefone externo vai como "Número externo".
+
+No backup, o arquivo só é apagado do PABX quando o nome segue o padrão do Issabel, termina com o sufixo da própria
+sessão e não estava na lista antes do disparo; backups feitos por pessoas não são tocados. Se a exclusão falhar, o
+arquivo fica lá e o backup continua válido.
 
 ## 8. Atualização automática (OTA)
 
@@ -315,6 +329,7 @@ Todos sob `/api/v1/agent/`:
 | POST | `nvr-cameras/night-image` | Imagem da noite. |
 | POST | `olt/status` | Status das OLTs. |
 | POST | `hikcentral/status` | Leitura do HikCentral. |
+| POST | `pabx/status` | Estado dos PABX Issabel. |
 | POST | `logs` | Logs remotos. |
 
 ## 14. Problemas comuns
@@ -373,7 +388,7 @@ agent/
     ├── application/            Backup, API, OTA, logs, presença, noite, OLT, webhooks, estado
     ├── nvr/                    Hikvision, Intelbras, Motorola (câmeras, gravações, telemetria, planilha)
     ├── olt/                    UNM2000, VSOL, Huawei
-    ├── pabx/issabel.py         Issabel
+    ├── pabx/                   Issabel: backup (issabel) e leitura (issabel_status)
     ├── mikrotik/routeros.py    RouterOS
     ├── vms/                    Defense e Digifort
     ├── camera/rtsp_client.py   Captura de quadros e teste RTSP (ffmpeg)
