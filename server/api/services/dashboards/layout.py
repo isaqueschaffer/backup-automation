@@ -222,7 +222,7 @@ def _parse_uuid(val: Any) -> Optional[UUID]:
 
 # Widgets cuja config escolhe equipamentos (`equipamentos` e, na telemetria, as chaves de `discos`)
 _TIPOS_COM_EQUIPAMENTOS = ("cameras", "telemetria_equipamentos", "status_nvr", "antenas", "status_olt", "alarmes_defense",
-                           "status_hikcentral")
+                           "status_hikcentral", "status_pabx")
 
 
 def _uuids(valores: Any) -> Set[UUID]:

@@ -48,7 +48,7 @@ TIPOS DE EQUIPAMENTO (campo "tipo"):
 - NVR (gravador NVR/DVR) e DIGIFORT (software VMS): exclusivamente de câmeras; sempre têm câmeras.
 - DEFENSE (Intelbras Defense IA): visualização de câmeras e/ou centrais de alarme; PODE NÃO TER câmeras.
 - HIKCENTRAL (VMS Hikvision): pode ter câmeras; com a leitura ligada traz alarmes, saúde, gravadores e licença. CAMERA: câmera avulsa; o status dela vem do gravador da máquina.
-- OLT/ONU (fibra), MIKROTIK (roteador), PABX (telefonia), ANTENA (rádios Wi-Fi): não têm câmeras.
+- OLT/ONU (fibra), MIKROTIK (roteador), PABX (telefonia Issabel: ramais, troncos, filas e saúde), ANTENA (rádios Wi-Fi): não têm câmeras.
 ATENÇÃO: "nvr_count" nas máquinas e Clientes conta equipamentos de QUALQUER tipo, não gravadores nem câmeras.
 Câmera OFFLINE = sem comunicação; SEM_GRAVACAO = online, mas sem gravar no período.
 

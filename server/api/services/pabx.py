@@ -165,6 +165,37 @@ def texto_diferenca(segundos: float) -> str:
     return f"{tempo} {'adiantado' if segundos > 0 else 'atrasado'}"
 
 
+def problemas(status: Any, config: Any) -> List[str]:
+    """Frases do que está errado agora, para as consultas (rotas autenticadas e IAs). Itens sem aviso ficam de fora."""
+    status = status if isinstance(status, dict) else {}
+    saida = []
+    if status.get("erro"):
+        saida.append("falha ao ler o PABX")
+    if (status.get("asterisk") or {}).get("ativo") is False:
+        saida.append("telefonia (Asterisk) parada")
+    else:
+        ignorados = sem_aviso(config)
+        como_tronco = ramais_que_sao_tronco(status)
+        troncos = [str(t.get("nome") or t.get("peer")) for t in dicionarios(status.get("troncos"), MAX_TRONCOS)
+                   if _item_fora(t) and not t.get("desativado") and f"tronco:{t.get('peer')}" not in ignorados]
+        ramais = [str(r.get("numero")) if r.get("nome") in (None, "", r.get("numero")) else f"{r.get('numero')} {r['nome']}"
+                  for r in dicionarios(status.get("ramais"), MAX_RAMAIS)
+                  if _item_fora(r) and f"ramal:{r.get('numero')}" not in ignorados
+                  and str(r.get("numero")) not in como_tronco]
+        registros = sum(1 for r in dicionarios(status.get("registros"), MAX_REGISTROS) if r.get("ok") is not True)
+        for rotulo, itens in (("tronco(s) fora", troncos), ("ramal(is) offline", ramais)):
+            if itens:
+                saida.append(f"{len(itens)} {rotulo}: {', '.join(itens[:10])}" + (" ..." if len(itens) > 10 else ""))
+        if registros:
+            saida.append(f"{registros} registro(s) no provedor falhando")
+    saude = status.get("saude") or {}
+    if disco_cheio(saude):
+        saida.append(f"disco do PABX com {saude['disco_pct']:.0f}% de uso")
+    if relogio_errado(saude):
+        saida.append(f"relógio do PABX {texto_diferenca(saude['relogio_diferenca_s'])}")
+    return saida
+
+
 def resumo(status: Any) -> Optional[Dict[str, Any]]:
     """Contagens para consultas e cartões. None enquanto o agente não mandou nada."""
     if not isinstance(status, dict):

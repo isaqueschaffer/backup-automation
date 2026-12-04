@@ -76,6 +76,8 @@ Invoke-Nativo 'PyInstaller do TrilanAgentService' '.\venv\Scripts\pyinstaller.ex
     '--hidden-import', 'src.olt.huawei_active',
     '--hidden-import', 'src.application.status_hikcentral',
     '--hidden-import', 'src.vms.hikcentral_api',
+    '--hidden-import', 'src.application.status_pabx',
+    '--hidden-import', 'src.pabx.issabel_status',
     '--hidden-import', 'psutil',
     '--hidden-import', 'GPUtil',
     '--collect-all', 'imageio_ffmpeg',

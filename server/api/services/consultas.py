@@ -18,6 +18,7 @@ from auth import Contexto
 from models import NVR, Customer, Machine
 from routers.machines import check_machine_online
 from services import hardware
+from services import pabx as servico_pabx
 from services.camera_offline import formatar_offline_ha, segundos_offline
 from services.dashboards.widgets import (
     alarme_publico,
@@ -41,7 +42,8 @@ TIPOS_INFO: Dict[str, str] = {
     "CAMERA": "Câmera avulsa. O status dela vem do gravador/VMS da mesma máquina, que já a conta.",
     "OLT": "OLT de fibra óptica (rede GPON): status das ONUs dos clientes.",
     "ONU": "ONU de fibra óptica.",
-    "PABX": "Central telefônica (PABX).",
+    "PABX": "Central telefônica (PABX Issabel): backup e, com o monitoramento do agente, ramais, troncos, filas e "
+            "saúde em 'pabx' (detalhe por ramal em get_pabx_status).",
     "MIKROTIK": "Roteador Mikrotik.",
     "ANTENA": "Monitor de antenas Wi-Fi/rádio (online/offline e latência).",
 }
@@ -334,6 +336,11 @@ def resumo_equipamento(e: NVR, agora: datetime) -> Tuple[Dict[str, Any], List[st
                 problemas.append(f"{len(fora)} antena(s) fora: {', '.join(fora[:10])}")
         else:
             item["antenas"] = None
+
+    if tipo == "PABX" and servico_pabx.monitorado(e.config_extra):
+        item["pabx"] = servico_pabx.resumo(e.pabx_status)
+        if item["pabx"]:
+            problemas.extend(servico_pabx.problemas(e.pabx_status, e.config_extra))
 
     if tipo == "DEFENSE" and isinstance(e.last_alarm_status, dict):
         dados = alarme_publico(e.last_alarm_status, publico=False)

@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, field_validator
 from models import NVR, Backup, Machine
 from routers.machines import check_machine_online
 from schemas import TIPOS_EQUIPAMENTO
+from services import pabx as servico_pabx
 from services.camera_offline import segundos_offline
 from services.discos_gravador import STATUS_SEM_DISCO
 
@@ -40,6 +41,7 @@ from .status_equipamentos import (  # noqa: F401  (reexportados)
     LIMITE_HIKCENTRAL_DADOS_MIN,
     LIMITE_OLT_DADOS_MIN,
     LIMITE_ONUS_POR_OLT,
+    LIMITE_PABX_DADOS_MIN,
     LIMITE_SINAL_BOM_DBM,
     LIMITE_SINAL_CRITICO_DBM,
     ORDEM_NIVEL,
@@ -49,6 +51,7 @@ from .status_equipamentos import (  # noqa: F401  (reexportados)
     data_status,
     hikcentral_publico,
     olt_publico,
+    pabx_publico,
 )
 from .telemetria import (  # noqa: F401  (reexportados)
     NIVEIS_DISCO_FISICO,
@@ -745,6 +748,51 @@ def construir_status_hikcentral(ctx: ContextoDados, config: ConfigHikCentral) ->
     return {"publico": ctx.publico, "total": total, "equipamentos": itens}
 
 
+# ─── PABX (Issabel) ─────────────────────────────────────────────────────
+class ConfigPabx(BaseModel):
+    model_config = {"extra": "forbid"}
+    equipamentos: List[UUID] = Field(default_factory=list, max_length=200)
+    mostrar_ramais: bool = True
+    mostrar_filas: bool = True
+
+
+def construir_pabx(ctx: ContextoDados, config: ConfigPabx) -> Dict[str, Any]:
+    total = {"ramais_total": 0, "ramais_online": 0, "troncos_total": 0, "troncos_online": 0}
+    itens = []
+    for m, e in equipamentos_do_tipo(ctx, "PABX", config.equipamentos):
+        # com o monitoramento desligado o PABX só faz backup: não há o que mostrar
+        if not servico_pabx.monitorado(e.config_extra):
+            continue
+        dados = pabx_publico(e.pabx_status, servico_pabx.sem_aviso(e.config_extra), ctx.agora)
+        atual = _atualidade(ctx, e.pabx_status, LIMITE_PABX_DADOS_MIN)
+        niveis = []
+        if dados:
+            niveis = [x["nivel"] for x in dados["ramais"] + dados["troncos"]]
+            if dados["telefonia_parada"]:
+                niveis.append("critico")
+            if dados["registros_fora"] or dados["falha_leitura"]:
+                niveis.append("atencao")
+            for chave in total:
+                total[chave] += dados[chave]
+            if not config.mostrar_ramais:
+                dados["ramais"] = []
+            if not config.mostrar_filas:
+                dados["filas"] = []
+        if dados is None or atual["desatualizado"]:
+            niveis.append("atencao")
+        itens.append({
+            **(dados or {}),
+            "id": str(e.id),
+            "nome": e.name,
+            "maquina": m.name,
+            **atual,
+            "sem_status": dados is None,
+            "nivel": _pior(niveis),
+        })
+    itens.sort(key=lambda x: (ORDEM_NIVEL[x["nivel"]], x["nome"].lower()))
+    return {"mostrar_ramais": config.mostrar_ramais, "total": total, "equipamentos": itens}
+
+
 # ─── Registro dos tipos de widget ──────────────────────────────────────────
 # Tamanhos na grade do schema 3 (24 colunas, linhas de 31 px)
 registrar(TipoWidget(
@@ -875,6 +923,16 @@ registrar(TipoWidget(
     largura_padrao=12,
     altura_padrao=16,
     construir=construir_status_hikcentral,
+))
+
+registrar(TipoWidget(
+    tipo="status_pabx",
+    rotulo="PABX (telefonia)",
+    descricao="Ramais online/offline, troncos (linhas) e filas de atendimento do PABX Issabel",
+    config_model=ConfigPabx,
+    largura_padrao=12,
+    altura_padrao=14,
+    construir=construir_pabx,
 ))
 
 
