@@ -1,18 +1,17 @@
+"""Backup do agente Windows: busca a config, processa cada equipamento (com limite de tempo), monta o ZIP da máquina,
+envia o relatório e o ZIP. O agente do Mikrotik usa o túnel (src/backup/tunel.py), que reaproveita partes daqui."""
 import hashlib
 import logging
 import re
 import shutil
 import sys
-import time
-import requests
 from datetime import datetime
 from pathlib import Path
-from requests.auth import HTTPDigestAuth
 import urllib3
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
-from src.core.config import load_conf, parse_config_extra, DIR_AGENT
+from src.core.config import load_conf, parse_config_extra, DIR_AGENT, equipamentos_do_config
 from src.application.api_client import fetch_server_config, post_report, upload_zip
 from src.application import log_remoto
 from src.nvr.factory import verificar_gravacao_nvr, coletar_telemetria_nvr
@@ -36,14 +35,13 @@ from src.olt.vsol import realizar_backup_vsol
 from src.pabx.issabel import realizar_backup_issabel
 from src.mikrotik.routeros import realizar_backup_mikrotik
 from src.vms.defense import realizar_backup_defense
-from src.backup.crypto import gerar_secretkey
 from src.backup.downloader import sem_query
 from src.nvr.hikvision import backup as backup_hikvision
 from src.backup.archiver import criar_zip, data_hoje
 
-TEMP_DIR = DIR_AGENT / "tmp_backup"
 
 def setup_logging():
+    """Log em logs/agent.log (e na tela, se houver) quando o processo ainda não configurou o logging."""
     log_dir = DIR_AGENT / "logs"
     log_dir.mkdir(exist_ok=True)
     logger = logging.getLogger()
@@ -206,11 +204,9 @@ def processar_olt(
             fabricante = "unm2000"
 
     if tipo == "digifort":
-        fabricante = "unm2000"
+        fabricante = "unm2000"  # Digifort: mesma rotina de cópia da pasta de backups do UNM2000
 
-    logging.info(
-        f"[OLT] Tipo={tipo} | Fabricante={fabricante}"
-    )
+    logging.info(f"[OLT] Tipo={tipo} | Fabricante={fabricante}")
 
     if somente_preparar:
         # Túnel do Mikrotik: nada em disco. VSOL (HTTP) em memória; Huawei por SSH, config em texto; UNM2000/Digifort
@@ -226,39 +222,17 @@ def processar_olt(
             return {"nome": equipamento.get("name", "OLT"), "status": "TIPO_NAO_SUPORTADO", "cameras": None}
 
     if fabricante == "vsol":
-        return realizar_backup_vsol(
-            equipamento,
-            pasta_data
-        )
+        return realizar_backup_vsol(equipamento, pasta_data)
 
     if fabricante == "huawei":
         from src.olt.huawei_active import realizar_backup_huawei_ativo
-        return realizar_backup_huawei_ativo(
-            equipamento,
-            pasta_data
-        )
+        return realizar_backup_huawei_ativo(equipamento, pasta_data)
 
     if fabricante in ("unm", "unm2000"):
-        return realizar_backup_olt(
-            equipamento,
-            pasta_data,
-            conf,
-            trigger,
-            somente_preparar=somente_preparar,
-        )
+        return realizar_backup_olt(equipamento, pasta_data, conf, trigger, somente_preparar=somente_preparar)
 
-    logging.error(
-        f"[OLT] Fabricante não suportado: {fabricante}"
-    )
-
-    return {
-        "nome": equipamento.get(
-            "name",
-            "OLT_desconhecida"
-        ),
-        "status": "ERRO",
-        "cameras": None,
-    }
+    logging.error(f"[OLT] Fabricante não suportado: {fabricante}")
+    return {"nome": equipamento.get("name", "OLT_desconhecida"), "status": "ERRO", "cameras": None}
 
 
 def processar_hikcentral(equipamento: dict, pasta_data: Path, conf: dict = None, trigger: str = "scheduled",
@@ -320,11 +294,8 @@ def _executar_com_limite(func, limite_s: float, *args, **kwargs):
 
 
 def processar_equipamento(equipamento: dict, zip_password: str, pasta_data: Path, conf: dict = None, trigger: str = "scheduled") -> dict:
-    """
-    Despachante principal — roteia o processamento pelo tipo do equipamento.
-    Tipos suportados: NVR, OLT, PABX
-    Tipos futuros:    ONU, PABX (retornam status TIPO_NAO_SUPORTADO)
-    """
+    """Despacha o backup pelo tipo do equipamento: NVR, OLT, DIGIFORT, HIKCENTRAL, PABX, MIKROTIK e DEFENSE.
+    Outros tipos voltam com status TIPO_NAO_SUPORTADO."""
     tipo = (equipamento.get("tipo") or "NVR").upper()
 
     if tipo == "NVR":
@@ -378,6 +349,13 @@ def _guardar_planilha(origem: Path, pasta_final: Path, cliente: str, maquina: st
 # EXECUÇÃO PRINCIPAL
 # ─────────────────────────────────────────────────────────────
 
+# Rótulo do status no resumo do log (os que não estão aqui saem como vieram)
+_ROTULO_RESUMO = {
+    "TIPO_NAO_SUPORTADO": "SKIP", "BACKUP_ANTIGO": "ANTIGO", "BACKUP_INCOMPLETO": "INCOMPLETO",
+    "BACKUP_INCONSISTENTE": "INCONSISTENTE", "BACKUP_NAO_ENCONTRADO": "NAO_ENCONTRADO",
+    "BACKUP_EM_PROCESSAMENTO": "ESPERA", "BACKUP_CORROMPIDO": "CORROMPIDO",
+}
+
 def run_backup(trigger: str = "scheduled", somente=None, agendado_para=None):
     """Backup dos equipamentos da máquina. `somente`: ids dos equipamentos (agenda por equipamento ou "Fazer backup
     só deste"); None = todos. `agendado_para`: horário da agenda atendido (backup agendado), vai no relatório."""
@@ -393,8 +371,7 @@ def run_backup(trigger: str = "scheduled", somente=None, agendado_para=None):
         logging.error(f"Falha ao buscar config: {e}")
         return
 
-    # Aceita tanto o campo novo (equipamentos) quanto o legado (nvrs)
-    equipamentos = server_cfg.get("equipamentos") or server_cfg.get("nvrs") or []
+    equipamentos = equipamentos_do_config(server_cfg)
     zip_password = server_cfg.get("zip_password")
     if not zip_password:
         logging.warning("AVISO DE SEGURANCA: zip_password nao configurado no servidor para este cliente. O ZIP sera criado sem senha.")
@@ -485,14 +462,7 @@ def run_backup(trigger: str = "scheduled", somente=None, agendado_para=None):
     finished_at = datetime.utcnow()
 
     for r in resultados:
-        icone = {
-            "OK": "OK", "PARCIAL": "PARCIAL", "ERRO": "ERRO",
-            "SEM_ARQUIVOS": "SEM_ARQUIVOS", "JA_PROCESSADO": "JA_PROCESSADO",
-            "TIPO_NAO_SUPORTADO": "SKIP",
-            "BACKUP_ANTIGO": "ANTIGO", "BACKUP_INCOMPLETO": "INCOMPLETO",
-            "BACKUP_INCONSISTENTE": "INCONSISTENTE", "BACKUP_NAO_ENCONTRADO": "NAO_ENCONTRADO",
-            "BACKUP_EM_PROCESSAMENTO": "ESPERA", "BACKUP_CORROMPIDO": "CORROMPIDO"
-        }.get(r["status"], r["status"])
+        icone = _ROTULO_RESUMO.get(r["status"], r["status"])
         msg_resumo = f"  {icone} [{r.get('tipo', 'NVR')}] {r['nome']}"
         if r["status"] in ("OK", "JA_PROCESSADO"):
             logging.info(msg_resumo, extra={"enviar_servidor": True, "equipamento": r["nome"]})

@@ -9,7 +9,7 @@ from requests.auth import HTTPDigestAuth
 
 from src.nvr.planilha_comum import (
     COR_AGENDA, COR_IMAGEM, COR_MOVIMENTO, COR_STREAM, aba, aba_resumo, consolidar_cameras, eh_sensivel,
-    novo_workbook,
+    novo_workbook, salvar_planilha, tentar_secao,
 )
 
 TIMEOUT_S = 25
@@ -341,12 +341,7 @@ def _coletar_sistema(dahua):
 
 
 def _tentar(rotulo, padrao, funcao, *args):
-    """Uma secao com erro de leitura vira vazia, sem derrubar o resto da planilha."""
-    try:
-        return funcao(*args)
-    except Exception:
-        logging.warning(f"  Planilha Intelbras: falha ao coletar '{rotulo}'.", exc_info=True)
-        return padrao
+    return tentar_secao("Intelbras", rotulo, padrao, funcao, *args)
 
 
 def _valor(dados, chave):
@@ -443,9 +438,7 @@ def gerar_planilha_intelbras(nvr_ip, usuario, senha, destino: Path) -> bool:
             logging.warning(f"  Planilha Intelbras: sem resposta do CGI em {nvr_ip}.")
             return False
         wb, n_canais = _montar_planilha(dahua, nvr_ip)
-        if isinstance(destino, Path):       # BytesIO (túnel do Mikrotik) não tem pasta
-            destino.parent.mkdir(parents=True, exist_ok=True)
-        wb.save(destino)
+        salvar_planilha(wb, destino)
         logging.info(f"  Planilha Intelbras OK ({n_canais} canal(is) -> {getattr(destino, 'name', 'memoria')}).")
         return True
     except Exception:

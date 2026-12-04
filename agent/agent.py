@@ -1,6 +1,6 @@
 """
-Trilan NVR Backup — Agent Core Entry Point
-Refactored to separate concerns into Domain/Application layers.
+Trilan Backup — ponto de entrada do backup no Windows.
+O serviço (service.py) importa este módulo e chama `run_backup`; rodado direto, faz um backup manual.
 """
 import sys
 

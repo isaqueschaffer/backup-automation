@@ -8,6 +8,7 @@ import requests
 from src.nvr.motorola.cameras import abrir_sessao_motorola
 from src.nvr.planilha_comum import (
     COR_AGENDA, COR_MOVIMENTO, COR_STREAM, SMART_NOMES, aba, aba_resumo, consolidar_cameras, eh_sensivel, novo_workbook,
+    salvar_planilha,
 )
 from src.utils.xml_parser import parse_xml_seguro
 
@@ -324,9 +325,7 @@ def gerar_planilha_motorola(nvr_ip, usuario, senha, destino: Path) -> bool:
             logging.warning(f"  Planilha Motorola: login falhou em {nvr_ip}.")
             return False
         wb, n_canais = _montar_planilha(_Nvr(sessao, nvr_ip), nvr_ip)
-        if isinstance(destino, Path):       # BytesIO (túnel do Mikrotik) não tem pasta
-            destino.parent.mkdir(parents=True, exist_ok=True)
-        wb.save(destino)
+        salvar_planilha(wb, destino)
         logging.info(f"  Planilha Motorola OK ({n_canais} canal(is) -> {getattr(destino, 'name', 'memoria')}).")
         return True
     except Exception:

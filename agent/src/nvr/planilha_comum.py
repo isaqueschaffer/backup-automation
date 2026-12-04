@@ -1,6 +1,8 @@
 """Montagem das planilhas de configuracao dos NVR (Motorola, Hikvision, Intelbras): estilo, abas e a aba
 'Câmeras (completo)', que junta numa linha so todos os dados de cada camera, cada um na sua coluna."""
+import logging
 import re
+from pathlib import Path
 
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -124,3 +126,19 @@ def consolidar_cameras(wb, grupos, base="Câmeras", id_final="ID do canal"):
         outra.sheet_view.tabSelected = outra is ws
     wb.active = wb.worksheets.index(ws)
     return ws
+
+
+def tentar_secao(marca, rotulo, padrao, funcao, *args):
+    """Uma secao com erro de leitura vira `padrao` (vazia), sem derrubar o resto da planilha."""
+    try:
+        return funcao(*args)
+    except Exception:
+        logging.warning(f"  Planilha {marca}: falha ao coletar '{rotulo}'.", exc_info=True)
+        return padrao
+
+
+def salvar_planilha(wb, destino):
+    """Grava a planilha em `destino` (Path, criando a pasta, ou BytesIO no tunel do Mikrotik, que nao tem pasta)."""
+    if isinstance(destino, Path):
+        destino.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(destino)

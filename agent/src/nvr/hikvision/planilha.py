@@ -8,7 +8,7 @@ from requests.auth import HTTPDigestAuth
 
 from src.nvr.planilha_comum import (
     COR_AGENDA, COR_EVENTOS, COR_IMAGEM, COR_MOVIMENTO, COR_STREAM, SMART_NOMES, aba, aba_resumo, consolidar_cameras,
-    eh_sensivel, novo_workbook,
+    eh_sensivel, novo_workbook, salvar_planilha, tentar_secao,
 )
 from src.utils.xml_parser import parse_xml_seguro
 
@@ -393,12 +393,7 @@ def _coletar_rede(isapi):
 
 
 def _tentar(rotulo, padrao, funcao, *args):
-    """Uma secao com erro de leitura vira vazia, sem derrubar o resto da planilha."""
-    try:
-        return funcao(*args)
-    except Exception:
-        logging.warning(f"  Planilha Hikvision: falha ao coletar '{rotulo}'.", exc_info=True)
-        return padrao
+    return tentar_secao("Hikvision", rotulo, padrao, funcao, *args)
 
 
 def _coletar_sistema(isapi):
@@ -495,9 +490,7 @@ def gerar_planilha_hikvision(nvr_ip, usuario, senha, destino: Path) -> bool:
             logging.warning(f"  Planilha Hikvision: sem resposta do ISAPI em {nvr_ip}.")
             return False
         wb, n_canais = _montar_planilha(isapi, nvr_ip, info)
-        if isinstance(destino, Path):       # BytesIO (túnel do Mikrotik) não tem pasta
-            destino.parent.mkdir(parents=True, exist_ok=True)
-        wb.save(destino)
+        salvar_planilha(wb, destino)
         logging.info(f"  Planilha Hikvision OK ({n_canais} canal(is) -> {getattr(destino, 'name', 'memoria')}).")
         return True
     except Exception:

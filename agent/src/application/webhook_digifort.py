@@ -1,5 +1,6 @@
+"""Status das câmeras do Digifort por ping ICMP (serviço do Windows e leitura pedida pelo painel). As câmeras vêm do
+CSV exportado do Digifort ou da Galeria do servidor; o último status fica em memória (`_ultimo_status_cameras`)."""
 import logging
-import datetime
 import csv
 import io
 import os
@@ -293,11 +294,8 @@ def get_status_cameras(caminho_export="", caminho_log="", realizar_ping=True):
     status_cameras = {}
 
     if realizar_ping:
-        cameras_para_testar = []
-        if cameras_snapshot:
-            for cam in cameras_snapshot:
-                cameras_para_testar.append(cam)
-        else:
+        cameras_para_testar = list(cameras_snapshot)
+        if not cameras_para_testar:
             vistos = set()
             for _, info in dicionario_nome_snapshot.items():
                 if info['Nome'] not in vistos:

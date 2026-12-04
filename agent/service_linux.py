@@ -30,7 +30,7 @@ def _pasta_bibliotecas_ota() -> None:
 
 _pasta_bibliotecas_ota()
 
-from src.core.config import load_conf
+from src.core.config import equipamentos_do_config, load_conf
 from src.application.api_client import fetch_server_config, ping_server
 from src.application import agenda, estado, log_remoto, updater_linux
 
@@ -55,6 +55,7 @@ RECURSOS_EXTRA = ("comando_alarme",)
 INTERVALO_AGENDA_S = 300
 
 def enabled(name):
+    """Variável de ambiente ligada (true/1/yes); ausente = desligada."""
     return os.getenv(name, "false").lower() in ("true", "1", "yes")
 
 def backups_ligados():
@@ -113,8 +114,7 @@ def run_alarm_command(conf, task):
         LOG.exception("Falha no comando de alarme")
 
 def _equipamentos(conf):
-    cfg = fetch_server_config(conf)
-    return cfg.get("equipamentos") or cfg.get("nvrs") or []
+    return equipamentos_do_config(fetch_server_config(conf))
 
 def ciclo_loop(conf, nome, espera_inicial, intervalo, coletar, enviar, pula_em_backup=False):
     """Coleta periódica (presença, OLTs, antenas, alarmes) com o mesmo intervalo do agente Windows."""
@@ -209,6 +209,8 @@ def noite_loop(conf):
         STOP.wait(INTERVALO_CICLO_S)
 
 def heartbeat(conf, pending, pedidos=None):
+    """Ping ao servidor e despacho dos pedidos que vêm nele (alarme, reinício, backup, RTSP, teste de conexão,
+    câmeras). Pedidos de backup vão para `pedidos` e acordam o loop principal por `pending`."""
     from src.application.api_client import espera_ate_o_proximo_ping
     while not STOP.is_set():
         started = time.monotonic()

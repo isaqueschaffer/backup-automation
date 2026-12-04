@@ -9,6 +9,8 @@ backup_hour:backup_minute, como antes. Tudo na hora local da máquina (naive), i
 from datetime import date, datetime, time, timedelta
 from typing import List, Optional, Tuple
 
+from src.core.config import equipamentos_do_config
+
 TIPOS_SEM_BACKUP = ("CAMERA", "ANTENA")  # só monitoramento
 FREQUENCIAS = ("DIARIA", "SEMANAL", "MENSAL")
 DIAS_SEMANA = ("segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo")
@@ -49,6 +51,7 @@ def padrao(server_cfg: dict) -> dict:
 
 
 def do_equipamento(eq: dict, agenda_padrao: dict) -> dict:
+    """Agenda que o servidor mandou para o equipamento; sem ela (ou inválida), a padrão da máquina."""
     dados = eq.get("agenda") if isinstance(eq, dict) else None
     if isinstance(dados, dict):
         ag = montar(dados.get("frequencia"), dados.get("hora"), dados.get("minuto"), dados.get("dia_semana"),
@@ -59,6 +62,7 @@ def do_equipamento(eq: dict, agenda_padrao: dict) -> dict:
 
 
 def descrever(agenda: Optional[dict]) -> str:
+    """Texto curto da agenda para o log (ex.: 'segunda as 02:00')."""
     if not agenda:
         return "sem agenda"
     hora = f"{agenda['hora']:02d}:{agenda['minuto']:02d}"
@@ -90,8 +94,8 @@ def proxima(agenda: dict, depois: datetime) -> Optional[datetime]:
 
 
 def equipamentos_com_backup(server_cfg: dict) -> List[dict]:
-    lista = (server_cfg or {}).get("equipamentos") or (server_cfg or {}).get("nvrs") or []
-    return [eq for eq in lista if str(eq.get("tipo") or "NVR").upper() not in TIPOS_SEM_BACKUP]
+    """Equipamentos que entram no backup (sem os só de monitoramento)."""
+    return [eq for eq in equipamentos_do_config(server_cfg) if str(eq.get("tipo") or "NVR").upper() not in TIPOS_SEM_BACKUP]
 
 
 def proximo_disparo(server_cfg: dict, depois: datetime) -> Tuple[datetime, Optional[List[str]], List[str]]:

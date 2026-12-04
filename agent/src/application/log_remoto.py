@@ -105,6 +105,15 @@ def ocultar_segredos(texto: str, extras: tuple = ()) -> str:
     return texto
 
 
+def ocultar_senha(texto, senha: str, limite: int = 700) -> str:
+    """Troca a senha do equipamento por *** (só senhas com 3+ caracteres) e corta em `limite` caracteres.
+    Usada nas mensagens que vão ao painel (teste de conexão, leitura de câmeras)."""
+    texto = str(texto)
+    if senha and len(senha) >= 3:
+        texto = texto.replace(senha, "***")
+    return texto[:limite]
+
+
 class ManipuladorLogRemoto(logging.Handler):
     """
     Handler de logging que enfileira TODAS as linhas do log do agente (INFO para cima) para envio em lote
@@ -266,12 +275,11 @@ def enviar_pendentes(conf: dict) -> int:
 
     if sucesso:
         with _instancia.trava_fila:
-            # Remove exatamente os itens enviados confirmados
-            for item in itens_para_enviar:
-                if _instancia.fila and _instancia.fila[0] is item:
-                    _instancia.fila.popleft()
-                else:
-                    break
+            # Remove do início da fila os itens confirmados. Com a fila cheia durante o envio, o deque já descartou
+            # os mais antigos (parte dos enviados): os que sobraram ainda saem, senão iriam de novo (duplicados).
+            enviados = {id(item) for item in itens_para_enviar}
+            while _instancia.fila and id(_instancia.fila[0]) in enviados:
+                _instancia.fila.popleft()
         return qtd
 
     return 0

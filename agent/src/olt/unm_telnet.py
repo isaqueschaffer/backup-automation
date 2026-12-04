@@ -340,18 +340,28 @@ def _slots_autorizados(sessao, ip, agora) -> list:
     return slots
 
 
+def _agora_utc() -> str:
+    return datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def _mais_antigas_primeiro(ip, onus_online) -> list:
+    """ONUs online na ordem do rodizio optico: as de leitura mais antiga (ou nunca lidas) primeiro."""
+    return sorted(onus_online, key=lambda o: _cache_optico.get((ip, o["slot"], o["pon"], o["onu"]), {}).get("t", 0))
+
+
+def _guardar_optico(ip, o, leitura) -> None:
+    if leitura:
+        _cache_optico[(ip, o["slot"], o["pon"], o["onu"])] = {**leitura, "t": time.monotonic(), "medido_em": _agora_utc()}
+
+
 def _ler_opticos(sessao, ip, onus_online, orcamento_s):
     """Le o sinal das ONUs online, as de leitura mais antiga primeiro; guarda em cache e para no orcamento."""
-    fila = sorted(onus_online, key=lambda o: _cache_optico.get((ip, o["slot"], o["pon"], o["onu"]), {}).get("t", 0))
     fim = time.monotonic() + orcamento_s
-    for o in fila:
+    for o in _mais_antigas_primeiro(ip, onus_online):
         if time.monotonic() >= fim:
             break
-        chave = (ip, o["slot"], o["pon"], o["onu"])
-        leitura = parse_optico(sessao.comando(f"show optic_module slot {o['slot']} pon {o['pon']} onu {o['onu']}"))
-        if leitura:
-            _cache_optico[chave] = {**leitura, "t": time.monotonic(),
-                                    "medido_em": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S")}
+        _guardar_optico(ip, o, parse_optico(
+            sessao.comando(f"show optic_module slot {o['slot']} pon {o['pon']} onu {o['onu']}")))
 
 
 def _ler_pons_classico(sessao, pons):
@@ -390,10 +400,9 @@ def _coletar_classico(sessao, ip):
 
 def _ler_opticos_config(sessao, ip, onus_online, orcamento_s):
     """Sinal optico no modo config: `show onu optical-info N` dentro de `interface pon 1/S/P`. As mais antigas primeiro."""
-    fila = sorted(onus_online, key=lambda o: _cache_optico.get((ip, o["slot"], o["pon"], o["onu"]), {}).get("t", 0))
     fim, pon_aberta = time.monotonic() + orcamento_s, None
     try:
-        for o in fila:
+        for o in _mais_antigas_primeiro(ip, onus_online):
             if time.monotonic() >= fim:
                 break
             if pon_aberta != (o["slot"], o["pon"]):
@@ -402,11 +411,7 @@ def _ler_opticos_config(sessao, ip, onus_online, orcamento_s):
                     pon_aberta = None
                 sessao.comando(f"interface pon 1/{o['slot']}/{o['pon']}")
                 pon_aberta = (o["slot"], o["pon"])
-            leitura = parse_optico(sessao.comando(f"show onu optical-info {o['onu']}"))
-            if leitura:
-                _cache_optico[(ip, o["slot"], o["pon"], o["onu"])] = {
-                    **leitura, "t": time.monotonic(),
-                    "medido_em": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S")}
+            _guardar_optico(ip, o, parse_optico(sessao.comando(f"show onu optical-info {o['onu']}")))
     finally:
         if pon_aberta:
             sessao.comando("exit")
@@ -445,7 +450,7 @@ def _coletar(ip, usuario, senha, enable, porta) -> dict:
         sessao.fechar()
 
     pons_opticos = sessao.pons_opticos
-    agora = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S")
+    agora = _agora_utc()
     saida = []
     for o in onus:
         cad = cadastro.get((o["slot"], o["pon"], o["onu"]), {})
@@ -471,7 +476,7 @@ def _coletar(ip, usuario, senha, enable, porta) -> dict:
         p["temperatura_gbic"] = modulo.get("temperatura")
     return {
         "ip": ip,
-        "coletado_em": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S"),
+        "coletado_em": agora,
         "firmware": versao.get("firmware"),
         "hardware": versao.get("hardware"),
         "modelo": sessao.modelo,

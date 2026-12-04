@@ -9,7 +9,8 @@ import logging
 import re
 import time
 from datetime import datetime
-from typing import Optional, Tuple
+from pathlib import Path
+from typing import Tuple
 
 TAMANHO_MINIMO = 500                 # config real de OLT tem bem mais; abaixo disso é erro/ajuda do comando
 TIMEOUT_TOTAL_S = 600
@@ -84,7 +85,6 @@ def preparar_backup_huawei_texto(equipamento: dict, limite_memoria: int) -> dict
     from src.backup.file_manager.models import BackupFile
     from src.backup.sftp_origem import ErroSftp, abrir_ssh
     from src.core.config import parse_config_extra
-    from pathlib import Path
 
     nome = (equipamento.get("name") or "Huawei").replace(" ", "_")
     erro = {"nome": nome, "status": "ERRO", "cameras": None}

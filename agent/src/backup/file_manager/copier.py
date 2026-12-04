@@ -1,4 +1,3 @@
-import os
 import shutil
 import hashlib
 import logging
@@ -6,6 +5,14 @@ from pathlib import Path
 from typing import Tuple, Union
 
 from src.backup.file_manager.models import BackupStatus, BackupFile
+
+def _remover(caminho: Path) -> None:
+    """Apaga arquivo ou pasta (a cópia temporária de uma pasta do Digifort/HikCentral é uma pasta)."""
+    if caminho.is_dir():
+        shutil.rmtree(caminho, ignore_errors=True)
+    elif caminho.exists():
+        caminho.unlink()
+
 
 def calculate_sha256(filepath: Path) -> str:
     """Calcula o hash SHA-256 de um arquivo em blocos de 1MB para otimizar chamadas de I/O."""
@@ -57,8 +64,7 @@ class SafeCopier:
                 
                 if tamanho_origem != tamanho_tmp:
                     logging.error(f"    Tamanho divergente após cópia de {caminho_origem.name}")
-                    if destino_tmp.exists():
-                        destino_tmp.unlink()
+                    _remover(destino_tmp)
                     return False, BackupStatus.CORROMPIDO
                     
                 # Valida Hash
@@ -69,19 +75,18 @@ class SafeCopier:
                     
                     if hash_origem != hash_tmp:
                         logging.error(f"    SHA-256 divergente após cópia de {caminho_origem.name}")
-                        if destino_tmp.exists():
-                            destino_tmp.unlink()
+                        _remover(destino_tmp)
                         return False, BackupStatus.CORROMPIDO
 
             # 3. Renomeia para o arquivo final
-            if destino.exists():
-                destino.unlink() # Remove caso exista algum lixo
-            
+            _remover(destino)  # sobra de uma execução anterior
             destino_tmp.rename(destino)
             return True, BackupStatus.OK
             
         except Exception as e:
-            logging.error(f"    Erro ao copiar {caminho_origem.name if hasattr(caminho_origem, 'name') else caminho_origem}: {e}")
-            if destino_tmp.exists():
-                destino_tmp.unlink()
+            logging.error(f"    Erro ao copiar {caminho_origem.name}: {e}")
+            try:
+                _remover(destino_tmp)
+            except OSError:
+                pass
             return False, BackupStatus.ERRO

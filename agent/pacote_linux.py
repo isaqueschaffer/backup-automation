@@ -1,6 +1,7 @@
 """Gera dist/TrilanAgentLinux.tar.gz: o código do agente Linux (Mikrotik) para a OTA (>= 1.1.52).
 
-Leva só Python puro: agent.py, service_linux.py, requirements-linux.txt e src/ (sem __pycache__). As bibliotecas
+Leva só Python puro: os ARQUIVOS abaixo (agent.py, service_linux.py, requirements-linux.txt, verificar_imagem.py) e
+src/ (sem __pycache__). As bibliotecas
 compiladas para ARM ficam na imagem do container. Chamado pelo build.ps1; também roda sozinho:
     python pacote_linux.py
 """

@@ -1,7 +1,9 @@
+"""Chamadas do agente à API do servidor Trilan (/api/v1/agent/...): config, ping, relatórios, uploads e status."""
 import logging
 import math
 import ssl
 import threading
+import time
 import requests
 from pathlib import Path
 from datetime import datetime
@@ -69,9 +71,9 @@ def _avisar_uma_vez(chave: str, mensagem: str) -> None:
             ctx.enviando_logs = anterior
 
 
-def _falha_de_certificado(exc: BaseException) -> bool:
-    """True quando o SSLError é a verificação do certificado (autoassinado, CA desconhecida, vencido, nome/IP que
-    não bate). Percorre a cadeia de exceções (requests -> urllib3 -> ssl)."""
+def _cadeia_de_excecoes(exc: BaseException):
+    """A exceção e as que estão dentro dela (__cause__, __context__, `reason` e args), cada uma uma vez só. O requests
+    embrulha o erro real: requests -> urllib3 (MaxRetryError) -> NewConnectionError/ssl."""
     vistos = set()
     pendentes = [exc]
     while pendentes:
@@ -79,14 +81,21 @@ def _falha_de_certificado(exc: BaseException) -> bool:
         if e is None or id(e) in vistos:
             continue
         vistos.add(id(e))
+        yield e
+        pendentes.extend([getattr(e, "__cause__", None), getattr(e, "__context__", None),
+                          getattr(e, "reason", None)])
+        pendentes.extend(a for a in getattr(e, "args", ()) if isinstance(a, BaseException))
+
+
+def _falha_de_certificado(exc: BaseException) -> bool:
+    """True quando o SSLError é a verificação do certificado (autoassinado, CA desconhecida, vencido, nome/IP que
+    não bate)."""
+    for e in _cadeia_de_excecoes(exc):
         if isinstance(e, ssl.SSLCertVerificationError) or type(e).__name__ == "CertificateError":
             return True
         texto = str(e).lower()
         if "certificate verify failed" in texto or "hostname mismatch" in texto or "doesn't match" in texto:
             return True
-        pendentes.extend([getattr(e, "__cause__", None), getattr(e, "__context__", None),
-                          getattr(e, "reason", None)])
-        pendentes.extend(a for a in getattr(e, "args", ()) if isinstance(a, BaseException))
     return False
 
 
@@ -135,6 +144,10 @@ def _post(conf: dict, caminho: str, **kwargs) -> requests.Response:
     return _requisitar(conf, "POST", caminho, **kwargs)
 
 
+def _get(conf: dict, caminho: str, **kwargs) -> requests.Response:
+    return _requisitar(conf, "GET", caminho, **kwargs)
+
+
 # ── Novas tentativas no fim do backup (26/11/2026) ─────────────────────────────────────────────────────────────
 # Na Horizontes, uma queda de DNS de menos de 1 minuto bem no fim do backup fez o relatório falhar e o agente
 # descartou a rodada inteira (6 equipamentos OK). O relatório e o ZIP agora são tentados de novo, mas SÓ quando o
@@ -155,19 +168,9 @@ def _nao_chegou_ao_servidor(exc: BaseException) -> bool:
         return True
     if not isinstance(exc, requests.exceptions.ConnectionError) or isinstance(exc, requests.exceptions.SSLError):
         return False
-    vistos = set()
-    pendentes = [exc]
-    while pendentes:
-        e = pendentes.pop()
-        if e is None or id(e) in vistos:
-            continue
-        vistos.add(id(e))
-        # NameResolutionError (urllib3 2.x) é subclasse de NewConnectionError
-        if isinstance(e, (NewConnectionError, ConnectTimeoutError)):
-            return True
-        pendentes.extend([getattr(e, "__cause__", None), getattr(e, "__context__", None),
-                          getattr(e, "reason", None)])
-        pendentes.extend(a for a in getattr(e, "args", ()) if isinstance(a, BaseException))
+    # NameResolutionError (urllib3 2.x) é subclasse de NewConnectionError
+    if any(isinstance(e, (NewConnectionError, ConnectTimeoutError)) for e in _cadeia_de_excecoes(exc)):
+        return True
     texto = str(exc)
     return any(t in texto for t in ("NameResolutionError", "NewConnectionError", "getaddrinfo failed",
                                     "Failed to resolve"))
@@ -177,8 +180,6 @@ def _com_novas_tentativas_servidor(fazer, descricao: str, esperas=None) -> reque
     """Roda `fazer()` (uma chamada ao servidor que devolve a Response) e repete após cada espera de
     `ESPERAS_NOVA_TENTATIVA_S` enquanto o pedido não chegou ao servidor. Esgotadas as tentativas, levanta o último
     erro ou devolve a última resposta (502/503), para quem chamou tratar como antes."""
-    import time
-
     esperas = ESPERAS_NOVA_TENTATIVA_S if esperas is None else esperas
     for tentativa in range(len(esperas) + 1):
         ultima = tentativa == len(esperas)
@@ -199,38 +200,35 @@ def _com_novas_tentativas_servidor(fazer, descricao: str, esperas=None) -> reque
     raise AssertionError("inalcançável")
 
 
-def _get(conf: dict, caminho: str, **kwargs) -> requests.Response:
-    return _requisitar(conf, "GET", caminho, **kwargs)
-
-
 def fetch_server_config(conf: dict) -> dict:
-    url = _url(conf, "/api/v1/agent/config")
+    """GET /agent/config: equipamentos (com senhas), agenda, senha do ZIP e nomes da máquina/cliente."""
     r = _get(conf, "/api/v1/agent/config", timeout=30)
     r.raise_for_status()
     try:
         return r.json()
     except ValueError as e:
-        logging.error(f"Resposta do servidor nao é um JSON valido. Verifique a URL do servidor e a porta.")
-        logging.error(f"URL acessada: {url}")
+        logging.error("Resposta do servidor nao é um JSON valido. Verifique a URL do servidor e a porta.")
+        logging.error(f"URL acessada: {_url(conf, '/api/v1/agent/config')}")
         logging.error(f"Status Code: {r.status_code}")
         logging.error(f"Conteudo recebido: {r.text[:200]}")
         raise RuntimeError("Servidor retornou uma resposta invalida (provavelmente HTML em vez de JSON).") from e
 
+def _gb(n_bytes) -> float:
+    return round(n_bytes / (1024 ** 3), 2)
+
+
 def _get_telemetry() -> dict:
+    """Telemetria do ping: CPU (mede 1 s), rede por placa, RAM, discos, GPUs, hardware, SMART e estado do backup."""
     telemetry = {}
     try:
         import psutil
-        
-        # Leitura inicial de rede (por placa)
+
+        # Rede por placa: duas leituras com 1 s entre elas (o tempo da medição da CPU)
         net_start = psutil.net_io_counters(pernic=True)
-        
-        # Medição de CPU (espera 1 segundo)
         telemetry["cpu_percent"] = psutil.cpu_percent(interval=1)
-        
-        # Leitura final de rede após 1 segundo
         net_end = psutil.net_io_counters(pernic=True)
         stats = psutil.net_if_stats()
-        
+
         networks = []
         for nic, start_io in net_start.items():
             if not stats.get(nic) or not stats[nic].isup:
@@ -238,25 +236,21 @@ def _get_telemetry() -> dict:
             if "Loopback" in nic or "Pseudo" in nic:
                 continue
             end_io = net_end.get(nic)
-            if not end_io: continue
-            
-            bytes_sent_sec = end_io.bytes_sent - start_io.bytes_sent
-            bytes_recv_sec = end_io.bytes_recv - start_io.bytes_recv
-            
+            if not end_io:
+                continue
             networks.append({
                 "name": nic,
-                "mbps_sent": round((bytes_sent_sec * 8) / 1_000_000, 2),
-                "mbps_recv": round((bytes_recv_sec * 8) / 1_000_000, 2)
+                "mbps_sent": round(((end_io.bytes_sent - start_io.bytes_sent) * 8) / 1_000_000, 2),
+                "mbps_recv": round(((end_io.bytes_recv - start_io.bytes_recv) * 8) / 1_000_000, 2),
             })
-        
         telemetry["networks"] = networks
-        
+
         mem = psutil.virtual_memory()
         telemetry["ram_percent"] = mem.percent
-        telemetry["ram_total_gb"] = round(mem.total / (1024 ** 3), 2)
-        telemetry["ram_used_gb"] = round(mem.used / (1024 ** 3), 2)
-        
-        # Coleta de todos os discos / partições montadas
+        telemetry["ram_total_gb"] = _gb(mem.total)
+        telemetry["ram_used_gb"] = _gb(mem.used)
+
+        # Todos os discos / partições montadas
         disks = []
         try:
             partitions = psutil.disk_partitions(all=False)
@@ -274,46 +268,29 @@ def _get_telemetry() -> dict:
             try:
                 usage = psutil.disk_usage(p.mountpoint)
                 seen_mountpoints.add(norm_mount)
-                
-                device_name = p.device.rstrip('\\') if p.device else p.mountpoint.rstrip('\\')
-                if not device_name:
-                    device_name = p.mountpoint
-                
+                device_name = (p.device.rstrip('\\') if p.device else p.mountpoint.rstrip('\\')) or p.mountpoint
                 disks.append({
-                    "device": device_name,
-                    "mountpoint": p.mountpoint,
-                    "fstype": p.fstype,
-                    "percent": usage.percent,
-                    "total_gb": round(usage.total / (1024 ** 3), 2),
-                    "used_gb": round(usage.used / (1024 ** 3), 2),
-                    "free_gb": round(usage.free / (1024 ** 3), 2)
+                    "device": device_name, "mountpoint": p.mountpoint, "fstype": p.fstype, "percent": usage.percent,
+                    "total_gb": _gb(usage.total), "used_gb": _gb(usage.used), "free_gb": _gb(usage.free),
                 })
             except Exception:
                 continue
 
-        # Mantém compatibilidade com versões anteriores da UI/API
+        if not disks:
+            try:
+                disk = psutil.disk_usage('C:\\')
+                disks.append({
+                    "device": "C:", "mountpoint": "C:\\", "fstype": "NTFS", "percent": disk.percent,
+                    "total_gb": _gb(disk.total), "used_gb": _gb(disk.used), "free_gb": _gb(disk.free),
+                })
+            except Exception:
+                pass
+        # Campos de um disco só (o C:, ou o primeiro): compatibilidade com versões anteriores da UI/API
         if disks:
             c_disk = next((d for d in disks if d["mountpoint"].upper().startswith("C:")), disks[0])
             telemetry["disk_percent"] = c_disk["percent"]
             telemetry["disk_total_gb"] = c_disk["total_gb"]
             telemetry["disk_free_gb"] = c_disk["free_gb"]
-        else:
-            try:
-                disk = psutil.disk_usage('C:\\')
-                telemetry["disk_percent"] = disk.percent
-                telemetry["disk_total_gb"] = round(disk.total / (1024 ** 3), 2)
-                telemetry["disk_free_gb"] = round(disk.free / (1024 ** 3), 2)
-                disks.append({
-                    "device": "C:",
-                    "mountpoint": "C:\\",
-                    "fstype": "NTFS",
-                    "percent": disk.percent,
-                    "total_gb": round(disk.total / (1024 ** 3), 2),
-                    "used_gb": round(disk.used / (1024 ** 3), 2),
-                    "free_gb": round(disk.free / (1024 ** 3), 2)
-                })
-            except Exception:
-                pass
 
         telemetry["disks"] = disks
     except Exception as e:
@@ -332,8 +309,8 @@ def _get_telemetry() -> dict:
             if len(gpus) > 1:
                 telemetry["gpus"] = [{"nome": g.name, "uso_percent": round(g.load * 100, 1), "temperatura": g.temperature,
                                       "mem_usada_mb": g.memoryUsed, "mem_total_mb": g.memoryTotal} for g in gpus[1:]]
-    except Exception as e:
-        pass # Ignora se nao tiver GPUtil ou GPU
+    except Exception:
+        pass  # sem GPUtil, sem nvidia-smi ou sem placa NVIDIA
 
     # Placas Intel/AMD (contadores do Windows) e inventário de hardware (agente >= 1.1.81)
     try:
@@ -366,7 +343,8 @@ def _get_telemetry() -> dict:
     return telemetry
 
 def _json_safe(obj):
-    # GPUtil devolve NaN para campos "[N/A]" do nvidia-smi; NaN quebra o JSON e derrubaria o ping inteiro
+    """Troca NaN/infinito por None: o GPUtil devolve NaN nos campos "[N/A]" do nvidia-smi e NaN quebra o JSON
+    (derrubaria o ping inteiro)."""
     if isinstance(obj, float):
         return obj if math.isfinite(obj) else None
     if isinstance(obj, dict):
@@ -389,50 +367,52 @@ def espera_ate_o_proximo_ping(inicio: float, resposta, agora: float) -> float:
 
 
 def ping_server(conf: dict, recursos_extra: tuple = ()) -> dict:
-    """Envia um ping para o servidor para manter o status online. Usa long-polling."""
+    """Ping com a telemetria: mantém a máquina online e traz os pedidos do painel. Com "ping_longo" o servidor segura
+    a resposta até ~13 s esperando um pedido (long-polling)."""
     try:
         telemetry = _json_safe(_get_telemetry())
     except Exception as e:
         logging.error(f"Telemetria ignorada neste ping: {e}")
         telemetry = None
-    # "recursos": o servidor só entrega o "Testar conexão" a quem declara saber executá-lo (agente >= 1.1.44)
-    # "versao": o servidor guarda e o painel mostra em Configuração da Máquina (agente >= 1.1.49)
     from src.application.updater import CURRENT_VERSION
-    # `recursos_extra`: o que só o serviço do Windows executa (ex.: "comando_alarme", >= 1.1.50); o do Linux não manda
-    # "ping_longo" (>= 1.1.82): ver espera_ate_o_proximo_ping
-    payload = {"telemetry": telemetry, "recursos": ["teste_conexao", "leitura_cameras", "status_cameras", "ping_longo", *recursos_extra], "versao": CURRENT_VERSION}
+    # "recursos": o servidor só entrega cada tipo de pedido a quem declara saber executá-lo ("teste_conexao" >= 1.1.44;
+    # "ping_longo" >= 1.1.82, ver espera_ate_o_proximo_ping). `recursos_extra`: os que o chamador acrescenta (os dois
+    # serviços mandam "comando_alarme", >= 1.1.50). "versao": o painel mostra em Configuração da Máquina (>= 1.1.49).
+    payload = {"telemetry": telemetry,
+               "recursos": ["teste_conexao", "leitura_cameras", "status_cameras", "ping_longo", *recursos_extra],
+               "versao": CURRENT_VERSION}
     r = _post(conf, "/api/v1/agent/ping", timeout=40, json=payload)
     r.raise_for_status()
     return r.json()
 
-def send_rtsp_result(conf: dict, result: dict) -> bool:
+
+def _enviar_json(conf: dict, caminho: str, payload, timeout: int, erro: str) -> bool:
+    """POST com JSON que só precisa saber se deu certo. Falha vira `logging.error("<erro>: <exceção>")` e False."""
     try:
-        r = _post(conf, "/api/v1/agent/rtsp-result", json=result, timeout=60)
+        r = _post(conf, caminho, json=payload, timeout=timeout)
         r.raise_for_status()
         return True
     except Exception as e:
-        logging.error(f"Erro ao enviar resultado RTSP: {e}")
+        logging.error(f"{erro}: {e}")
         return False
+
+
+def send_rtsp_result(conf: dict, result: dict) -> bool:
+    """Resultado do teste/captura RTSP pedido pelo painel."""
+    return _enviar_json(conf, "/api/v1/agent/rtsp-result", result, 60, "Erro ao enviar resultado RTSP")
+
 
 def send_conexao_progresso(conf: dict, estado: dict) -> bool:
     """Andamento do "Testar conexão" (estado inteiro a cada etapa)."""
-    try:
-        r = _post(conf, "/api/v1/agent/conexao-progresso", json=estado, timeout=20)
-        r.raise_for_status()
-        return True
-    except Exception as e:
-        logging.error(f"Erro ao enviar o progresso do teste de conexao: {e}")
-        return False
+    return _enviar_json(conf, "/api/v1/agent/conexao-progresso", estado, 20,
+                        "Erro ao enviar o progresso do teste de conexao")
+
 
 def send_leitura_cameras(conf: dict, envio: dict) -> bool:
     """Câmeras lidas a pedido do painel (lista e, depois, com a gravação verificada)."""
-    try:
-        r = _post(conf, "/api/v1/agent/cameras/leitura", json=_json_safe(envio), timeout=60)
-        r.raise_for_status()
-        return True
-    except Exception as e:
-        logging.error(f"Erro ao enviar a leitura das cameras: {e}")
-        return False
+    return _enviar_json(conf, "/api/v1/agent/cameras/leitura", _json_safe(envio), 60,
+                        "Erro ao enviar a leitura das cameras")
+
 
 def upload_night_image(conf: dict, payload: dict) -> bool:
     try:
@@ -447,54 +427,31 @@ def upload_night_image(conf: dict, payload: dict) -> bool:
         logging.error(f"Erro ao enviar night image: {e}")
         return False
 
+
 def send_presenca_cameras(conf: dict, equipamentos: list) -> bool:
-    try:
-        r = _post(conf, "/api/v1/agent/cameras/status", json={"equipamentos": equipamentos}, timeout=60)
-        r.raise_for_status()
-        return True
-    except Exception as e:
-        logging.error(f"Erro ao enviar presenca de cameras: {e}")
-        return False
+    return _enviar_json(conf, "/api/v1/agent/cameras/status", {"equipamentos": equipamentos}, 60,
+                        "Erro ao enviar presenca de cameras")
 
 
 def send_status_olts(conf: dict, equipamentos: list) -> bool:
-    try:
-        r = _post(conf, "/api/v1/agent/olt/status", json={"equipamentos": equipamentos}, timeout=60)
-        r.raise_for_status()
-        return True
-    except Exception as e:
-        logging.error(f"Erro ao enviar status das OLTs: {e}")
-        return False
+    return _enviar_json(conf, "/api/v1/agent/olt/status", {"equipamentos": equipamentos}, 60,
+                        "Erro ao enviar status das OLTs")
 
 
 def send_status_antenas(conf: dict, equipamentos: list) -> bool:
-    try:
-        r = _post(conf, "/api/v1/agent/antenas/status", json={"equipamentos": equipamentos}, timeout=60)
-        r.raise_for_status()
-        return True
-    except Exception as e:
-        logging.error(f"Erro ao enviar status das antenas: {e}")
-        return False
+    return _enviar_json(conf, "/api/v1/agent/antenas/status", {"equipamentos": equipamentos}, 60,
+                        "Erro ao enviar status das antenas")
 
 
 def send_status_alarmes(conf: dict, equipamentos: list) -> bool:
-    try:
-        r = _post(conf, "/api/v1/agent/defense/alarmes/status", json={"equipamentos": equipamentos}, timeout=60)
-        r.raise_for_status()
-        return True
-    except Exception as e:
-        logging.error(f"Erro ao enviar status dos alarmes: {e}")
-        return False
+    return _enviar_json(conf, "/api/v1/agent/defense/alarmes/status", {"equipamentos": equipamentos}, 60,
+                        "Erro ao enviar status dos alarmes")
 
 
 def send_resultado_comando_alarme(conf: dict, sucesso: bool, mensagem: str) -> bool:
-    try:
-        r = _post(conf, "/api/v1/agent/defense/alarmes/comando-resultado", json={"sucesso": bool(sucesso), "mensagem": str(mensagem or "")[:500]}, timeout=30)
-        r.raise_for_status()
-        return True
-    except Exception as e:
-        logging.error(f"Erro ao enviar resultado do comando de alarme: {e}")
-        return False
+    return _enviar_json(conf, "/api/v1/agent/defense/alarmes/comando-resultado",
+                        {"sucesso": bool(sucesso), "mensagem": str(mensagem or "")[:500]}, 30,
+                        "Erro ao enviar resultado do comando de alarme")
 
 
 def post_report(conf: dict, started_at: datetime, finished_at: datetime,

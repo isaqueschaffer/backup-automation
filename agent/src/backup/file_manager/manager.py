@@ -1,10 +1,11 @@
-import os
 import logging
+import os
+import shutil
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Dict, Any
 
-from src.backup.file_manager.models import BackupStatus, BackupGroup
+from src.backup.file_manager.models import BackupStatus
 from src.backup.file_manager.utils import get_agent_date, sanitize_name
 from src.backup.file_manager.parsers import BaseParser, UNM2000Parser, HuaweiParser, HikCentralParser
 from src.backup.file_manager.validators import Validator
@@ -109,6 +110,18 @@ def _cameras_pelas_pastas(resumos: dict, cameras_servidor: list, ping) -> tuple:
         if ip and cam:
             cameras_para_captura.append(cam)
     return status_cameras, cameras_para_captura
+
+
+def _capturar_imagens_noite(nome_equipamento: str, cameras_para_captura: list, conf: dict, status_cameras: list) -> None:
+    """Imagem da noite via RTSP de cada camera; a imagem capturada vai para o status da camera de mesmo nome."""
+    from src.camera.rtsp_client import capturar_imagens_noite_vms
+    logging.info(f"  [DIGIFORT] Capturando imagem da noite de {len(cameras_para_captura)} camera(s) via RTSP...")
+    capturar_imagens_noite_vms(nome_equipamento, cameras_para_captura, conf)
+    por_nome = {(c.get("nome") or "").strip().lower(): c for c in cameras_para_captura}
+    for st in status_cameras:
+        cap = por_nome.get((st["nome"] or "").strip().lower())
+        if cap and "imagem_noite" in cap:
+            st["imagem_noite"] = cap["imagem_noite"]
 
 
 class FileManager:
@@ -343,31 +356,26 @@ class FileManager:
             caminho_export = cfg_ext.get("caminho_csv", "")
             caminho_log = cfg_ext.get("caminho_log_csv", "")
 
-            # Com a pasta de gravacoes configurada, as cameras e o status vem das pastas (sem export/CSV de quedas)
-            resumos_pastas = _resumos_gravacao_digifort(
-                cfg_ext.get("pasta_gravacoes", ""), equipamento.get("cameras_config") or [])
-            if resumos_pastas:
+            cameras_servidor = equipamento.get("cameras_config") or []
+            # Com a pasta de gravacoes configurada, as cameras e o status vem das pastas (sem export/CSV de quedas).
+            # Vazio ({}: configurada mas ilegivel) ou None (nao configurada): segue pelo export/CSV, que usa este
+            # mesmo resultado para o tempo de gravacao de cada camera.
+            resumos_gravacao = _resumos_gravacao_digifort(cfg_ext.get("pasta_gravacoes", ""), cameras_servidor)
+            if resumos_gravacao:
                 status_cameras, cameras_para_captura = _cameras_pelas_pastas(
-                    resumos_pastas, equipamento.get("cameras_config") or [], ping_camera)
+                    resumos_gravacao, cameras_servidor, ping_camera)
                 sem_pasta = [c["nome"] for c in status_cameras if c["pasta_gravacao"] is None]
                 if sem_pasta:
                     logging.warning(f"  [DIGIFORT] Camera(s) da Galeria sem pasta de gravacao: {', '.join(sem_pasta[:10])}")
                 logging.info(f"  [DIGIFORT] {len(status_cameras)} camera(s) lidas das pastas de gravacao.")
                 if capturar_imagens and cameras_para_captura and conf is not None:
-                    from src.camera.rtsp_client import capturar_imagens_noite_vms
-                    capturar_imagens_noite_vms(nome_original, cameras_para_captura, conf)
-                    por_nome = {(c.get("nome") or "").strip().lower(): c for c in cameras_para_captura}
-                    for st in status_cameras:
-                        cap = por_nome.get((st["nome"] or "").strip().lower())
-                        if cap and "imagem_noite" in cap:
-                            st["imagem_noite"] = cap["imagem_noite"]
+                    _capturar_imagens_noite(nome_original, cameras_para_captura, conf, status_cameras)
                 return status_cameras
 
             # Câmeras detectadas localmente (export_cameras.csv): canal 1..N, nome, ip, status.
             # Câmeras configuradas na Galeria do servidor: ip/usuário/senha/modelo por nome.
             status_dict = get_status_cameras(caminho_export, caminho_log)
             detalhes_locais = get_detalhes_cameras(caminho_export, caminho_log, status_dict=status_dict)
-            cameras_servidor = equipamento.get("cameras_config") or []
             por_nome_servidor = {(c.get("nome") or "").strip().lower(): c for c in cameras_servidor}
             por_ip_servidor = {}
             for c in cameras_servidor:
@@ -375,8 +383,6 @@ class FileManager:
                 if ip_srv:
                     por_ip_servidor.setdefault(ip_srv, []).append(c)
 
-            resumos_gravacao = _resumos_gravacao_digifort(
-                cfg_ext.get("pasta_gravacoes", ""), cameras_servidor)
             pastas_usadas = set()
 
             status_cameras = []
@@ -467,17 +473,9 @@ class FileManager:
             logging.info("  [DIGIFORT] Status das cameras obtido com sucesso.")
 
             if capturar_imagens and cameras_para_captura and conf is not None:
-                from src.camera.rtsp_client import capturar_imagens_noite_vms
-                logging.info(f"  [DIGIFORT] Capturando imagem da noite de {len(cameras_para_captura)} camera(s) via RTSP...")
-                capturar_imagens_noite_vms(nome_original, cameras_para_captura, conf)
-                por_nome_captura = {(c.get("nome") or "").strip().lower(): c for c in cameras_para_captura}
-                for st in status_cameras:
-                    cap = por_nome_captura.get((st["nome"] or "").strip().lower())
-                    if cap and "imagem_noite" in cap:
-                        st["imagem_noite"] = cap["imagem_noite"]
+                _capturar_imagens_noite(nome_original, cameras_para_captura, conf, status_cameras)
 
             arquivo_log = get_caminho_csv(caminho_log)
-            import os, shutil
             if os.path.isfile(arquivo_log):
                 caminho_csv = pasta_eq / "quedas_cameras.csv"
                 shutil.copy2(arquivo_log, caminho_csv)

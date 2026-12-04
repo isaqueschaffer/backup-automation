@@ -1,11 +1,12 @@
 """
-Trilan NVR Backup Agent — Windows Service
-Runs agent.py on a schedule and listens for manual trigger events.
+Trilan — serviço do Windows do agente (TrilanAgentService.exe, serviço TrilanAgentNVR).
+Faz o backup na agenda (agent.py), atende os pedidos que chegam no ping (backup, RTSP, teste de conexão, câmeras,
+alarme, reinício, OTA) e roda as coletas periódicas (presença das câmeras, OLTs, antenas, alarmes, imagem da noite).
 
-Install:  python service.py install
-Start:    python service.py start
-Stop:     python service.py stop
-Remove:   python service.py remove
+Instalar:  python service.py install
+Iniciar:   python service.py start
+Parar:     python service.py stop
+Remover:   python service.py remove
 """
 import os
 import queue
@@ -50,6 +51,15 @@ PING_INTERVAL_S = 15
 INTERVALO_AGENDA_S = 300
 # Backup que passa disto está travado (nenhum backup normal leva tanto): o vigia reinicia o serviço
 LIMITE_BACKUP_S = 6 * 3600
+
+# Tarefas do ping que levam usuário/senha: no log só vão estes campos (na ordem em que aparecem no resumo)
+_CAMPOS_TAREFA_PING = {
+    "rtsp_task": ("equipamento_id", "ip", "canal", "modo"),
+    "conexao_task": ("task_id", "tipo", "name", "ip"),
+    "cameras_task": ("task_id", "tipo", "name", "ip"),
+    "status_cameras_tasks": ("task_id", "tipo", "name", "ip"),
+    "alarme_task": ("equipamento", "central_id", "acao"),
+}
 
 # Usa ProgramData para logs — gravavel sem privilegios de admin
 PASTA_LOG = Path(os.environ.get("ProgramData", "C:\\ProgramData")) / "Trilan NVR Backup Agent" / "logs"
@@ -300,7 +310,7 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
                 log(f"ERRO FATAL (tentando recuperar em 10s):\n{traceback.format_exc()}", is_error=True)
 
             if not self.stop_requested:
-                if win32event.WaitForSingleObject(self.hWaitStop, 10000) == win32event.WAIT_OBJECT_0:
+                if self._esperar_parada(10):
                     break
 
         log("TRILAN AGENT NVR ENCERRADO")
@@ -321,8 +331,8 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
 
     def _init_webhooks(self, server_cfg: dict):
         """Inicializa integrações locais de webhook (Digifort / Defense) de forma segura."""
-        from src.core.config import parse_config_extra
-        for eq in (server_cfg.get("equipamentos") or server_cfg.get("nvrs") or []):
+        from src.core.config import equipamentos_do_config, parse_config_extra
+        for eq in equipamentos_do_config(server_cfg):
             tipo = (eq.get("tipo") or "").upper()
             if tipo == "DIGIFORT":
                 cfg_ext = parse_config_extra(eq)
@@ -343,7 +353,7 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
                     log(f"Falha ao iniciar Agente Webhook Defense IA: {e}", is_error=True)
 
     def _load_schedule_and_run(self):
-        """Load schedule from server config and run the event loop."""
+        """Lê o agent.conf e a config do servidor (agenda e webhooks) e roda o loop principal."""
         if str(DIRETORIO) not in sys.path:
             sys.path.insert(0, str(DIRETORIO))
 
@@ -375,15 +385,13 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
             self.schedule_hour, self.schedule_minute = 2, 0
             self.config_loaded = False
 
-        headers = {"X-Client-ID": conf["client_id"], "X-API-Key": conf["api_key"]}
-        self._run_loop(conf["server_url"], headers, conf)
+        self._run_loop(conf)
 
     def _restart_service(self):
         """Reinício pedido pelo painel, por dois caminhos independentes:
         1) SCRIPT_REINICIO (fora deste processo) espera o processo do serviço sair e o inicia de novo;
         2) o processo termina com erro e a recuperação do Windows o religa em 5 s.
         """
-        import subprocess
         pid_servico = os.getpid()
         try:
             # No executável de arquivo único quem o Windows acompanha é o processo pai (o bootloader)
@@ -411,31 +419,19 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
 
     @staticmethod
     def _resumo_ping(ping_resp) -> str:
-        """Resumo do ping seguro para log (as tarefas *_task contem usuario/senha)."""
+        """Resumo do ping seguro para log (as tarefas *_task contem usuario/senha): delas só vão os campos de
+        _CAMPOS_TAREFA_PING."""
         if not isinstance(ping_resp, dict):
             return "<resposta invalida>"
-        resumo = {k: v for k, v in ping_resp.items() if k not in ("rtsp_task", "conexao_task", "alarme_task", "cameras_task",
-                                                              "status_cameras_tasks")}
-        task = ping_resp.get("rtsp_task")
-        if task:
-            t = task if isinstance(task, dict) else {}
-            resumo["rtsp_task"] = {k: t.get(k) for k in ("equipamento_id", "ip", "canal", "modo")}
-        task = ping_resp.get("conexao_task")
-        if task:
-            t = task if isinstance(task, dict) else {}
-            resumo["conexao_task"] = {k: t.get(k) for k in ("task_id", "tipo", "name", "ip")}
-        task = ping_resp.get("cameras_task")
-        if task:
-            t = task if isinstance(task, dict) else {}
-            resumo["cameras_task"] = {k: t.get(k) for k in ("task_id", "tipo", "name", "ip")}
-        tasks = ping_resp.get("status_cameras_tasks")
-        if isinstance(tasks, list) and tasks:
-            resumo["status_cameras_tasks"] = [{k: t.get(k) for k in ("task_id", "tipo", "name", "ip")}
-                                              for t in tasks if isinstance(t, dict)]
-        task = ping_resp.get("alarme_task")
-        if task:
-            t = task if isinstance(task, dict) else {}
-            resumo["alarme_task"] = {k: t.get(k) for k in ("equipamento", "central_id", "acao")}
+        resumo = {k: v for k, v in ping_resp.items() if k not in _CAMPOS_TAREFA_PING}
+        for chave, campos in _CAMPOS_TAREFA_PING.items():
+            task = ping_resp.get(chave)
+            if chave == "status_cameras_tasks":
+                if isinstance(task, list) and task:
+                    resumo[chave] = [{k: t.get(k) for k in campos} for t in task if isinstance(t, dict)]
+            elif task:
+                t = task if isinstance(task, dict) else {}
+                resumo[chave] = {k: t.get(k) for k in campos}
         return str(resumo)
 
     @staticmethod
@@ -502,7 +498,7 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
         """Pinga independente de backups em andamento no loop principal: um a cada 15 s (início a início) ou, se o
         servidor segura o ping ("ping_longo", >= 1.1.82), um logo depois do outro."""
         from src.application.api_client import espera_ate_o_proximo_ping, ping_server, send_eventos_sistema
-        from src.application import eventos_windows
+        from src.application import estado, eventos_windows
 
         last_successful_ping = time.monotonic()
         while not self.stop_requested:
@@ -521,7 +517,6 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
                     if time.monotonic() - last_successful_ping > 300:
                         log("Servidor voltou a responder apos periodo de desconexao!")
                     last_successful_ping = time.monotonic()
-                    from src.application import estado
                     if ping_resp.get("restart") and estado.backup_em_andamento:
                         # O servidor só manda reiniciar com backup em andamento quando ele passou do razoável:
                         # o loop principal está preso nele e nunca leria este comando
@@ -535,34 +530,43 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
                 log(f"Falha ao enviar ping para o servidor (tentara novamente em {PING_INTERVAL_S}s): {e}", is_error=True)
 
             espera = espera_ate_o_proximo_ping(inicio, ping_resp, time.monotonic())
-            if win32event.WaitForSingleObject(self.hWaitStop, int(espera * 1000)) == win32event.WAIT_OBJECT_0:
+            if self._esperar_parada(espera):
+                return
+
+    def _esperar_parada(self, segundos: float) -> bool:
+        """Espera `segundos` ou a parada do serviço. True = o serviço está parando."""
+        return win32event.WaitForSingleObject(self.hWaitStop, int(segundos * 1000)) == win32event.WAIT_OBJECT_0
+
+    def _ciclo_loop(self, conf: dict, espera_inicial_s: int, intervalo_s: int, coletar, enviar, erro: str,
+                    aviso_em_backup: str = None):
+        """Coleta periódica: lê os equipamentos do servidor, `coletar(equipamentos)` e `enviar(conf, lista)`.
+        A espera inicial não sobrecarrega a subida do serviço. Com `aviso_em_backup`, o ciclo é pulado (e o aviso vai
+        ao log) enquanto há backup em andamento."""
+        from src.application import estado
+        from src.application.api_client import fetch_server_config
+        from src.core.config import equipamentos_do_config
+
+        if self._esperar_parada(espera_inicial_s):
+            return
+        while not self.stop_requested:
+            try:
+                if aviso_em_backup and estado.backup_em_andamento:
+                    log(aviso_em_backup)
+                else:
+                    lista = coletar(equipamentos_do_config(fetch_server_config(conf)))
+                    if lista:
+                        enviar(conf, lista)
+            except Exception as e:
+                log(f"{erro}: {e}", is_error=True)
+            if self._esperar_parada(intervalo_s):
                 return
 
     def _presenca_loop(self, conf: dict):
         """Coleta periodicamente o status de presença das câmeras e envia ao servidor."""
-        from src.application import estado
-        from src.application.api_client import fetch_server_config, send_presenca_cameras
+        from src.application.api_client import send_presenca_cameras
         from src.application.presenca_cameras import coletar_presenca, INTERVALO_PRESENCA_S
-
-        # Espera inicial para não sobrecarregar a inicialização do serviço
-        if win32event.WaitForSingleObject(self.hWaitStop, 90 * 1000) == win32event.WAIT_OBJECT_0:
-            return
-
-        while not self.stop_requested:
-            try:
-                if estado.backup_em_andamento:
-                    log("Presença de câmeras ignorada: backup em andamento.")
-                else:
-                    server_cfg = fetch_server_config(conf)
-                    equipamentos = server_cfg.get("equipamentos") or server_cfg.get("nvrs") or []
-                    lista = coletar_presenca(equipamentos)
-                    if lista:
-                        send_presenca_cameras(conf, lista)
-            except Exception as e:
-                log(f"Falha no ciclo de presença de câmeras: {e}", is_error=True)
-
-            if win32event.WaitForSingleObject(self.hWaitStop, INTERVALO_PRESENCA_S * 1000) == win32event.WAIT_OBJECT_0:
-                return
+        self._ciclo_loop(conf, 90, INTERVALO_PRESENCA_S, coletar_presenca, send_presenca_cameras,
+                         "Falha no ciclo de presença de câmeras", "Presença de câmeras ignorada: backup em andamento.")
 
     def _reinicio_forcado(self, motivo: str):
         """Reinício com o loop principal preso num backup: ele não processa pings nem para sozinho, então
@@ -582,7 +586,7 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
         from src.application import estado
 
         while not self.stop_requested:
-            if win32event.WaitForSingleObject(self.hWaitStop, 60 * 1000) == win32event.WAIT_OBJECT_0:
+            if self._esperar_parada(60):
                 return
             minutos = estado.backup_ha_min()
             if minutos is not None and minutos * 60 >= LIMITE_BACKUP_S:
@@ -593,20 +597,19 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
         from src.application import estado
         from src.application.api_client import fetch_server_config
         from src.application.captura_noite_vms import INTERVALO_CICLO_S, capturar_noite_vms, na_janela_noite
+        from src.core.config import equipamentos_do_config
 
-        if win32event.WaitForSingleObject(self.hWaitStop, 120 * 1000) == win32event.WAIT_OBJECT_0:
+        if self._esperar_parada(120):
             return
 
         while not self.stop_requested:
             try:
                 if na_janela_noite(datetime.now()) and not estado.backup_em_andamento:
-                    server_cfg = fetch_server_config(conf)
-                    equipamentos = server_cfg.get("equipamentos") or server_cfg.get("nvrs") or []
-                    capturar_noite_vms(equipamentos, conf)
+                    capturar_noite_vms(equipamentos_do_config(fetch_server_config(conf)), conf)
             except Exception as e:
                 log(f"Falha no ciclo da imagem da noite: {e}", is_error=True)
 
-            if win32event.WaitForSingleObject(self.hWaitStop, INTERVALO_CICLO_S * 1000) == win32event.WAIT_OBJECT_0:
+            if self._esperar_parada(INTERVALO_CICLO_S):
                 return
 
     def _olt_loop(self, conf: dict):
@@ -616,15 +619,12 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
         from src.application.status_olt import (
             ESPERA_INICIAL_S, INTERVALO_SEM_OLT_S, CadastroGuardado, ciclo_periodico,
         )
+        from src.core.config import equipamentos_do_config
 
-        if win32event.WaitForSingleObject(self.hWaitStop, ESPERA_INICIAL_S * 1000) == win32event.WAIT_OBJECT_0:
+        if self._esperar_parada(ESPERA_INICIAL_S):
             return
 
-        def buscar():
-            server_cfg = fetch_server_config(conf)
-            return server_cfg.get("equipamentos") or server_cfg.get("nvrs") or []
-
-        cadastro = CadastroGuardado(buscar)
+        cadastro = CadastroGuardado(lambda: equipamentos_do_config(fetch_server_config(conf)))
         while not self.stop_requested:
             espera = INTERVALO_SEM_OLT_S
             try:
@@ -632,50 +632,22 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
             except Exception as e:
                 log(f"Falha no ciclo de status das OLTs: {e}", is_error=True)
 
-            if win32event.WaitForSingleObject(self.hWaitStop, espera * 1000) == win32event.WAIT_OBJECT_0:
+            if self._esperar_parada(espera):
                 return
 
     def _antena_loop(self, conf: dict):
         """Status das antenas (equipamento ANTENA) lido pelo MikroTik por SSH, mais o ping de cada uma."""
-        from src.application.api_client import fetch_server_config, send_status_antenas
+        from src.application.api_client import send_status_antenas
         from src.application.status_antena import INTERVALO_ANTENA_S, coletar_status_antenas
-
-        if win32event.WaitForSingleObject(self.hWaitStop, 90 * 1000) == win32event.WAIT_OBJECT_0:
-            return
-
-        while not self.stop_requested:
-            try:
-                server_cfg = fetch_server_config(conf)
-                equipamentos = server_cfg.get("equipamentos") or server_cfg.get("nvrs") or []
-                lista = coletar_status_antenas(equipamentos)
-                if lista:
-                    send_status_antenas(conf, lista)
-            except Exception as e:
-                log(f"Falha no ciclo de status das antenas: {e}", is_error=True)
-
-            if win32event.WaitForSingleObject(self.hWaitStop, INTERVALO_ANTENA_S * 1000) == win32event.WAIT_OBJECT_0:
-                return
+        self._ciclo_loop(conf, 90, INTERVALO_ANTENA_S, coletar_status_antenas, send_status_antenas,
+                         "Falha no ciclo de status das antenas")
 
     def _alarmes_loop(self, conf: dict):
         """Alarmes das centrais Intelbras cadastradas nos equipamentos DEFENSE, independente do backup diário."""
-        from src.application.api_client import fetch_server_config, send_status_alarmes
+        from src.application.api_client import send_status_alarmes
         from src.application.status_alarmes_defense import INTERVALO_ALARMES_S, coletar_status_alarmes
-
-        if win32event.WaitForSingleObject(self.hWaitStop, 150 * 1000) == win32event.WAIT_OBJECT_0:
-            return
-
-        while not self.stop_requested:
-            try:
-                server_cfg = fetch_server_config(conf)
-                equipamentos = server_cfg.get("equipamentos") or server_cfg.get("nvrs") or []
-                lista = coletar_status_alarmes(equipamentos)
-                if lista:
-                    send_status_alarmes(conf, lista)
-            except Exception as e:
-                log(f"Falha no ciclo de alarmes do DEFENSE: {e}", is_error=True)
-
-            if win32event.WaitForSingleObject(self.hWaitStop, INTERVALO_ALARMES_S * 1000) == win32event.WAIT_OBJECT_0:
-                return
+        self._ciclo_loop(conf, 150, INTERVALO_ALARMES_S, coletar_status_alarmes, send_status_alarmes,
+                         "Falha no ciclo de alarmes do DEFENSE")
 
     def _logs_loop(self, conf: dict):
         """Envia periodicamente os logs acumulados do agente ao servidor."""
@@ -695,7 +667,7 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
             except Exception:
                 pass
 
-            if win32event.WaitForSingleObject(self.hWaitStop, log_remoto.INTERVALO_ENVIO_S * 1000) == win32event.WAIT_OBJECT_0:
+            if self._esperar_parada(log_remoto.INTERVALO_ENVIO_S):
                 break
 
         # Ao sair do laço (parada do serviço), faz uma última tentativa de envio
@@ -806,7 +778,9 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
                 win32event.SetEvent(self.hWaitStop)
                 return True
 
-    def _run_loop(self, server_url: str, headers: dict, conf: dict):
+    def _run_loop(self, conf: dict):
+        """Sobe as threads (uma vez por processo) e espera o próximo backup agendado, o backup manual da bandeja ou
+        as respostas de ping."""
         import agent as agent_mod
 
         if not self.threads_iniciadas:
@@ -875,7 +849,7 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
     def _agenda_loop(self, conf: dict):
         """Relê a config a cada 5 min (1.1.75): a agenda de um equipamento muda sem reiniciar o agente."""
         from src.application.api_client import fetch_server_config
-        while win32event.WaitForSingleObject(self.hWaitStop, INTERVALO_AGENDA_S * 1000) != win32event.WAIT_OBJECT_0:
+        while not self._esperar_parada(INTERVALO_AGENDA_S):
             if not self.config_loaded:
                 continue  # a reconexão em _process_ping_responses carrega a config
             try:
@@ -886,11 +860,12 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
                     remoto=False)
 
     def _executar_backup(self, agent_mod, trigger: str, somente=None, agendado_para=None, forcar=False):
+        """Roda o backup marcando o estado compartilhado (o ping avisa o servidor; o vigia mede o tempo)."""
         if self.stop_requested:
             return
         agora = time.monotonic()
         # O agendado não se repete (o loop avança de horário); a trava de 60 s é para pedidos repetidos do painel
-        if not forcar and trigger != "scheduled" and agora - getattr(self, "last_backup_finished_at", 0.0) < 60:
+        if not forcar and trigger != "scheduled" and agora - self.last_backup_finished_at < 60:
             log(f"IGNORANDO BACKUP DUPLICADO ({trigger}) — Ultimo backup finalizou ha menos de 60 segundos.")
             return
 

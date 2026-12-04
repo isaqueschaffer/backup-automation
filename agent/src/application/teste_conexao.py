@@ -3,17 +3,19 @@
 O servidor manda no ping (`conexao_task`) o equipamento como em /agent/config (com a senha aberta) e um `task_id`.
 O teste segue as mesmas rotinas de login do backup e, a cada etapa, envia o estado inteiro ao servidor
 (`/agent/conexao-progresso`), que o painel mostra numa barra de progresso. Na OLT a leitura já é a coleta das ONUs,
-enviada na hora (`/agent/olt/status`), sem esperar o ciclo de 5 minutos.
+enviada na hora (`/agent/olt/status`), sem esperar o ciclo periódico.
 
 Nada aqui grava a senha em log: as mensagens de erro passam por `_sem_senha`.
 """
 import logging
+import os
 import socket
 import time
 from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import urlparse
 
+from src.application.log_remoto import ocultar_senha
 from src.core.config import parse_config_extra
 
 TIMEOUT_TCP_S = 6
@@ -29,12 +31,7 @@ class _Teste:
         self.senha = task.get("password") or ""
 
     def _sem_senha(self, texto) -> Optional[str]:
-        if texto is None:
-            return None
-        texto = str(texto)
-        if self.senha and len(self.senha) >= 3:
-            texto = texto.replace(self.senha, "***")
-        return texto[:700]
+        return None if texto is None else ocultar_senha(texto, self.senha)
 
     def _publicar(self, concluido=False, ok=None, mensagem=None):
         try:

@@ -48,6 +48,23 @@ def canal_rtsp_do_codigo(codigo, eh_gravador: bool):
         return None
 
 
+def _indexar_camera(destino: dict, cam: dict, valor) -> None:
+    """Grava `valor` em `destino` pelas chaves com que o backup procura a câmera: nome completo e nome do canal
+    (exatos e em minúsculas) e, em câmera de canal único, também o nome do dispositivo e o IP."""
+    for chave in (cam.get("nome"), cam.get("canal_nome_original")):
+        if chave:
+            destino[chave] = valor
+            destino[chave.lower()] = valor
+    if cam.get("is_single_channel", False):
+        dev_name = cam.get("dev_name")
+        if dev_name:
+            destino[dev_name] = valor
+            destino[dev_name.lower()] = valor
+        ip_cam = cam.get("ip")
+        if ip_cam and ip_cam != "N/A":
+            destino[ip_cam] = valor
+
+
 def calcular_assinatura_defense(username: str, password: str, realm: str, random_key: str) -> str:
     """
     Calcula a assinatura MD5 em 4 etapas conforme especificação nativa do BRMS / Dahua DSS / Intelbras Defense IA.
@@ -308,18 +325,13 @@ def consultar_gravacoes_defense_api(
             if records is None:
                 return {"cam": cam, **nao_verificado}
             dias_grav = _dias_dos_registros(records)
-            status_hoje = None
-
-            dias_na_janela = dias_grav.intersection(set(dias_ord))
-            total = len(dias_na_janela)
-            mapa = "".join(["█" if d in dias_grav else "░" for d in dias_ord])
             return {
                 "cam": cam,
-                "total_dias": total,
-                "mapa": mapa,
+                "total_dias": len(dias_grav.intersection(dias_ord)),
+                "mapa": "".join("█" if d in dias_grav else "░" for d in dias_ord),
                 "dias_com_gravacao": [d for d in dias_ord if d in dias_grav],
                 # Mesma regra do NVR (factory.py): COM_GRAVACAO só se hoje está entre os dias com gravação
-                "status_gravacao": status_hoje or ("COM_GRAVACAO" if hoje_str in dias_grav else "SEM_GRAVACAO"),
+                "status_gravacao": "COM_GRAVACAO" if hoje_str in dias_grav else "SEM_GRAVACAO",
             }
         except Exception as e:
             logging.debug(f"  [DEFENSE] Falha ao consultar gravações para {ch_id}: {e}")
@@ -340,27 +352,9 @@ def consultar_gravacoes_defense_api(
             "dias_com_gravacao": res["dias_com_gravacao"],
             "status_gravacao": res["status_gravacao"],
         }
-        codigo = cam.get("codigo")
-        nome = cam.get("nome")
-        dev_name = cam.get("dev_name")
-        raw_name = cam.get("canal_nome_original")
-        ip_cam = cam.get("ip")
-        is_single = cam.get("is_single_channel", False)
-
-        if codigo:
-            mapa_final[codigo] = info
-        if nome:
-            mapa_final[nome] = info
-            mapa_final[nome.lower()] = info
-        if raw_name:
-            mapa_final[raw_name] = info
-            mapa_final[raw_name.lower()] = info
-        if is_single:
-            if dev_name:
-                mapa_final[dev_name] = info
-                mapa_final[dev_name.lower()] = info
-            if ip_cam and ip_cam != "N/A":
-                mapa_final[ip_cam] = info
+        if cam.get("codigo"):
+            mapa_final[cam["codigo"]] = info
+        _indexar_camera(mapa_final, cam, info)
 
     return mapa_final
 
@@ -487,25 +481,7 @@ def consultar_status_cameras_defense_api(
 
         status_dict = {}
         for cam in lista_cameras:
-            is_ok = cam.get("online", False)
-            nome = cam.get("nome")
-            dev_name = cam.get("dev_name")
-            raw_name = cam.get("canal_nome_original")
-            ip_cam = cam.get("ip")
-            is_single = cam.get("is_single_channel", False)
-
-            if nome:
-                status_dict[nome] = is_ok
-                status_dict[nome.lower()] = is_ok
-            if raw_name:
-                status_dict[raw_name] = is_ok
-                status_dict[raw_name.lower()] = is_ok
-            if is_single:
-                if dev_name:
-                    status_dict[dev_name] = is_ok
-                    status_dict[dev_name.lower()] = is_ok
-                if ip_cam and ip_cam != "N/A":
-                    status_dict[ip_cam] = is_ok
+            _indexar_camera(status_dict, cam, cam.get("online", False))
 
         if not incluir_gravacoes:
             # Presença (a cada 5 min): só o estado das câmeras, sem consultar gravações e sem poluir o log
@@ -853,17 +829,16 @@ def realizar_backup_defense(equipamento: dict, pasta_destino: Path, conf: dict =
 
     except subprocess.TimeoutExpired:
         logging.error("  Erro: mysqldump excedeu o tempo limite (600s) e foi interrompido.")
-        if arquivo_dump.exists():
-            arquivo_dump.unlink()
-        return {"nome": nome, "status": "ERRO", "cameras": status_cameras}
     except FileNotFoundError:
         logging.error("  Erro: Utilitário 'mysqldump' não encontrado. Verifique se o MySQL Client está instalado e no PATH do sistema.")
-        return {"nome": nome, "status": "ERRO", "cameras": status_cameras}
     except subprocess.CalledProcessError as e:
-        logging.error(f"  Erro ao executar mysqldump (Código {e.returncode}): {e.stderr.strip()}")
-        if arquivo_dump.exists():
-            arquivo_dump.unlink() # Remove o arquivo vazio/incompleto
-        return {"nome": nome, "status": "ERRO", "cameras": status_cameras}
+        logging.error(f"  Erro ao executar mysqldump (Código {e.returncode}): {(e.stderr or '').strip()}")
     except Exception as e:
         logging.error(f"  Erro inesperado durante o dump: {e}")
-        return {"nome": nome, "status": "ERRO", "cameras": status_cameras}
+    # Falhou: o .sql aberto antes do mysqldump fica vazio ou incompleto e não pode seguir no backup (antes ficava
+    # quando o mysqldump nem existia ou em erro inesperado)
+    try:
+        arquivo_dump.unlink(missing_ok=True)
+    except OSError:
+        logging.warning(f"  [DEFENSE] Não foi possível apagar o dump incompleto {arquivo_dump.name}.")
+    return {"nome": nome, "status": "ERRO", "cameras": status_cameras}

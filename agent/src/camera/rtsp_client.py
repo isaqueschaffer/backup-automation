@@ -6,7 +6,7 @@ import urllib.parse
 import subprocess
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Dict, Any
 
 def _mascarar(txt: str) -> str:
@@ -55,6 +55,17 @@ def _capturar_frame_ffmpeg(ffmpeg_exe: str, rtsp_url: str, transport: str = "tcp
         return None, f"Tempo esgotado ({timeout}s) via {transport.upper()}" + (f" [ffmpeg: {ultima}]" if ultima else "")
     except Exception as e:
         return None, _mascarar(str(e))
+
+
+def _quadro_do_playback(ffmpeg_exe: str, rtsp_url: str, timeout: int) -> tuple:
+    """1 quadro-chave de um playback RTSP (TCP). Retorna (bytes_jpeg | None, stderr sem credenciais).
+    subprocess.TimeoutExpired sobe para quem chamou (cada captura trata o tempo esgotado do seu jeito)."""
+    cmd = [ffmpeg_exe, "-y", "-rtsp_transport", "tcp", "-skip_frame", "nokey",
+           "-i", rtsp_url, "-vframes", "1", "-update", "1", "-f", "image2pipe", "-vcodec", "mjpeg", "-"]
+    result = subprocess.run(cmd, capture_output=True, timeout=timeout)
+    if result.returncode == 0 and len(result.stdout) > 1000:
+        return result.stdout, ""
+    return None, _mascarar(result.stderr.decode('utf-8', errors='ignore'))
 
 
 def _ultima_linha(stderr) -> str:
@@ -323,14 +334,7 @@ def _frame_motorola(ffmpeg_exe, ip, usuario, senha_enc, canal, alvo, timeout=15)
         f"rtsp://{usuario}:{senha_enc}@{ip}:554/chID={canal}"
         f"&date={alvo.strftime('%Y-%m-%d')}&time={alvo.strftime('%H:%M:%S')}&timelen=10&streamType=main"
     )
-    cmd = [
-        ffmpeg_exe, "-y", "-rtsp_transport", "tcp", "-skip_frame", "nokey",
-        "-i", rtsp_url, "-vframes", "1", "-update", "1", "-f", "image2pipe", "-vcodec", "mjpeg", "-"
-    ]
-    result = subprocess.run(cmd, capture_output=True, timeout=timeout)
-    if result.returncode == 0 and len(result.stdout) > 1000:
-        return result.stdout, ""
-    return None, _mascarar(result.stderr.decode('utf-8', errors='ignore'))
+    return _quadro_do_playback(ffmpeg_exe, rtsp_url, timeout)
 
 
 def capture_night_image_motorola(ip: str, usuario: str, senha_pura: str, canal: int, date_str: str, sessao=None,
@@ -342,8 +346,6 @@ def capture_night_image_motorola(ip: str, usuario: str, senha_pura: str, canal: 
     por horários fixos usa timeout curto.
     `prazo` (time.monotonic) interrompe as tentativas (captura pedida pelo painel).
     """
-    import logging
-    from datetime import datetime, timedelta
     from src.nvr.motorola.recordings import buscar_trechos_motorola
 
     result_dict = {"image": None, "horario": None, "status": "FALHA", "motivo": None}
@@ -445,7 +447,6 @@ def capture_night_image(ip: str, usuario: str, senha_pura: str, canal: int, date
     Tenta conectar via RTSP no stream de playback do NVR Hikvision
     e captura um frame da madrugada. Retorna um dicionário com o status e motivo.
     """
-    from datetime import datetime, timedelta
     from src.nvr.hikvision.recordings import buscar_trechos
 
     result_dict = {"image": None, "horario": None, "status": "FALHA", "motivo": None}
@@ -515,19 +516,13 @@ def capture_night_image(ip: str, usuario: str, senha_pura: str, canal: int, date
         rtsp_url = f"rtsp://{usuario}:{senha_enc}@{ip}:554/Streaming/tracks/{canal_str}?starttime={start_time}&endtime={end_time}"
 
         try:
-            cmd = [
-                ffmpeg_exe, "-y", "-rtsp_transport", "tcp", "-skip_frame", "nokey",
-                "-i", rtsp_url, "-vframes", "1", "-update", "1", "-f", "image2pipe", "-vcodec", "mjpeg", "-"
-            ]
-            result = subprocess.run(cmd, capture_output=True, timeout=25)
-
-            if result.returncode == 0 and len(result.stdout) > 1000:
-                result_dict["image"] = base64.b64encode(result.stdout).decode('utf-8')
+            jpeg, stderr_text = _quadro_do_playback(ffmpeg_exe, rtsp_url, timeout=25)
+            if jpeg:
+                result_dict["image"] = base64.b64encode(jpeg).decode('utf-8')
                 result_dict["horario"] = hr_date
                 result_dict["status"] = "OK"
                 result_dict["motivo"] = None
                 return result_dict
-            stderr_text = _mascarar(result.stderr.decode('utf-8', errors='ignore'))
             if "400 Bad Request" in stderr_text and trechos is None:
                 continue  # NVR sem busca: horário fixo sem gravação responde 400 na hora; não conta como falha
             result_dict["motivo"] = _motivo_ffmpeg(stderr_text)
@@ -557,23 +552,16 @@ def capture_night_image(ip: str, usuario: str, senha_pura: str, canal: int, date
 
 def _frame_intelbras(ffmpeg_exe, ip, usuario, senha_enc, canal, alvo, fim_trecho, timeout=25, janela=10):
     """Lê um frame do playback Intelbras/Dahua em `alvo` (horário exibido no NVR). Retorna (jpeg|None, stderr)."""
-    from datetime import timedelta
     fim = max(alvo + timedelta(seconds=2), min(alvo + timedelta(seconds=janela), fim_trecho))
     rtsp_url = (
         f"rtsp://{usuario}:{senha_enc}@{ip}:554/cam/playback?channel={canal}&subtype=0"
         f"&starttime={alvo:%Y_%m_%d_%H_%M_%S}&endtime={fim:%Y_%m_%d_%H_%M_%S}"
     )
-    cmd = [ffmpeg_exe, "-y", "-rtsp_transport", "tcp", "-skip_frame", "nokey",
-           "-i", rtsp_url, "-vframes", "1", "-update", "1", "-f", "image2pipe", "-vcodec", "mjpeg", "-"]
-    result = subprocess.run(cmd, capture_output=True, timeout=timeout)
-    if result.returncode == 0 and len(result.stdout) > 1000:
-        return result.stdout, ""
-    return None, _mascarar(result.stderr.decode('utf-8', errors='ignore'))
+    return _quadro_do_playback(ffmpeg_exe, rtsp_url, timeout)
 
 
 def capture_night_image_intelbras(ip: str, usuario: str, senha_pura: str, canal: int, date_str: str, prazo=None) -> dict:
     """Frame da madrugada (00h-06h) pelo playback RTSP de um NVR/DVR Intelbras (Dahua)."""
-    from datetime import datetime, timedelta
     from src.nvr.intelbras.recordings import buscar_trechos_intelbras
 
     r = {"image": None, "horario": None, "status": "FALHA", "motivo": None}
@@ -671,18 +659,12 @@ def _resultado(r: dict, origem: str) -> Dict[str, Any]:
 
 def _frame_hikvision(ffmpeg_exe, ip, usuario, senha_enc, canal, alvo, fim_trecho, timeout=25, janela=10):
     """Lê um frame do playback Hikvision em `alvo` (horário exibido no NVR). Retorna (jpeg|None, stderr)."""
-    from datetime import timedelta
     fim = max(alvo, min(alvo + timedelta(seconds=janela), fim_trecho))
     rtsp_url = (
         f"rtsp://{usuario}:{senha_enc}@{ip}:554/Streaming/tracks/{canal}01"
         f"?starttime={alvo:%Y%m%dT%H%M%S}Z&endtime={fim:%Y%m%dT%H%M%S}Z"
     )
-    cmd = [ffmpeg_exe, "-y", "-rtsp_transport", "tcp", "-skip_frame", "nokey",
-           "-i", rtsp_url, "-vframes", "1", "-update", "1", "-f", "image2pipe", "-vcodec", "mjpeg", "-"]
-    result = subprocess.run(cmd, capture_output=True, timeout=timeout)
-    if result.returncode == 0 and len(result.stdout) > 1000:
-        return result.stdout, ""
-    return None, _mascarar(result.stderr.decode('utf-8', errors='ignore'))
+    return _quadro_do_playback(ffmpeg_exe, rtsp_url, timeout)
 
 
 # Captura da gravação pedida pelo painel (modo "referência" com a câmera offline). Antes eram só os 2 trechos mais
@@ -700,7 +682,6 @@ JANELA_GRAVACAO_S = 20
 def _alvos_trechos(trechos, fim_janela):
     """Pontos para ler um quadro, do trecho mais recente para trás: (alvo, fim do trecho). Cada trecho rende um alvo
     perto do fim (30 s antes) e, se for longo, outro no meio; trechos com menos de 3 s ficam de fora."""
-    from datetime import timedelta
     alvos = []
     for st, en in sorted(trechos, key=lambda t: t[1], reverse=True):
         en = min(en, fim_janela)
@@ -717,7 +698,6 @@ def _alvos_trechos(trechos, fim_janela):
 def _gravacao_recente(task, prazo, buscar, ler_frame, rotulo) -> dict:
     """Frame do trecho gravado mais recente que o NVR entregar, buscando em janelas de 6h do agora para trás.
     `buscar(inicio, fim)` devolve [(datetime, datetime)] ou None; `ler_frame(alvo, fim_trecho)` devolve (jpeg, stderr)."""
-    from datetime import datetime, timedelta
 
     canal = int(task["canal"])
     r = {"image": None, "horario": None, "status": "FALHA", "motivo": None}
@@ -772,7 +752,6 @@ def _gravacao_recente(task, prazo, buscar, ler_frame, rotulo) -> dict:
 
 def _gravacao_recente_hikvision(task, prazo) -> dict:
     """Frame da gravação mais recente de um NVR Hikvision (ver _gravacao_recente)."""
-    from datetime import datetime
     from src.nvr.hikvision.recordings import buscar_trechos
 
     ip, usuario, senha = task.get("ip", "").strip(), task.get("username", "admin"), task.get("password", "")
@@ -821,7 +800,6 @@ def _gravacao_recente_intelbras(task, prazo) -> dict:
 
 def _gravacao_recente_motorola(task, sessao, prazo) -> dict:
     """Frame do fim do trecho gravado mais recente (queryChlRecLog dos últimos DIAS_BUSCA dias)."""
-    from datetime import datetime, timedelta
     from src.nvr.motorola.recordings import buscar_trechos_motorola
 
     ip, usuario, senha = task.get("ip", "").strip(), task.get("username", "admin"), task.get("password", "")
@@ -866,7 +844,6 @@ def _gravacao_recente_motorola(task, sessao, prazo) -> dict:
 
 def _noite_recente(task, sessao, prazo) -> dict:
     """Imagem da madrugada (00h-06h) da noite mais recente com gravação, voltando até DIAS_BUSCA dias."""
-    from datetime import datetime, timedelta
     ip, usuario, senha = task.get("ip", "").strip(), task.get("username", "admin"), task.get("password", "")
     canal = int(task["canal"])
     agora = datetime.now()

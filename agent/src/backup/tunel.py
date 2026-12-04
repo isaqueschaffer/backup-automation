@@ -160,30 +160,6 @@ def _copiar_pasta(smb, zf_interno: zipfile.ZipFile, remoto: str, prefixo: str, i
     return total
 
 
-def _copiar_arquivo_local(zf_interno: zipfile.ZipFile, local: Path, nome_no_zip: str, item: str, parar=None) -> int:
-    """Lê um arquivo local (ex.: download de NVR) direto para o ZIP interno."""
-    try:
-        esperado = local.stat().st_size
-        lidos = 0
-        with open(local, "rb") as origem:
-            with zf_interno.open(nome_no_zip, "w", force_zip64=True) as destino:
-                while True:
-                    if parar is not None and parar():
-                        raise _Abortado()
-                    bloco = origem.read(BLOCO)
-                    if not bloco:
-                        break
-                    destino.write(bloco)
-                    lidos += len(bloco)
-    except (_Abortado, _Divergente):
-        raise
-    except Exception as e:
-        raise _FalhaLeitura(item, f"falha ao ler {local}: {e}") from e
-    if lidos != esperado:
-        raise _Divergente(item, f"{local}: leu {lidos} bytes, esperava {esperado}")
-    return lidos
-
-
 def _ler_para_zip(zf_interno: zipfile.ZipFile, blocos, esperado: Optional[int], nome_no_zip: str, rotulo: str,
                   item: str, parar=None) -> int:
     """Copia o iterador `blocos` para `nome_no_zip` e confere o tamanho (se `esperado` for conhecido)."""
@@ -210,6 +186,17 @@ def _blocos_de(leitor, tamanho_bloco: int = BLOCO):
         if not b:
             return
         yield b
+
+
+def _copiar_arquivo_local(zf_interno: zipfile.ZipFile, local: Path, nome_no_zip: str, item: str, parar=None) -> int:
+    """Lê um arquivo local (ex.: download de NVR) direto para o ZIP interno."""
+    try:
+        esperado = local.stat().st_size
+        origem = open(local, "rb")
+    except Exception as e:
+        raise _FalhaLeitura(item, f"falha ao ler {local}: {e}") from e
+    with origem:
+        return _ler_para_zip(zf_interno, _blocos_de(origem), esperado, nome_no_zip, str(local), item, parar)
 
 
 def _copiar_memoria(zf_interno: zipfile.ZipFile, dados: bytes, nome_no_zip: str, item: str, parar=None) -> int:
@@ -380,10 +367,8 @@ def preparar_equipamentos(equipamentos: list, conf: dict, trigger: str, senha_zi
 def executar_backup_tunel(trigger: str = "scheduled", somente=None, agendado_para=None) -> None:
     """Backup completo em túnel: prepara, reporta, envia em fluxo e corrige o que falhou no caminho.
     `somente`: ids dos equipamentos (None = todos); `agendado_para`: horário da agenda atendido (vai no relatório)."""
+    from src.application.api_client import fetch_server_config
     from src.core.config import load_conf
-    from src.application.api_client import corrigir_resultado, fetch_server_config, post_report
-    from src.application.backup_job import nome_seguro
-    from src.backup.archiver import data_hoje
 
     logging.info(f"\n{'=' * 60}\nINICIANDO BACKUP EM TÚNEL — {trigger.upper()}\n{'=' * 60}")
     conf = load_conf()

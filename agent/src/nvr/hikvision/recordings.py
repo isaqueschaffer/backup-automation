@@ -1,10 +1,13 @@
+"""Busca de gravações em NVR/DVR Hikvision pelo ISAPI (`/ISAPI/ContentMgmt/search`)."""
 import uuid
-import requests
-from requests.auth import HTTPDigestAuth
-from datetime import timedelta
 import xml.etree.ElementTree as ET
-from src.utils.xml_parser import detectar_namespace
+from datetime import timedelta
+
+import requests
 import urllib3
+from requests.auth import HTTPDigestAuth
+
+from src.utils.xml_parser import detectar_namespace
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 TIMEOUT = 20
@@ -57,23 +60,21 @@ def _buscar(nvr_ip, usuario, senha, canal_id, inicio, fim, max_results=1):
         return None
 
     ns = detectar_namespace(root)
-    ns_map = {"hik": ns} if ns else {}
+    ns_map = {"hik": ns} if ns else None
+    p = "hik:" if ns else ""
 
     trechos = []
+    for item in root.findall(f".//{p}searchMatchItem", ns_map):
+        time_span = item.find(f"{p}timeSpan", ns_map)
+        if time_span is None:
+            continue
+        start_el = time_span.find(f"{p}startTime", ns_map)
+        end_el = time_span.find(f"{p}endTime", ns_map)
+        if start_el is not None and start_el.text and end_el is not None and end_el.text:
+            trechos.append((start_el.text.strip(), end_el.text.strip()))
+
     num_matches = None
-    path_item = ".//hik:searchMatchItem" if ns else ".//searchMatchItem"
-    itens = root.findall(path_item, ns_map) if ns_map else root.findall(path_item)
-    
-    for item in itens:
-        time_span = item.find("hik:timeSpan", ns_map) if ns else item.find("timeSpan")
-        if time_span is not None:
-            start_el = time_span.find("hik:startTime", ns_map) if ns else time_span.find("startTime")
-            end_el = time_span.find("hik:endTime", ns_map) if ns else time_span.find("endTime")
-            if start_el is not None and start_el.text and end_el is not None and end_el.text:
-                trechos.append((start_el.text.strip(), end_el.text.strip()))
-                
-    path_num = ".//hik:numOfMatches" if ns else ".//numOfMatches"
-    num_matches_el = root.find(path_num, ns_map) if ns_map else root.find(path_num)
+    num_matches_el = root.find(f".//{p}numOfMatches", ns_map)
     if num_matches_el is not None and num_matches_el.text:
         try:
             num_matches = int(num_matches_el.text.strip())
@@ -94,15 +95,12 @@ def buscar_trechos(nvr_ip, usuario, senha, canal_id, inicio, fim, max_results=1)
         return None
     return trechos
 
+
 def tem_gravacao_no_dia(nvr_ip, usuario, senha, canal_id, data):
+    """True/False se ha gravacao do canal no dia de `data` (00:00:00 a 23:59:59); None se a busca falhou."""
     inicio_dia = data.replace(hour=0, minute=0, second=0, microsecond=0)
     fim_dia = inicio_dia + timedelta(days=1) - timedelta(seconds=1)
-    
-    r = _buscar(nvr_ip, usuario, senha, canal_id, inicio_dia, fim_dia, max_results=1)
-    if r is None:
-        return None
-    trechos, num_matches = r
-    return len(trechos) > 0 or bool(num_matches and num_matches > 0)
+    return tem_gravacao_entre(nvr_ip, usuario, senha, canal_id, inicio_dia, fim_dia)
 
 
 def tem_gravacao_entre(nvr_ip, usuario, senha, canal_id, inicio, fim):

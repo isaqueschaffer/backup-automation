@@ -392,6 +392,15 @@ def realizar_backup_vsol(equipamento: dict, pasta_destino: Path, em_memoria: boo
         "Origin": base_url,
     })
 
+    try:
+        return _baixar_e_guardar(session, base_url, usuario, senha, nome, nome_arquivo, arquivo_destino, em_memoria)
+    finally:
+        session.close()
+
+
+def _baixar_e_guardar(session: requests.Session, base_url: str, usuario: str, senha: str, nome: str,
+                      nome_arquivo: str, arquivo_destino: Path, em_memoria: bool) -> dict:
+    """Login, download e validação do .conf; grava em `arquivo_destino` ou devolve em `_dados` (túnel)."""
     # Autenticação
     login_sucesso = _fazer_login(session, base_url, usuario, senha)
     if not login_sucesso:

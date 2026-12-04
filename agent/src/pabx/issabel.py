@@ -1,11 +1,32 @@
+"""Backup do PABX Issabel pela interface web (menu backup_restore): gera o .tar completo e baixa.
+No agente Windows o arquivo vai para o disco; no túnel do agente do Mikrotik fica em memória ou é lido em blocos."""
 import logging
 import re
-import requests
 from pathlib import Path
+
+import requests
 import urllib3
 
-# Desativa avisos de certificado SSL
+# Desativa avisos de certificado SSL (o Issabel usa certificado autoassinado)
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+
+
+def _url_base(ip: str) -> str:
+    return ip if ip.startswith("http") else f"https://{ip}"
+
+
+def _nova_sessao(host: str) -> requests.Session:
+    s = requests.Session()
+    s.headers.update({
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "Referer": f"{host}/index.php?menu=backup_restore"
+    })
+    s.cookies.set("lang", "pt_BR")
+    return s
+
+
+def _url_download(host: str, filename: str) -> str:
+    return f"{host}/index.php?menu=backup_restore&action=download_file&file_name={filename}&rawmode=yes"
 
 def login(session: requests.Session, host: str, user: str, password: str) -> bool:
     """Autentica no Issabel caso o cookie expire."""
@@ -78,13 +99,8 @@ def disparar_backup(session: requests.Session, host: str) -> str:
 
 def baixar_backup(session: requests.Session, host: str, filename: str, destino: Path):
     """Realiza o download em blocos do arquivo gerado."""
-    download_url = (
-        f"{host}/index.php?menu=backup_restore"
-        f"&action=download_file&file_name={filename}&rawmode=yes"
-    )
-
     logging.info(f"  Iniciando download de: {filename}")
-    resp = session.get(download_url, stream=True, verify=False, timeout=60)
+    resp = session.get(_url_download(host, filename), stream=True, verify=False, timeout=60)
     
     resp.raise_for_status()
     with open(destino, "wb") as f:
@@ -98,17 +114,14 @@ def realizar_backup_issabel(equipamento: dict, pasta_data: Path) -> dict:
     ip = equipamento.get("ip")
     user = equipamento.get("username")
     pwd = equipamento.get("password")
-    
-    host = f"https://{ip}" if not ip.startswith("http") else ip
-    
+    if not ip:
+        logging.error(f"  [PABX] {nome}: IP não informado.")
+        return {"nome": nome, "status": "ERRO", "cameras": None}
+    host = _url_base(ip)
+
     logging.info(f"\n{'='*50}\n{nome} [PABX Issabel] (IP: {ip})\n{'='*50}")
-    
-    s = requests.Session()
-    s.headers.update({
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-        "Referer": f"{host}/index.php?menu=backup_restore"
-    })
-    s.cookies.set("lang", "pt_BR")
+
+    s = _nova_sessao(host)
 
     try:
         if not login(s, host, user, pwd):
@@ -132,11 +145,7 @@ def realizar_backup_issabel(equipamento: dict, pasta_data: Path) -> dict:
 def _abrir_download(session: requests.Session, host: str, filename: str):
     """GET do arquivo gerado, em fluxo, pedindo o corpo sem compressão (o tamanho do Content-Length tem de bater
     com os bytes lidos). Devolve a resposta (aberta)."""
-    download_url = (
-        f"{host}/index.php?menu=backup_restore"
-        f"&action=download_file&file_name={filename}&rawmode=yes"
-    )
-    resp = session.get(download_url, stream=True, verify=False, timeout=60, headers={"Accept-Encoding": "identity"})
+    resp = session.get(_url_download(host, filename), stream=True, verify=False, timeout=60, headers={"Accept-Encoding": "identity"})
     resp.raise_for_status()
     return resp
 
@@ -165,15 +174,10 @@ def preparar_backup_issabel_tunel(equipamento: dict, limite_memoria: int) -> dic
     if not ip or not user:
         logging.error(f"  [PABX] {nome}: faltam IP ou usuário.")
         return erro
-    host = f"https://{ip}" if not ip.startswith("http") else ip
+    host = _url_base(ip)
 
     logging.info(f"{'='*50} {nome} [PABX Issabel / túnel] (IP: {ip}) {'='*50}")
-    s = requests.Session()
-    s.headers.update({
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-        "Referer": f"{host}/index.php?menu=backup_restore"
-    })
-    s.cookies.set("lang", "pt_BR")
+    s = _nova_sessao(host)
     try:
         if not login(s, host, user, pwd):
             logging.error("  Falha no login do Issabel (credenciais invalidas ou servico indisponivel).")

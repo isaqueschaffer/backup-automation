@@ -1,22 +1,47 @@
-import os
+import logging
 import re
 from pathlib import Path
-from typing import List, Dict
-import logging
+from typing import Dict, List, Optional
 
 from src.backup.file_manager.models import BackupFile, BackupGroup
 from src.backup.file_manager.utils import parse_backup_date
+
+EXTENSOES_COMPACTADAS = {".zip", ".tar", ".gz", ".7z"}
+
 
 class BaseParser:
     def find_backups(self, pasta_origem) -> List[BackupGroup]:
         raise NotImplementedError
 
+
+def _mais_recente_primeiro(grupos: List[BackupGroup]) -> List[BackupGroup]:
+    grupos.sort(key=lambda x: x.date, reverse=True)
+    return grupos
+
+
 class UNM2000Parser(BaseParser):
+    """Backups do UNM2000 (arquivo compactado com AAAAMMDD_HHMMSS no nome) e do Digifort (pasta AAAAMMDD), na pasta
+    de origem local, SMB (SmbTarget) ou SFTP (PastaSftp, agente do Mikrotik)."""
+
+    @staticmethod
+    def _grupo(nome: str, eh_pasta: bool, path: Path, **campos) -> Optional[BackupGroup]:
+        """Grupo de um item da pasta de origem; None se o nome não tiver o formato esperado."""
+        if eh_pasta:
+            match, tipo = re.match(r'^(\d{8})$', nome), "DIGIFORT_DIR"
+        elif Path(nome).suffix.lower() in EXTENSOES_COMPACTADAS:
+            match, tipo = re.search(r'(\d{8}_\d{6})', nome), "ZIP"
+        else:
+            return None
+        if not match:
+            return None
+        data_obj = parse_backup_date(match.group(1))
+        if not data_obj:
+            return None
+        return BackupGroup(date=data_obj, files=[BackupFile(path=path, file_type=tipo, **campos)],
+                           group_id=match.group(1))
+
     def find_backups(self, pasta_origem) -> List[BackupGroup]:
-        """
-        Encontra backups do UNM2000 (YYYYMMDD_HHMMSS) e Digifort (diretórios YYYYMMDD).
-        Aceita pasta_origem como Path local ou SmbTarget.
-        """
+        """Grupos encontrados, do mais recente para o mais antigo."""
         from src.backup.sftp_origem import PastaSftp
         if isinstance(pasta_origem, PastaSftp):
             return self._find_backups_sftp(pasta_origem)
@@ -27,9 +52,7 @@ class UNM2000Parser(BaseParser):
         except ImportError:
             pass
 
-        extensoes_aceitas = {".zip", ".tar", ".gz", ".7z"}
         grupos = []
-
         try:
             if not isinstance(pasta_origem, Path):
                 pasta_origem = Path(pasta_origem)
@@ -39,136 +62,46 @@ class UNM2000Parser(BaseParser):
                 return grupos
 
             for arquivo in pasta_origem.iterdir():
-                if arquivo.is_dir():
-                    # Verifica formato Digifort (YYYYMMDD)
-                    match = re.match(r'^(\d{8})$', arquivo.name)
-                    if match:
-                        data_str = match.group(1)
-                        data_obj = parse_backup_date(data_str)
-                        if data_obj:
-                            bf = BackupFile(path=arquivo, file_type="DIGIFORT_DIR")
-                            bg = BackupGroup(date=data_obj, files=[bf], group_id=data_str)
-                            grupos.append(bg)
+                eh_pasta = arquivo.is_dir()
+                if not eh_pasta and not arquivo.is_file():
                     continue
-
-                if not arquivo.is_file():
-                    continue
-                if arquivo.suffix.lower() not in extensoes_aceitas:
-                    continue
-
-                padrao = r'(\d{8}_\d{6})'
-                match = re.search(padrao, arquivo.name)
-                if not match:
-                    continue
-                
-                data_str = match.group(1)
-                data_obj = parse_backup_date(data_str)
-                if not data_obj:
-                    continue
-
-                bf = BackupFile(path=arquivo, file_type="ZIP")
-                bg = BackupGroup(date=data_obj, files=[bf], group_id=data_str)
-                grupos.append(bg)
+                grupo = self._grupo(arquivo.name, eh_pasta, arquivo)
+                if grupo:
+                    grupos.append(grupo)
         except Exception as e:
             logging.error(f"  [UNM2000] Erro ao acessar a pasta de origem '{pasta_origem}': {e}")
             return grupos
-
-        # Ordenar do mais recente para o mais antigo
-        grupos.sort(key=lambda x: x.date, reverse=True)
-        return grupos
+        return _mais_recente_primeiro(grupos)
 
     def _find_backups_sftp(self, pasta) -> List[BackupGroup]:
-        """Varredura de backups via SFTP (agente do Mikrotik): mesmas regras do SMB (arquivo com data no nome nas
-        extensões aceitas; pasta YYYYMMDD do Digifort). Só lê; o tamanho da pasta é calculado só para a escolhida."""
-        extensoes_aceitas = {".zip", ".tar", ".gz", ".7z"}
+        """Varredura via SFTP (agente do Mikrotik): mesmas regras do SMB. Só lê; o tamanho da pasta é calculado só
+        para a escolhida."""
         grupos = []
         try:
             for entry in pasta.listar():
-                if entry.is_dir:
-                    match = re.match(r'^(\d{8})$', entry.name)
-                    if match:
-                        data_obj = parse_backup_date(match.group(1))
-                        if data_obj:
-                            bf = BackupFile(path=Path(entry.name), file_type="DIGIFORT_DIR", remote_path=entry.path,
-                                            is_sftp=True, sftp=pasta)
-                            grupos.append(BackupGroup(date=data_obj, files=[bf], group_id=match.group(1)))
-                    continue
-
-                if Path(entry.name).suffix.lower() not in extensoes_aceitas:
-                    continue
-                match = re.search(r'(\d{8}_\d{6})', entry.name)
-                if not match:
-                    continue
-                data_obj = parse_backup_date(match.group(1))
-                if not data_obj:
-                    continue
-                bf = BackupFile(path=Path(entry.name), file_type="ZIP", remote_path=entry.path,
-                                is_sftp=True, sftp=pasta, _size=entry.size)
-                grupos.append(BackupGroup(date=data_obj, files=[bf], group_id=match.group(1)))
+                grupo = self._grupo(entry.name, entry.is_dir, Path(entry.name), remote_path=entry.path,
+                                    is_sftp=True, sftp=pasta, _size=None if entry.is_dir else entry.size)
+                if grupo:
+                    grupos.append(grupo)
         except Exception as e:
             logging.error(f"  [UNM2000/SFTP] Erro ao acessar a pasta de origem remota '{pasta.raiz}': {e}")
             return grupos
-
-        grupos.sort(key=lambda x: x.date, reverse=True)
-        return grupos
+        return _mais_recente_primeiro(grupos)
 
     def _find_backups_smb(self, target) -> List[BackupGroup]:
-        """Varredura de backups via conexão SMB."""
+        """Varredura via conexão SMB."""
         from src.backup.smb_storage import SmbStorage
-        extensoes_aceitas = {".zip", ".tar", ".gz", ".7z"}
         grupos = []
-
         try:
-            storage = SmbStorage()
-            entries = storage.scandir(target)
-
-            for entry in entries:
-                if entry.is_dir:
-                    match = re.match(r'^(\d{8})$', entry.name)
-                    if match:
-                        data_str = match.group(1)
-                        data_obj = parse_backup_date(data_str)
-                        if data_obj:
-                            bf = BackupFile(
-                                path=Path(entry.name),
-                                file_type="DIGIFORT_DIR",
-                                remote_path=entry.unc_path,
-                                is_smb=True,
-                                _size=entry.size,
-                            )
-                            bg = BackupGroup(date=data_obj, files=[bf], group_id=data_str)
-                            grupos.append(bg)
-                    continue
-
-                sufixo = Path(entry.name).suffix.lower()
-                if sufixo not in extensoes_aceitas:
-                    continue
-
-                padrao = r'(\d{8}_\d{6})'
-                match = re.search(padrao, entry.name)
-                if not match:
-                    continue
-
-                data_str = match.group(1)
-                data_obj = parse_backup_date(data_str)
-                if not data_obj:
-                    continue
-
-                bf = BackupFile(
-                    path=Path(entry.name),
-                    file_type="ZIP",
-                    remote_path=entry.unc_path,
-                    is_smb=True,
-                    _size=entry.size,
-                )
-                bg = BackupGroup(date=data_obj, files=[bf], group_id=data_str)
-                grupos.append(bg)
+            for entry in SmbStorage().scandir(target):
+                grupo = self._grupo(entry.name, entry.is_dir, Path(entry.name), remote_path=entry.unc_path,
+                                    is_smb=True, _size=entry.size)
+                if grupo:
+                    grupos.append(grupo)
         except Exception as e:
             logging.error(f"  [UNM2000/SMB] Erro ao acessar a pasta de origem remota '{target.unc_path}': {e}")
             return grupos
-
-        grupos.sort(key=lambda x: x.date, reverse=True)
-        return grupos
+        return _mais_recente_primeiro(grupos)
 
 
 # Pasta de backup do HikCentral Professional (VSM): VSM_V2.6.0.0_BACKUP_20261127123703_42904
@@ -177,7 +110,6 @@ class UNM2000Parser(BaseParser):
 # aceita qualquer sufixo alfanumérico, não só dígitos. Cada backup é uma pasta com vários arquivos; um arquivo
 # compactado com o mesmo nome também vale.
 PADRAO_HIKCENTRAL = re.compile(r'^VSM_V[\w.\-]*?_BACKUP_(\d{14})(?:_\w+)?(?:\.(?:zip|tar|gz|7z))?$', re.IGNORECASE)
-EXTENSOES_COMPACTADAS = {".zip", ".tar", ".gz", ".7z"}
 
 
 class HikCentralParser(BaseParser):
@@ -227,8 +159,7 @@ class HikCentralParser(BaseParser):
         except Exception as e:
             logging.error(f"  [HIKCENTRAL] Erro ao acessar a pasta de origem '{pasta_origem}': {e}")
             return grupos
-        grupos.sort(key=lambda x: x.date, reverse=True)
-        return grupos
+        return _mais_recente_primeiro(grupos)
 
 
 class HuaweiParser(BaseParser):
@@ -279,7 +210,5 @@ class HuaweiParser(BaseParser):
             logging.error(f"  [HUAWEI] Erro ao acessar a pasta de origem '{pasta_origem}': {e}")
             return []
 
-        grupos = list(grupos_dict.values())
-        # Ordenar do mais recente para o mais antigo (baseado na data de um dos arquivos do grupo)
-        grupos.sort(key=lambda x: x.date, reverse=True)
-        return grupos
+        # Do mais recente para o mais antigo (pela data de um dos arquivos do grupo)
+        return _mais_recente_primeiro(list(grupos_dict.values()))

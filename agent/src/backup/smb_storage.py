@@ -4,7 +4,6 @@ Permite acesso a shares Windows tanto a partir do Windows quanto de containers L
 """
 import hashlib
 import logging
-import os
 import re
 import shutil
 import sys
@@ -53,6 +52,11 @@ def converter_para_unc(host: str, share: str, subpath: str = "") -> str:
     if subpath_clean:
         return f"\\\\{host_clean}\\{share_clean}\\{subpath_clean}"
     return f"\\\\{host_clean}\\{share_clean}"
+
+
+def _unir_unc(pasta_unc: str, nome: str) -> str:
+    """`pasta_unc\\nome`. Sem "\\" dentro das chaves de f-string: o Python < 3.12 recusa (imagem antiga do Mikrotik)."""
+    return pasta_unc.rstrip("\\") + "\\" + nome
 
 
 def parse_smb_target(
@@ -193,11 +197,9 @@ def is_smb_path(caminho: str, config_extra: Optional[dict] = None, ip: Optional[
     if c.startswith(("\\\\", "//", "smb://")):
         return True
 
-    # host:D:... (mais de 1 caractere antes dos dois pontos)
-    if ":" in c:
-        antes_dois_pontos = c.split(":", 1)[0]
-        if len(antes_dois_pontos) > 1 and not (len(antes_dois_pontos) == 1 and antes_dois_pontos.isalpha()):
-            return True
+    # host:D:... (mais de 1 caractere antes dos dois pontos; "D:" sozinho é letra de drive)
+    if ":" in c and len(c.split(":", 1)[0]) > 1:
+        return True
 
     cfg = config_extra or {}
     if cfg.get("smb_host"):
@@ -249,11 +251,9 @@ class SmbStorage:
                     mtime = datetime.fromtimestamp(item.stat().st_mtime)
                 except Exception:
                     pass
-                # Sem "\\" dentro das chaves do f-string: o Python < 3.12 recusa (imagem antiga do Mikrotik)
-                item_unc = caminho_unc.rstrip("\\") + "\\" + item.name
                 entries.append(SmbEntry(
                     name=item.name,
-                    unc_path=item_unc,
+                    unc_path=_unir_unc(caminho_unc, item.name),
                     is_dir=is_dir,
                     size=size,
                     mtime=mtime,
@@ -386,7 +386,7 @@ class SmbStorage:
         """Helper recursivo para cópia de diretórios via SMB."""
         local_dir.mkdir(parents=True, exist_ok=True)
         for item in smbclient.scandir(remote_unc):
-            sub_remote = f"{remote_unc.rstrip('\\')}\\{item.name}"
+            sub_remote = _unir_unc(remote_unc, item.name)
             sub_local = local_dir / item.name
             if item.is_dir():
                 self._copy_dir_recursive(sub_remote, sub_local)

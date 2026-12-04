@@ -1,15 +1,23 @@
-from paramiko import ssh_exception
-import paramiko
+"""Backup do Mikrotik (RouterOS) por SSH: `/system backup save` (binário) e `/export` (texto .rsc).
+No agente Windows os arquivos vêm por SFTP para o disco; no túnel do agente do Mikrotik são lidos em blocos."""
+import logging
 import re
 import time
-import logging
 from pathlib import Path
+
+import paramiko
+
+
+def _nome_seguro(equipamento: dict) -> str:
+    """Nome do equipamento só com [\\w.-]: vai no nome do arquivo e entre aspas no comando do RouterOS."""
+    return re.sub(r"[^\w.-]", "_", equipamento.get("name") or "Mikrotik")
+
 
 def realizar_backup_mikrotik(equipamento: dict, pasta_destino: Path) -> dict:
     ip = equipamento.get("ip")
     username = equipamento.get("username")
     password = equipamento.get("password")
-    nome = re.sub(r"[^\w.-]", "_", equipamento.get("name") or "Mikrotik")
+    nome = _nome_seguro(equipamento)
     
     res = {"nome": nome, "status": "ERRO", "cameras": None}
     
@@ -98,7 +106,7 @@ def preparar_backup_mikrotik_tunel(equipamento: dict) -> dict:
     ip = equipamento.get("ip")
     username = equipamento.get("username")
     password = equipamento.get("password")
-    nome = re.sub(r"[^\w.-]", "_", equipamento.get("name") or "Mikrotik")
+    nome = _nome_seguro(equipamento)
     res = {"nome": nome, "status": "ERRO", "cameras": None}
     if not ip or not username or not password:
         logging.error(f"[MIKROTIK] {nome} - Faltam credenciais ou IP.")

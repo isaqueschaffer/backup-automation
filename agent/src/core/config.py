@@ -1,3 +1,4 @@
+"""Configuração local do agente (agent.conf) e leitura de campos comuns da config do servidor."""
 import json
 import os
 import sys
@@ -11,6 +12,7 @@ if os.getenv("TRILAN_AGENT_DIR"):
 else:
     DIR_AGENT = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent.parent
 CONF_FILE = DIR_AGENT / "agent.conf"
+
 
 class ConfigError(Exception):
     """agent.conf ausente ou mal formatado."""
@@ -27,10 +29,17 @@ def parse_config_extra(equipamento: dict) -> dict:
     return cfg if isinstance(cfg, dict) else {}
 
 
+def equipamentos_do_config(server_cfg: dict) -> list:
+    """Equipamentos do GET /agent/config: o campo novo (`equipamentos`) ou o legado (`nvrs`)."""
+    cfg = server_cfg or {}
+    return cfg.get("equipamentos") or cfg.get("nvrs") or []
+
+
 def load_conf() -> dict:
+    """Lê o agent.conf: {server_url, client_id, api_key}. URL sem protocolo ganha http://."""
     if not CONF_FILE.exists():
         raise ConfigError(f"ERRO: {CONF_FILE} nao encontrado. Copie agent.conf.example e configure.")
-    
+
     cfg = configparser.ConfigParser()
     try:
         cfg.read(CONF_FILE, encoding="utf-8-sig")

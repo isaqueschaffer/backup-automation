@@ -9,6 +9,21 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-04] — Agente 1.1.83: revisão e limpeza do código do agente (etapa 2 de 3) e correção de bugs
+
+- **Pedido do usuário**: continuar a revisão (depois da API) no agente, sem mudar comportamento e corrigindo os bugs claros.
+- **Limpeza** (protocolo com o servidor, comandos aos equipamentos, intervalos e textos de log iguais): código morto e duplicação removidos em quase todas as pastas. Destaques: os oito envios iguais do `api_client` viraram `_enviar_json`; os laços de presença, antenas e alarmes do serviço do Windows viraram `_ciclo_loop`/`_esperar_parada`; `equipamentos_do_config` em `src/core/config.py` (antes repetido 9 vezes); as buscas do Intelbras, o ffmpeg de playback, os parsers do UNM2000 e as sessões do Issabel passaram a usar um helper cada. Agente: ~300 linhas a menos.
+- **Bugs corrigidos** (cada um com teste):
+  - "Testar conexão" de Digifort/HikCentral/UNM2000 com pasta SMB sem usuário no cadastro falhava com `NameError: os`.
+  - Log remoto: com a fila cheia, itens já enviados voltavam no envio seguinte (duplicados no painel).
+  - `smb_storage`: f-string que o Python 3.11 recusa (`SyntaxError`); um container 3.11 que recebesse a OTA perderia SMB e túnel.
+  - Cópia de pasta (Digifort/HikCentral) que falhava no meio levantava erro não tratado e deixava a pasta parcial.
+  - PABX Issabel sem IP quebrava em vez de devolver ERRO.
+  - OLT V-SOL: a sessão HTTP nunca era fechada.
+  - Defense (dump MySQL): falha por `mysqldump` ausente ou erro inesperado deixava um `.sql` vazio dentro do backup.
+- **Suspeitas não corrigidas** (mudariam comportamento): busca de gravação do NVR Intelbras que falha conta como "sem gravação" em vez de "não verificado"; login do Issabel quase nunca acusa senha errada e `disparar_backup` joga o HTML da resposta no log; `HuaweiParser` não aceita origem SMB/SFTP; FTP efêmero da OLT Huawei aceita qualquer usuário enquanto o backup roda; `"ok" in status` no webhook do Defense; a senha padrão de câmera segue escrita no código (repositório espelhado em público).
+- **Testes**: agente 481 OK, 1 pulado (eram 451); sintaxe conferida com Python 3.11; teste de fumaça contra API local (envios, ping dos serviços Linux e Windows, "Testar conexão" ponta a ponta e uma volta de cada laço periódico). Novos: `tests/test_revisao_aplicacao.py`, `test_revisao_backup_olt.py`, `test_revisao_nvr_vms.py`. Branch `isaque`.
+
 ### [2026-12-03] — Revisão e limpeza do código da API (etapa 1 de 3) e correção de bugs encontrados
 
 - **Pedido do usuário**: revisar o código e deixá-lo limpo, eficiente e organizado, em etapas (API, agente, painel), sem mudar comportamento; depois pediu para corrigir também os bugs que a revisão achou.

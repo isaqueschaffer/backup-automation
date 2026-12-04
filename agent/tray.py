@@ -1,9 +1,8 @@
 """
-Trilan NVR Backup Agent — System Tray App
-Run with: pythonw tray.py
+Trilan — bandeja do agente (TrilanAgentTray.exe): mostra se o serviço está rodando e dá atalhos para backup manual,
+iniciar/parar/reiniciar o serviço e ver o log. Rodar com: pythonw tray.py
 """
 import os
-import sys
 import time
 import threading
 import subprocess
@@ -15,7 +14,6 @@ import pystray
 from PIL import Image, ImageDraw
 from pystray import MenuItem as item
 
-DIRETORIO = Path(__file__).resolve().parent
 SERVICO = "TrilanAgentNVR"
 PASTA_LOG = Path(os.environ.get("ProgramData", "C:\\ProgramData")) / "Trilan NVR Backup Agent" / "logs"
 ARQUIVO_LOG = PASTA_LOG / "servico.log"
@@ -25,7 +23,7 @@ _mutex = None  # mantém o mutex vivo enquanto a bandeja roda
 
 
 # ─────────────────────────────────────────────────────────────
-# ICON
+# ÍCONE
 # ─────────────────────────────────────────────────────────────
 def criar_icone(status_ok: bool = True):
     img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
@@ -42,7 +40,7 @@ def criar_icone(status_ok: bool = True):
 
 
 # ─────────────────────────────────────────────────────────────
-# SERVICE CONTROL
+# CONTROLE DO SERVIÇO
 # ─────────────────────────────────────────────────────────────
 def cmd_servico(acao):
     try:
@@ -87,7 +85,7 @@ def monitorar_servico(icone, stop_event: threading.Event):
 
 
 # ─────────────────────────────────────────────────────────────
-# MENU ACTIONS
+# AÇÕES DO MENU
 # ─────────────────────────────────────────────────────────────
 def executar_backup_agora(icone, _):
     try:
@@ -104,8 +102,7 @@ def abrir_log_tempo_real(icone, _):
         ARQUIVO_LOG.parent.mkdir(parents=True, exist_ok=True)
         if not ARQUIVO_LOG.exists():
             ARQUIVO_LOG.touch()
-        
-        import subprocess
+
         # Abre uma janela interativa do PowerShell lendo o arquivo em tempo real (-Wait)
         comando = f'$Host.UI.RawUI.WindowTitle="Trilan Logs em Tempo Real"; Get-Content "{ARQUIVO_LOG}" -Wait -Tail 50'
         subprocess.Popen(
@@ -144,44 +141,33 @@ def ja_esta_aberta() -> bool:
     return ctypes.get_last_error() == 183  # ERROR_ALREADY_EXISTS
 
 
+def _encerrar(icone, stop_event):
+    """Para o monitor do serviço e o ícone (se existirem)."""
+    if stop_event is not None:
+        stop_event.set()
+    if icone is not None:
+        try:
+            icone.stop()
+        except Exception:
+            pass
+
+
 def main():
     if ja_esta_aberta():
         return
-    icone = None
-    stop_event = None
     while True:
+        icone = stop_event = None
         try:
-            if stop_event is not None:
-                stop_event.set()
-                stop_event = None
-            if icone is not None:
-                try:
-                    icone.stop()
-                except Exception:
-                    pass
-                icone = None
-
             stop_event = threading.Event()
             icone = pystray.Icon("TrilanAgentNVR", criar_icone(), "Trilan Agente NVR", criar_menu())
-            t = threading.Thread(target=monitorar_servico, args=(icone, stop_event), daemon=True)
-            t.start()
+            threading.Thread(target=monitorar_servico, args=(icone, stop_event), daemon=True).start()
             icone.run()
+            stop_event.set()
             break
         except Exception as e:
             print(f"Erro na bandeja: {e} — reiniciando em 5s")
-            if stop_event is not None:
-                stop_event.set()
-                stop_event = None
-            if icone is not None:
-                try:
-                    icone.stop()
-                except Exception:
-                    pass
-                icone = None
+            _encerrar(icone, stop_event)
             time.sleep(5)
-        finally:
-            if stop_event is not None:
-                stop_event.set()
 
 
 if __name__ == "__main__":

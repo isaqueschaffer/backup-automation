@@ -1,12 +1,11 @@
 """
 Módulo de Auto-Atualização OTA (Over The Air) do Agente Trilan.
 
-Fluxo:
-1. O agente verifica periodicamente (a cada ping) se há nova versão disponível no servidor.
-2. Se houver, baixa o novo TrilanAgentService.exe de uma URL pública (ex: GitHub Release).
-3. Verifica a integridade via SHA256.
-4. Substitui o próprio executável em disco.
-5. Reinicia o serviço Windows via sc.exe.
+Fluxo (serviço do Windows; o agente Linux usa updater_linux.py, que lê CURRENT_VERSION daqui):
+1. A cada resposta de ping processada, no máximo uma vez por hora, pergunta ao servidor se há versão nova.
+2. Se houver, baixa o TrilanAgentService.exe (e o TrilanAgentTray.exe, se veio) da URL https da release.
+3. Confere o SHA-256 de cada arquivo.
+4. Um .bat fora do processo para o serviço, troca os executáveis e inicia o serviço de novo (sc.exe).
 """
 import hashlib
 import logging
@@ -22,7 +21,7 @@ import requests
 
 logger = logging.getLogger("trilan.updater")
 
-CURRENT_VERSION = "1.1.82"   # <-- Atualizar manualmente a cada build
+CURRENT_VERSION = "1.1.83"   # <-- Atualizar manualmente a cada build
 _UPDATE_CHECK_INTERVAL = 3600  # segundos entre verificações de update (1h)
 _last_update_check: float = 0.0
 
@@ -45,7 +44,6 @@ def _download_file(url: str, dest_path: str) -> bool:
         logger.info(f"[OTA] Iniciando download: {url}")
         resp = requests.get(url, stream=True, timeout=120)
         resp.raise_for_status()
-        total = int(resp.headers.get("content-length", 0))
         downloaded = 0
         with open(dest_path, "wb") as f:
             for chunk in resp.iter_content(chunk_size=65536):

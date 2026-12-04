@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from src.application import estado, log_remoto
+from src.application.log_remoto import ocultar_senha
 from src.core.config import parse_config_extra
 
 # A verificação de gravação é pesada para o equipamento (e para o Mikrotik): uma de cada vez
@@ -32,11 +33,7 @@ class _Falha(Exception):
     """Leitura que não deu certo: a mensagem vai para o painel."""
 
 
-def _sem_senha(texto, senha: str) -> str:
-    texto = str(texto)
-    if senha and len(senha) >= 3:
-        texto = texto.replace(senha, "***")
-    return texto[:700]
+_sem_senha = ocultar_senha
 
 
 def _status_comunicacao(online) -> str:

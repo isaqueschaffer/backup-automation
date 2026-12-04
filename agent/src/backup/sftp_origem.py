@@ -314,10 +314,6 @@ class PastaSftp:
         self.raiz = "" if relativo else _sem_barra_final(para_sftp(raiz))
         self._ci = self.raiz[2:3] == ":"        # drive do Windows: sem diferença de maiúsculas
 
-    @classmethod
-    def de_cadastro(cls, conexao: ConexaoSftp, pasta_origem: str) -> "PastaSftp":
-        return cls(conexao, pasta_origem)
-
     def _conferir(self, caminho: str) -> str:
         if self.relativo:
             if not caminho or "/" in caminho or "\\" in caminho or caminho in (".", ".."):
