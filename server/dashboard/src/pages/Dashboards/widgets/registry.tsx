@@ -7,6 +7,7 @@ import {
   HardDrive,
   LayoutGrid,
   List,
+  MonitorCheck,
   Network,
   PieChart as IconePizza,
   Server,
@@ -23,6 +24,7 @@ import {
   DadosCameras,
   DadosStatusOlt,
   DadosEquipamentos,
+  DadosHikCentral,
   DadosHistorico,
   DadosResumo,
   DadosSaudeServidor,
@@ -54,6 +56,7 @@ import StatusNvrWidget from "./StatusNvrWidget";
 import AntenasWidget from "./AntenasWidget";
 import StatusOltWidget from "./StatusOltWidget";
 import AlarmesDefenseWidget from "./AlarmesDefenseWidget";
+import HikCentralWidget from "./HikCentralWidget";
 
 export type CampoWidget =
   | { chave: string; tipo: "maquinas"; rotulo: string }
@@ -451,6 +454,38 @@ export const DEFINICOES: Record<string, DefinicaoWidget> = {
     renderizar: (dados, widget) => {
       const d = (dados || { mostra_armada: false, total: { centrais: 0, desconectadas: 0, disparos: 0 }, equipamentos: [] }) as DadosAlarmesDefense;
       return <AlarmesDefenseWidget dados={d} widget={widget} />;
+    },
+  },
+  status_hikcentral: {
+    tipo: "status_hikcentral",
+    rotulo: "HikCentral",
+    descricao: "Alarmes, gravadores, câmeras, disponibilidade e backup lidos do HikCentral",
+    icone: MonitorCheck,
+    larguraPadrao: 12,
+    alturaPadrao: 16,
+    larguraMin: 3,
+    alturaMin: 3,
+    configPadrao: {
+      equipamentos: [],
+      mostrar_alarmes: true,
+      mostrar_saude: true,
+      mostrar_disponibilidade: true,
+      mostrar_backup_licenca: true,
+    },
+    campos: [
+      { chave: "equipamentos", tipo: "equipamentos", rotulo: "Servidores HikCentral exibidos", tipos: ["HIKCENTRAL"] },
+      { chave: "mostrar_alarmes", tipo: "booleano", rotulo: "Mostrar os alarmes (nome, horário e se foram confirmados)" },
+      { chave: "mostrar_saude", tipo: "booleano", rotulo: "Mostrar a saúde (gravadores, câmeras offline, servidor e entradas de alarme)" },
+      { chave: "mostrar_disponibilidade", tipo: "booleano", rotulo: "Mostrar a disponibilidade das câmeras e a integridade da gravação" },
+      { chave: "mostrar_backup_licenca", tipo: "booleano", rotulo: "Mostrar o backup e a licença do HikCentral (só no painel, nunca no link público)" },
+    ],
+    renderizar: (dados, widget) => {
+      const d = (dados || {
+        publico: false,
+        total: { equipamentos: 0, alarmes: 0, sem_confirmar: 0, cameras: 0, cameras_offline: 0 },
+        equipamentos: [],
+      }) as DadosHikCentral;
+      return <HikCentralWidget dados={d} widget={widget} />;
     },
   },
 };

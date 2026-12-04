@@ -285,6 +285,7 @@ export default function EquipamentoFormModal({ machineId, agenteTipo, agendaMaqu
               Pasta onde o HikCentral salva os backups (cada um numa subpasta VSM_V..._BACKUP_AAAAMMDDHHMMSS_n). O agente copia a mais recente.
             </span>
           </div>
+          <LeituraHikCentralCampos agenteTipo={agenteTipo} eqForm={eqForm} setEqForm={setEqForm} />
           {agenteTipo === "MIKROTIK" && <SmbConfigSection eqForm={eqForm} setEqForm={setEqForm} />}
         </>
       )}
@@ -476,6 +477,56 @@ function PastaGravacoesCampo({ eqForm, setEqForm }: {
         Pasta com uma subpasta por câmera (nome igual ao da planilha), cada uma com Dados e Indices.
         Sem pasta nenhuma, o agente só testa se a câmera responde ao ping.
       </span>
+    </div>
+  );
+}
+
+// Leitura do HikCentral pela API do web client: o agente entra com este usuário e só consulta
+function LeituraHikCentralCampos({ agenteTipo, eqForm, setEqForm }: {
+  agenteTipo?: "WINDOWS" | "MIKROTIK";
+  eqForm: EqForm;
+  setEqForm: React.Dispatch<React.SetStateAction<EqForm>>;
+}) {
+  const ligada = !!eqForm.ler_api;
+  const ajuda = { fontSize: 12, color: "var(--text-muted)", marginTop: 4, display: "block" } as const;
+  return (
+    <div className="form-group" style={{
+      padding: "12px 14px", borderRadius: 8, background: "var(--surface-2)", border: "1px solid var(--border)",
+    }}>
+      <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
+        <input type="checkbox" checked={ligada} onChange={e => setEqForm(f => ({ ...f, ler_api: e.target.checked }))} />
+        Ler alarmes, saúde, backup e licença do HikCentral
+      </label>
+      <span style={ajuda}>
+        A cada 5 minutos o agente entra no HikCentral e só consulta, sem alterar nada. Crie lá um usuário próprio,
+        somente de leitura, em vez de usar o admin.
+      </span>
+      {ligada && (
+        <div style={{ marginTop: 12 }}>
+          <div className="form-group">
+            <label className="form-label">Endereço do HikCentral{agenteTipo === "MIKROTIK" ? " *" : " (opcional)"}</label>
+            <input className="form-input" type="text" autoComplete="off"
+              placeholder={agenteTipo === "MIKROTIK" ? "https://192.168.0.10" : "https://127.0.0.1 (este servidor)"}
+              value={eqForm.api_url || ""} onChange={e => setEqForm({ ...eqForm, api_url: e.target.value })} />
+            <span style={ajuda}>
+              O mesmo endereço do portal no navegador, com a porta se não for a 443. Depois de salvar, "Testar" confere o login.
+            </span>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12 }}>
+            <div className="form-group" style={{ margin: 0 }}>
+              <label className="form-label">Usuário do HikCentral *</label>
+              <input className="form-input" type="text" autoComplete="off"
+                value={eqForm.api_usuario || ""} onChange={e => setEqForm({ ...eqForm, api_usuario: e.target.value })} />
+            </div>
+            <div className="form-group" style={{ margin: 0 }}>
+              <label className="form-label">Senha do HikCentral *</label>
+              <input className="form-input" type="password" autoComplete="new-password"
+                placeholder={eqForm.api_senha_definida ? "•••••• (vazio mantém)" : ""}
+                value={eqForm.api_senha || ""} onChange={e => setEqForm({ ...eqForm, api_senha: e.target.value })} />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

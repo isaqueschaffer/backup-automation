@@ -137,10 +137,13 @@ def iniciar_coletas(conf):
     from src.application.presenca_cameras import INTERVALO_PRESENCA_S, coletar_presenca
     from src.application.status_alarmes_defense import INTERVALO_ALARMES_S, coletar_status_alarmes
     from src.application.status_antena import INTERVALO_ANTENA_S, coletar_status_antenas
+    from src.application.status_hikcentral import INTERVALO_HIKCENTRAL_S, coletar_status_hikcentral
     coletas = (
         ("presença de câmeras", 90, INTERVALO_PRESENCA_S, coletar_presenca, api.send_presenca_cameras, True),
         ("status das antenas", 90, INTERVALO_ANTENA_S, coletar_status_antenas, api.send_status_antenas, False),
         ("alarmes do DEFENSE", 150, INTERVALO_ALARMES_S, coletar_status_alarmes, api.send_status_alarmes, False),
+        ("leitura do HikCentral", 120, INTERVALO_HIKCENTRAL_S, coletar_status_hikcentral,
+         api.send_status_hikcentral, False),
     )
     for args in coletas:
         threading.Thread(target=ciclo_loop, args=(conf, *args), daemon=True).start()

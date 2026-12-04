@@ -448,6 +448,11 @@ def send_status_alarmes(conf: dict, equipamentos: list) -> bool:
                         "Erro ao enviar status dos alarmes")
 
 
+def send_status_hikcentral(conf: dict, equipamentos: list) -> bool:
+    return _enviar_json(conf, "/api/v1/agent/hikcentral/status", {"equipamentos": equipamentos}, 60,
+                        "Erro ao enviar a leitura do HikCentral")
+
+
 def send_resultado_comando_alarme(conf: dict, sucesso: bool, mensagem: str) -> bool:
     return _enviar_json(conf, "/api/v1/agent/defense/alarmes/comando-resultado",
                         {"sucesso": bool(sucesso), "mensagem": str(mensagem or "")[:500]}, 30,

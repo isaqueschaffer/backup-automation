@@ -52,6 +52,11 @@ export function emptyEqForm(overrides: Partial<EqForm> = {}): EqForm {
     ssh_chave: "",
     ssh_chave_definida: false,
     ssh_fingerprint: "",
+    ler_api: false,
+    api_url: "",
+    api_usuario: "",
+    api_senha: "",
+    api_senha_definida: false,
     agenda_propria: false,
     agenda: normalizarAgenda({ hora: 2, minuto: 0 }),
     ...overrides,
@@ -102,6 +107,11 @@ export function eqToForm(eq: NVR): EqForm {
     ssh_chave: "",
     ssh_chave_definida: !!cfg?.ssh_chave_definida,
     ssh_fingerprint: cfg?.ssh_fingerprint || "",
+    ler_api: !!cfg?.ler_api,
+    api_url: cfg?.api_url || "",
+    api_usuario: cfg?.api_usuario || "",
+    api_senha: "",
+    api_senha_definida: !!cfg?.api_senha_definida,
     agenda_propria: !!eq.agenda,
     agenda: normalizarAgenda(eq.agenda ?? { hora: 2, minuto: 0 }),
   };
@@ -143,6 +153,20 @@ function aplicarAcessoRemoto(cfg: EquipamentoConfig, eqForm: EqForm, agenteTipo?
   } else if (cfg.ssh_usuario && !cfg.smb_host) {
     return "Informe o IP da máquina deste equipamento para acessar a pasta.";
   }
+  return null;
+}
+
+// Leitura do HikCentral pela API do web client. Usuário e senha próprios (os do equipamento são os da pasta).
+function aplicarLeituraHikCentral(cfg: EquipamentoConfig, eqForm: EqForm, agenteTipo?: "WINDOWS" | "MIKROTIK", editando?: boolean): string | null {
+  cfg.ler_api = !!eqForm.ler_api;
+  cfg.api_url = (eqForm.api_url || "").trim();
+  cfg.api_usuario = (eqForm.api_usuario || "").trim();
+  // Senha só vai se digitada; em branco o servidor mantém a atual
+  if (eqForm.api_senha) cfg.api_senha = eqForm.api_senha;
+  if (!cfg.ler_api) return null;
+  if (agenteTipo === "MIKROTIK" && !cfg.api_url) return "Agente no MikroTik: informe o endereço do HikCentral (ex.: https://192.168.0.10).";
+  if (!cfg.api_usuario) return "Para ler o HikCentral, informe o usuário.";
+  if (!eqForm.api_senha && !(editando && eqForm.api_senha_definida)) return "Para ler o HikCentral, informe a senha.";
   return null;
 }
 
@@ -193,6 +217,8 @@ export function buildEqPayload(
     const cfgHik: EquipamentoConfig = { pasta_origem: eqForm.pasta_origem.trim() };
     const erroAcessoHik = aplicarAcessoRemoto(cfgHik, eqForm, agenteTipo, !!editingEqId);
     if (erroAcessoHik) return { error: erroAcessoHik };
+    const erroLeitura = aplicarLeituraHikCentral(cfgHik, eqForm, agenteTipo, !!editingEqId);
+    if (erroLeitura) return { error: erroLeitura };
     payload.config_extra = cfgHik;
   } else if (eqForm.tipo === "OLT") {
     if (!eqForm.fabricante_olt) return { error: "Selecione o sistema da OLT." };

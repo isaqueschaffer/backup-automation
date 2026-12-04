@@ -1,3 +1,4 @@
+import type { HikCentralDados } from "../../api/types";
 export type Periodo = "24h" | "7d" | "30d";
 export type Largura = number;
 export type Altura = number;
@@ -23,6 +24,7 @@ export type TipoWidget =
   | "antenas"
   | "status_olt"
   | "alarmes_defense"
+  | "status_hikcentral"
   | "visao_numeros"
   | "visao_sem_backup"
   | "visao_maquinas"
@@ -359,4 +361,12 @@ export interface DadosAlarmesDefense {
     }[];
     incendio: { nome: string; modelo: string | null }[];
   })[];
+}
+
+// Leitura do HikCentral. Sem leitura (`sem_status`) as chaves dos dados não vêm; no link público não vêm
+// backup, licença, versão nem IPs.
+export interface DadosHikCentral {
+  publico: boolean;
+  total: { equipamentos: number; alarmes: number; sem_confirmar: number; cameras: number; cameras_offline: number };
+  equipamentos: (AtualidadeStatus & Partial<HikCentralDados>)[];
 }

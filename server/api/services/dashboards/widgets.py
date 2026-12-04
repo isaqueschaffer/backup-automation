@@ -37,6 +37,7 @@ from .status_equipamentos import (  # noqa: F401  (reexportados)
     LIMIAR_OLT_FORA_PCT,
     LIMITE_ALARME_DADOS_MIN,
     LIMITE_ANTENA_DADOS_MIN,
+    LIMITE_HIKCENTRAL_DADOS_MIN,
     LIMITE_OLT_DADOS_MIN,
     LIMITE_ONUS_POR_OLT,
     LIMITE_SINAL_BOM_DBM,
@@ -46,6 +47,7 @@ from .status_equipamentos import (  # noqa: F401  (reexportados)
     alarme_publico,
     antena_publico,
     data_status,
+    hikcentral_publico,
     olt_publico,
 )
 from .telemetria import (  # noqa: F401  (reexportados)
@@ -688,6 +690,61 @@ def construir_alarmes_defense(ctx: ContextoDados, config: ConfigAlarmesDefense) 
     return {"mostra_armada": not ctx.publico, "total": total, "equipamentos": itens}
 
 
+# ─── HikCentral ─────────────────────────────────────────────────────────
+class ConfigHikCentral(BaseModel):
+    model_config = {"extra": "forbid"}
+    equipamentos: List[UUID] = Field(default_factory=list, max_length=200)
+    mostrar_alarmes: bool = True
+    mostrar_saude: bool = True
+    mostrar_disponibilidade: bool = True
+    mostrar_backup_licenca: bool = True  # nunca sai no link público
+
+
+def construir_status_hikcentral(ctx: ContextoDados, config: ConfigHikCentral) -> Dict[str, Any]:
+    ligadas = {"alarmes": config.mostrar_alarmes, "saude": config.mostrar_saude,
+               "disponibilidade": config.mostrar_disponibilidade, "backup": config.mostrar_backup_licenca}
+    total = {"equipamentos": 0, "alarmes": 0, "sem_confirmar": 0, "cameras": 0, "cameras_offline": 0}
+    itens = []
+    for m, e in equipamentos_do_tipo(ctx, "HIKCENTRAL", config.equipamentos):
+        # sem a leitura ligada o equipamento só faz backup: não há o que mostrar
+        if not (e.config_extra or {}).get("ler_api"):
+            continue
+        dados = hikcentral_publico(e.hikcentral_status, ctx.publico, ctx.agora)
+        atual = _atualidade(ctx, e.hikcentral_status, LIMITE_HIKCENTRAL_DADOS_MIN)
+        total["equipamentos"] += 1
+        if dados:
+            if not config.mostrar_alarmes:
+                dados["alarmes"] = None
+            if not config.mostrar_saude:
+                dados.update(gravadores=[], cameras=None, servidor=None, entradas_alarme=None)
+            if not config.mostrar_disponibilidade:
+                dados["disponibilidade"] = None
+            if not config.mostrar_backup_licenca:
+                for chave in ("backup", "licenca"):
+                    dados.pop(chave, None)
+            dados["problemas"] = [p for p in dados["problemas"] if ligadas.get(p["area"], True)]
+            if dados["alarmes"]:
+                total["alarmes"] += dados["alarmes"]["total"]
+                total["sem_confirmar"] += dados["alarmes"]["sem_confirmar"]
+            if dados["cameras"]:
+                total["cameras"] += dados["cameras"]["total"]
+                total["cameras_offline"] += dados["cameras"]["offline"]
+        niveis = [p["nivel"] for p in (dados or {}).get("problemas", [])]
+        if dados is None or atual["desatualizado"]:
+            niveis.append("atencao")
+        itens.append({
+            **(dados or {}),
+            "id": str(e.id),
+            "nome": e.name,
+            "maquina": m.name,
+            **atual,
+            "sem_status": dados is None,
+            "nivel": _pior(niveis),
+        })
+    itens.sort(key=lambda x: (ORDEM_NIVEL[x["nivel"]], x["nome"].lower()))
+    return {"publico": ctx.publico, "total": total, "equipamentos": itens}
+
+
 # ─── Registro dos tipos de widget ──────────────────────────────────────────
 # Tamanhos na grade do schema 3 (24 colunas, linhas de 31 px)
 registrar(TipoWidget(
@@ -808,6 +865,16 @@ registrar(TipoWidget(
     largura_padrao=12,
     altura_padrao=12,
     construir=construir_alarmes_defense,
+))
+
+registrar(TipoWidget(
+    tipo="status_hikcentral",
+    rotulo="HikCentral",
+    descricao="Alarmes, gravadores, câmeras, disponibilidade e (fora do link público) backup e licença do HikCentral",
+    config_model=ConfigHikCentral,
+    largura_padrao=12,
+    altura_padrao=16,
+    construir=construir_status_hikcentral,
 ))
 
 

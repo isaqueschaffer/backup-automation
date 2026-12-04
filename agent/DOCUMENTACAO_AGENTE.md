@@ -100,6 +100,7 @@ Todas são daemon e terminam no evento de parada do serviço.
 | Status na hora (IAs) | sob demanda (ping) | `status_cameras_tasks`: lê só online/offline das câmeras (sem gravação), até 4 equipamentos por vez, e responde a `/agent/cameras/leitura` (>= 1.1.79). |
 | Imagem da noite | 10 min (1ª após 120 s) | Só entre 19h30 e 4h: captura um quadro ao vivo por RTSP das câmeras Digifort/Defense, uma vez por noite e por câmera; repete as que falharam a cada 30 min. |
 | Status das OLTs | 5 min (1ª após 150 s) | Coleta ONUs, PONs, placas e sinal óptico e envia a `/agent/olt/status`. |
+| Leitura do HikCentral | 5 min (1ª após 120 s) | Só nos HIKCENTRAL com a leitura ligada (`config_extra.ler_api`): alarmes, saúde, gravadores, câmeras offline, disponibilidade, licença e backup próprio, enviados a `/agent/hikcentral/status` (>= 1.1.84). |
 | Vigia de backup | 1 min | Se um backup passa de **6 h**, reinicia o serviço à força (§5.4). |
 | Logs remotos | 20 s | Envia os logs acumulados ao servidor (§9). |
 | Agenda | 5 min | Relê `/agent/config`; se a agenda de algum equipamento mudou, o loop principal recalcula o próximo backup (1.1.75). |
@@ -165,7 +166,7 @@ arquivo (`BACKUP_ANTIGO`, `BACKUP_INCOMPLETO`, `BACKUP_INCONSISTENTE`, `BACKUP_N
 | `PABX` | `src/pabx/issabel.py` | Faz login no Issabel, dispara o backup completo e baixa o `.tar`. |
 | `MIKROTIK` | `src/mikrotik/routeros.py` | SSH (paramiko) e baixa o backup do RouterOS. |
 | `DEFENSE` | `src/vms/defense.py` | API do Defense (autenticação por assinatura) para exportar o backup do VMS. |
-| `HIKCENTRAL` | `src/backup/file_manager/parsers.py` (`HikCentralParser`) | Copia a pasta `VSM_V..._BACKUP_<data>_<n>` mais recente da pasta de origem (local, SMB ou SFTP). |
+| `HIKCENTRAL` | `src/backup/file_manager/parsers.py` (`HikCentralParser`) | Copia a pasta `VSM_V..._BACKUP_<data>_<n>` mais recente da pasta de origem (local, SMB ou SFTP). A leitura periódica pela API é à parte (ver "HikCentral: leitura pelo web client"). |
 | outros | | Retornam `TIPO_NAO_SUPORTADO`. |
 
 O fabricante da OLT é lido de `fabricante`, depois de `config_extra`; na falta, é deduzido do nome do equipamento.
@@ -221,6 +222,15 @@ A porta 8181 precisa estar liberada no firewall da máquina para o Defense envia
 - **VSOL**: HTTP/HTTPS. Faz login em `/action/login.html`, mantém a sessão e baixa a configuração.
 - **Huawei**: o backup ativo pede à OLT que envie o arquivo por FTP ao agente (descobre o IP local com rota para a
   OLT), por isso a regra de firewall da porta 21. O status é coletado por SSH.
+
+## HikCentral: leitura pelo web client (>= 1.1.84)
+
+`src/vms/hikcentral_api.py` usa a API interna do portal (`/ISAPI/Bumblebee/...`), com o usuário cadastrado em
+`config_extra.api_usuario`/`api_senha` (recomendado: somente leitura) no endereço `api_url` (padrão `https://127.0.0.1`).
+A senha vai cifrada com a chave RSA que o HikCentral entrega no início do login. Fora o login e o logout, toda chamada é
+consulta (`MT=GET`); a lista de dispositivos com as senhas dos gravadores não é pedida. A sessão é reaproveitada entre as
+coletas. Login recusado não é repetido por 6 h (o HikCentral bloqueia o usuário após várias tentativas); "Testar conexão"
+sempre tenta. Cada bloco é lido à parte: o que falhar vira um aviso e o resto é enviado.
 
 ## 8. Atualização automática (OTA)
 
@@ -304,6 +314,7 @@ Todos sob `/api/v1/agent/`:
 | POST | `cameras/status` | Presença das câmeras. |
 | POST | `nvr-cameras/night-image` | Imagem da noite. |
 | POST | `olt/status` | Status das OLTs. |
+| POST | `hikcentral/status` | Leitura do HikCentral. |
 | POST | `logs` | Logs remotos. |
 
 ## 14. Problemas comuns

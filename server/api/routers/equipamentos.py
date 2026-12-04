@@ -33,9 +33,10 @@ from services.antenas import normalizar_config as normalizar_config_antena
 from services.camera_offline import segundos_offline
 from services.contas import maquina_bloqueada
 from services.crypto_service import encrypt
-from services.segredos_config import proteger_segredos, validar_acesso_remoto
+from services.segredos_config import proteger_segredos, validar_acesso_remoto, validar_leitura_hikcentral
 from services.escopo import obter_maquina
 from services.licenca_unm import licenca_da_config
+from services.dashboards.status_equipamentos import hikcentral_publico
 from services.galeria_vms import (
     cameras_do_relatorio_sem_par,
     credenciais_dos_gravadores,
@@ -151,6 +152,12 @@ def list_equipamentos(
     return q.all()
 
 
+def _conferir_leitura_hikcentral(config) -> None:
+    erro = validar_leitura_hikcentral(config)
+    if erro:
+        raise HTTPException(status_code=400, detail=erro)
+
+
 @router.post(
     "",
     response_model=NVRResponse,
@@ -173,6 +180,10 @@ def create_equipamento(
     if tipo == "ANTENA":
         config_extra = _config_antena(config_extra)
 
+    config_protegida = proteger_segredos(config_extra)
+    if tipo == "HIKCENTRAL":
+        _conferir_leitura_hikcentral(config_protegida)
+
     equipamento = NVR(
         machine_id=machine_id,
         tipo=tipo,
@@ -180,7 +191,7 @@ def create_equipamento(
         ip=body.ip,
         username=body.username,
         password=encrypt(body.password),
-        config_extra=proteger_segredos(config_extra),
+        config_extra=config_protegida,
         active=body.active,
         agenda=_agenda_do_corpo(body.agenda),
     )
@@ -225,6 +236,10 @@ def update_equipamento(
             if (body.tipo or eq.tipo or "").upper() == "ANTENA":
                 value = _config_antena(value)
             eq.config_extra = proteger_segredos(value, eq.config_extra)
+            if (body.tipo or eq.tipo or "").upper() == "HIKCENTRAL":
+                _conferir_leitura_hikcentral(eq.config_extra)
+                if not (eq.config_extra or {}).get("ler_api"):
+                    eq.hikcentral_status = None
         elif field == "tipo" and value:
             eq.tipo = _tipo_valido(value)
         else:
@@ -666,6 +681,26 @@ def get_olt_status(
     _, nvr = _obter_equipamento(db, ctx, machine_id, id)
     status_olt = nvr.olt_status or {"atualizado_em": None, "olts": []}
     return {**status_olt, "licenca": licenca_da_config(nvr.config_extra)}
+
+
+# ─── HikCentral ─────────────────────────────────────────────────────────────
+
+@router.get("/{id}/hikcentral")
+def get_hikcentral_status(
+    machine_id: UUID,
+    id: UUID,
+    db: Session = Depends(get_db),
+    ctx: Contexto = Depends(get_contexto),
+):
+    """Última leitura do HikCentral (alarmes, backup próprio, saúde, licença, gravadores), com os problemas já
+    classificados. `status` null enquanto o agente não enviou ou com a leitura desligada."""
+    _, nvr = _obter_equipamento(db, ctx, machine_id, id)
+    agora = datetime.utcnow()
+    return {
+        "ler_api": bool((nvr.config_extra or {}).get("ler_api")),
+        "atualizado_em": (nvr.hikcentral_status or {}).get("atualizado_em"),
+        "status": hikcentral_publico(nvr.hikcentral_status, publico=False, agora=agora),
+    }
 
 
 # ─── Alarmes (DEFENSE) ──────────────────────────────────────────────────────

@@ -469,9 +469,30 @@ def _testar_digifort(t: _Teste, eq: dict, cfg: dict) -> str:
 
 
 def _testar_hikcentral(t: _Teste, eq: dict, cfg: dict) -> str:
-    t.planejar(("pasta", "Pasta de origem dos backups do HikCentral"))
+    from src.vms import hikcentral_api
+
+    ler_api = hikcentral_api.leitura_ativa(eq)
+    etapas = [("pasta", "Pasta de origem dos backups do HikCentral")]
+    if ler_api:
+        etapas.append(("api", "Login e leitura do HikCentral"))
+    t.planejar(*etapas)
     _pasta(t, "pasta", cfg.get("pasta_origem") or "", eq, cfg)
-    return "Pasta de origem dos backups do HikCentral acessível."
+    if not ler_api:
+        return "Pasta de origem dos backups do HikCentral acessível."
+    t.iniciar("api")
+    try:
+        # sessão nova e encerrada em seguida: o teste ignora a espera do ciclo depois de uma senha recusada
+        cliente = hikcentral_api.abrir(*hikcentral_api.acesso_do_cadastro({**eq, "config_extra": cfg}),
+                                       reaproveitar=False)
+        try:
+            gravadores = hikcentral_api.ler_gravadores(cliente)
+        finally:
+            cliente.sair()
+    except hikcentral_api.ErroHikCentral as e:
+        t.erro("api", t._sem_senha(str(e)))
+        raise _Falha(t._sem_senha(f"Pasta acessível, mas a leitura do HikCentral falhou: {e}"))
+    t.ok("api", f"{len(gravadores)} gravador(es)")
+    return f"Pasta de backup acessível e HikCentral lido: {len(gravadores)} gravador(es)."
 
 
 def _testar_generico(t: _Teste, eq: dict, cfg: dict) -> str:

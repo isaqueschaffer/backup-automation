@@ -242,6 +242,8 @@ _MIGRACOES_COLUNAS = [
     ("notificacoes", "referencia", "ALTER TABLE notificacoes ADD COLUMN referencia VARCHAR(120);"),
     # Equipamento ANTENA: status das antenas lido pelo MikroTik (enviado pelo agente)
     ("nvrs", "antena_status", "ALTER TABLE nvrs ADD COLUMN antena_status JSON;"),
+    # Leitura do HikCentral pela API do web client (04/12/2026)
+    ("nvrs", "hikcentral_status", "ALTER TABLE nvrs ADD COLUMN hikcentral_status JSON;"),
     # Notificação de ONUs offline e sinal óptico crítico (OLT): avisos ligados e estado dos alertas
     ("nvrs", "olt_notificar", "ALTER TABLE nvrs ADD COLUMN olt_notificar JSON;"),
     ("nvrs", "olt_alertas", "ALTER TABLE nvrs ADD COLUMN olt_alertas JSON;"),

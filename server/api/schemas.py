@@ -519,6 +519,26 @@ class StatusAlarmeReport(BaseModel):
     equipamentos: List[EquipamentoStatusAlarme] = Field(default_factory=list, max_length=50)
 
 
+class EquipamentoStatusHikCentral(BaseModel):
+    """Leitura do HikCentral (agente >= 1.1.84). Cada bloco pode faltar (usuário sem permissão de ver aquilo)."""
+    nome: str
+    erro: Optional[str] = Field(default=None, max_length=1000)
+    versao: Optional[str] = Field(default=None, max_length=60)
+    servidor: Optional[Dict[str, Any]] = None
+    backup: Optional[Dict[str, Any]] = None
+    licenca: Optional[Dict[str, Any]] = None
+    cameras: Optional[Dict[str, Any]] = None
+    gravadores: Optional[List[Dict[str, Any]]] = Field(default=None, max_length=100)
+    entradas_alarme: Optional[Dict[str, Any]] = None
+    disponibilidade: Optional[Dict[str, Any]] = None
+    alarmes: Optional[Dict[str, Any]] = None
+    avisos: List[str] = Field(default_factory=list, max_length=30)
+
+
+class StatusHikCentralReport(BaseModel):
+    equipamentos: List[EquipamentoStatusHikCentral] = Field(default_factory=list, max_length=20)
+
+
 class ComandoAlarmeRequest(BaseModel):
     central_id: str = Field(min_length=1, max_length=64)
     acao: Literal["ARMAR", "DESARMAR"]

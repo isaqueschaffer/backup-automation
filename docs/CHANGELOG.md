@@ -9,6 +9,15 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-04] — Agente 1.1.84: leitura do HikCentral (alarmes, saúde, licença, backup próprio, gravadores e câmeras)
+
+- **Pedido do usuário**: explorar o que dá para acrescentar no HikCentral (até aqui só havia o backup pela pasta) e implementar. Escolhas dele: as quatro frentes (alarmes e eventos, backup do HikCentral, saúde e licença, gravadores e câmeras), no painel e no Dashboard por Cliente; no link público só alarmes e saúde; agente com um usuário somente leitura.
+- **Agente**: `src/vms/hikcentral_api.py` entra no web client (API interna `ISAPI/Bumblebee`, senha cifrada em RSA, só consultas: além de login/logout, toda chamada é `MT=GET`) e `src/application/status_hikcentral.py` envia a leitura a cada 5 min (Windows e Mikrotik). A sessão é reaproveitada; login recusado não é repetido por 6 h, para não bloquear o usuário. Cada bloco é lido à parte: a falha de um vira aviso. A rota que lista os dispositivos com as senhas dos gravadores não é consultada. "Testar conexão" ganhou a etapa do login.
+- **Servidor**: opção `config_extra.ler_api` com `api_url`, `api_usuario` e `api_senha` (cifrada); coluna `nvrs.hikcentral_status`; `POST /api/v1/agent/hikcentral/status` e `GET /api/v1/machines/{id}/equipamentos/{nvr_id}/hikcentral`; os problemas são classificados em `hikcentral_publico` (disco anômalo, gravador offline, hora fora de sincronia, alarmes sem confirmar em 24 h, integridade da gravação abaixo de 99%, backup mensal/atrasado/com falha, licença quase cheia ou vencendo). Entra também nas consultas das IAs (MCP).
+- **Painel**: seção de leitura no cadastro do equipamento, botão "Situação" no card e widget **HikCentral** no Dashboard por Cliente. No link público não saem IPs (nem os que vêm dentro de nomes), backup, licença, versão nem textos de erro.
+- **O que falta no cliente**: criar no HikCentral um usuário somente leitura e ligar a leitura no equipamento. O endereço padrão no servidor é `https://127.0.0.1`; se o portal usar outra porta, informar e conferir com "Testar".
+- **Testes**: API 309 (2 pulados) e agente 490 (1 pulado) OK; `npm run build` OK; leitura real conferida no HikCentral V2.6 do cliente; telas e link público conferidos no Edge headless no ambiente local.
+
 ### [2026-12-04] — Painel: "Saúde do servidor" e "Câmeras e gravação" crescem e encolhem com a caixa
 
 - **Pedido do usuário**: esses dois componentes do dashboard não aumentavam nem diminuíam ao redimensionar.

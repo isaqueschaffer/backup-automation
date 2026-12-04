@@ -9,10 +9,11 @@ from typing import Any, Optional
 
 from services.crypto_service import decrypt, encrypt
 
-SEGREDOS = ("telnet_senha", "telnet_enable", "nomes_db_senha", "smb_senha", "smb_password", "ssh_senha", "ssh_chave")
+SEGREDOS = ("telnet_senha", "telnet_enable", "nomes_db_senha", "smb_senha", "smb_password", "ssh_senha", "ssh_chave", "api_senha")
 
 
 ACESSOS_REMOTOS = ("sftp", "smb")
+_ENDERECO_API = re.compile(r"^(https?://)?[A-Za-z0-9._-]+(:\d{1,5})?(/[^\s]*)?$")
 _FINGERPRINT = re.compile(r"^(SHA256:)?[A-Za-z0-9+/]{43}=?$")
 
 
@@ -42,6 +43,19 @@ def validar_acesso_remoto(config: Optional[dict]) -> Optional[str]:
                 raise ValueError
         except (TypeError, ValueError):
             return "Porta SSH inválida."
+    return None
+
+
+def validar_leitura_hikcentral(config: Optional[dict]) -> Optional[str]:
+    """HIKCENTRAL com a leitura ligada (`ler_api`) precisa de usuário e senha do web client; `api_url` (opcional,
+    padrão https://127.0.0.1 no agente) é um endereço http(s). Recebe a config já protegida (senha em `api_senha_enc`)."""
+    if not isinstance(config, dict) or not config.get("ler_api"):
+        return None
+    if not str(config.get("api_usuario") or "").strip() or not config.get("api_senha_enc"):
+        return "Para ler o HikCentral, informe o usuário e a senha."
+    url = str(config.get("api_url") or "").strip()
+    if url and not _ENDERECO_API.match(url):
+        return "Endereço do HikCentral inválido (ex.: https://127.0.0.1 ou https://192.168.0.10:443)."
     return None
 
 

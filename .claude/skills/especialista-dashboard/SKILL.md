@@ -30,6 +30,7 @@ Mapa de cobertura em 13/11/2026 (atualize esta tabela quando criar um widget):
 | OLT (UNM2000, VSOL, Huawei) | `olt_status` (OLTs/ONUs, a cada 5 min; leitor em `routers/equipamentos.py` `get_olt_status`) | `status_olt` (totais, roscas de situação e de qualidade do sinal, ONUs com problema, lista de todas as ONUs com posição/nome/sinal, PONs com problema, licença; nome da ONU aparece no link público por escolha do usuário em 27/11/2026) |
 | DEFENSE (centrais Intelbras) | `last_alarm_status` (`alarmes`, `incendio`, a cada 5 min) | `alarmes_defense` (disparo, desconexão, partições; armada/desarmada fora do link público) |
 | ANTENA (Wi-Fi via MikroTik) | `antena_status` (`antenas` com ONLINE/OFFLINE/SEM_REGISTRO/ERRO, quando caiu, visto online; `services/antenas.py`, a cada 3 min) | `antenas` + cartão no `resumo` |
+| HIKCENTRAL | `hikcentral_status` (com `config_extra.ler_api`, a cada 5 min: alarmes, gravadores, câmeras offline, entradas de alarme, servidor, disponibilidade, licença e backup próprio) | `status_hikcentral` (no link público só alarmes e saúde, por escolha do usuário em 04/12/2026: sem IPs, backup, licença nem versão) |
 | MIKROTIK, PABX, ONU | apenas resultado do backup (`Backup.nvr_results`) | `equipamentos` |
 | Máquina (servidor do agente) | `Machine` telemetria (CPU/RAM/disco/rede; SMART dos discos físicos em `discos_fisicos`, agente >= 1.1.76) | `saude_servidor`, `resumo` |
 

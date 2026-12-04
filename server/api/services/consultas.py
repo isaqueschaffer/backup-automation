@@ -21,6 +21,7 @@ from services import hardware
 from services.camera_offline import formatar_offline_ha, segundos_offline
 from services.dashboards.widgets import (
     alarme_publico,
+    hikcentral_publico,
     antena_publico,
     equipamento_tem_problema,
     olt_publico,
@@ -34,7 +35,8 @@ TIPOS_INFO: Dict[str, str] = {
     "NVR": "Gravador de câmeras (NVR/DVR). Sempre tem câmeras.",
     "DIGIFORT": "Software de monitoramento e gravação de câmeras (VMS Digifort). Sempre tem câmeras.",
     "DEFENSE": "Intelbras Defense IA: VMS de câmeras e/ou centrais de alarme. Pode ter câmeras ou não.",
-    "HIKCENTRAL": "Hikvision HikCentral: VMS de câmeras (backup da configuração do servidor). Pode ter câmeras.",
+    "HIKCENTRAL": "Hikvision HikCentral: VMS de câmeras (backup da configuração do servidor e, com a leitura ligada, "
+                  "alarmes, saúde, gravadores e licença em 'hikcentral'). Pode ter câmeras.",
     "MIXED": "Equipamento misto (legado). Pode ter câmeras.",
     "CAMERA": "Câmera avulsa. O status dela vem do gravador/VMS da mesma máquina, que já a conta.",
     "OLT": "OLT de fibra óptica (rede GPON): status das ONUs dos clientes.",
@@ -341,6 +343,18 @@ def resumo_equipamento(e: NVR, agora: datetime) -> Tuple[Dict[str, Any], List[st
                 problemas.append(f"{dados['totais']['disparos']} partição(ões) de alarme disparada(s)")
             if dados["totais"]["desconectadas"]:
                 problemas.append(f"{dados['totais']['desconectadas']} central(is) de alarme desconectada(s)")
+
+    if tipo == "HIKCENTRAL":
+        dados = hikcentral_publico(e.hikcentral_status, publico=False, agora=agora)
+        if dados:
+            alarmes = dados.get("alarmes") or {}
+            item["hikcentral"] = {
+                "cameras": {k: v for k, v in (dados.get("cameras") or {}).items() if k != "lista_offline"} or None,
+                "alarmes": {k: alarmes.get(k) for k in ("dias", "total", "sem_confirmar", "por_nome")} or None,
+                "backup_do_hikcentral": dados.get("backup"), "licenca": dados.get("licenca"),
+                "gravadores": dados.get("gravadores"),
+            }
+            problemas.extend(p["texto"] for p in dados["problemas"])
 
     tele = telemetria_equipamento_publica(e.last_telemetry_status)
     if tele and equipamento_tem_problema(tele):

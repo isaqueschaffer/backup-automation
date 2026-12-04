@@ -649,6 +649,13 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
         self._ciclo_loop(conf, 150, INTERVALO_ALARMES_S, coletar_status_alarmes, send_status_alarmes,
                          "Falha no ciclo de alarmes do DEFENSE")
 
+    def _hikcentral_loop(self, conf: dict):
+        """Leitura do HikCentral (alarmes, backup próprio, saúde, gravadores) nos equipamentos com ela ligada."""
+        from src.application.api_client import send_status_hikcentral
+        from src.application.status_hikcentral import INTERVALO_HIKCENTRAL_S, coletar_status_hikcentral
+        self._ciclo_loop(conf, 120, INTERVALO_HIKCENTRAL_S, coletar_status_hikcentral, send_status_hikcentral,
+                         "Falha no ciclo de leitura do HikCentral")
+
     def _logs_loop(self, conf: dict):
         """Envia periodicamente os logs acumulados do agente ao servidor."""
         from src.application import log_remoto
@@ -791,6 +798,7 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
             threading.Thread(target=self._olt_loop, args=(conf,), daemon=True).start()
             threading.Thread(target=self._alarmes_loop, args=(conf,), daemon=True).start()
             threading.Thread(target=self._antena_loop, args=(conf,), daemon=True).start()
+            threading.Thread(target=self._hikcentral_loop, args=(conf,), daemon=True).start()
             threading.Thread(target=self._vigia_backup_loop, daemon=True).start()
             threading.Thread(target=self._logs_loop, args=(conf,), daemon=True).start()
             threading.Thread(target=self._agenda_loop, args=(conf,), daemon=True).start()

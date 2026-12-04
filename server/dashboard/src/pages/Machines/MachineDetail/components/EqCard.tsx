@@ -1,4 +1,4 @@
-import { Activity, Cable, CalendarClock, CloudLightning, Edit2, FolderOpen, Image, Pause, PlugZap, RadioTower, RefreshCw, Siren, Trash2, Video } from "lucide-react";
+import { Activity, Cable, CalendarClock, CloudLightning, Edit2, FolderOpen, Image, MonitorCheck, Pause, PlugZap, RadioTower, RefreshCw, Siren, Trash2, Video } from "lucide-react";
 import MenuAcoes from "../../../../components/MenuAcoes";
 import { NVR } from "../../../../api/types";
 import { fmtDate } from "../../../../utils/date";
@@ -45,7 +45,7 @@ Testado em ${fmtDate(st.testado_em)}`.trim()
   );
 }
 
-export default function EqCard({ eq, agendaMaquina, somenteLeitura, podeTestar = !somenteLeitura, onDelete, onViewRecording, onViewCameras, onViewTelemetry, onViewOlt, onTestConexao, onViewAlarmes, onViewAntenas, onEdit, onToggleActive, onBackupAgora }: {
+export default function EqCard({ eq, agendaMaquina, somenteLeitura, podeTestar = !somenteLeitura, onDelete, onViewRecording, onViewCameras, onViewTelemetry, onViewOlt, onTestConexao, onViewAlarmes, onViewAntenas, onViewHikCentral, onEdit, onToggleActive, onBackupAgora }: {
   eq: NVR;
   // Agenda que o equipamento herda quando não tem a própria (a da máquina ou a do Cliente)
   agendaMaquina?: AgendaBackup;
@@ -59,6 +59,7 @@ export default function EqCard({ eq, agendaMaquina, somenteLeitura, podeTestar =
   onTestConexao?: () => void;
   onViewAlarmes?: () => void;
   onViewAntenas?: () => void;
+  onViewHikCentral?: () => void;
   onEdit: () => void;
   onToggleActive: () => void;
   // "Fazer backup só deste": fora da agenda, no próximo contato do agente
@@ -154,6 +155,12 @@ export default function EqCard({ eq, agendaMaquina, somenteLeitura, podeTestar =
           <button className="btn btn-secondary btn-sm" onClick={onViewAlarmes}
             style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <Siren size={13} /> Alarmes
+          </button>
+        )}
+        {eq.tipo === "HIKCENTRAL" && eq.config_extra?.ler_api && onViewHikCentral && (
+          <button className="btn btn-secondary btn-sm" onClick={onViewHikCentral} title="Alarmes, saúde, backup e licença lidos do HikCentral"
+            style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <MonitorCheck size={13} /> Situação
           </button>
         )}
         {podeTestar && onTestConexao && (

@@ -32,6 +32,7 @@ from schemas import (
     PingRequest,
     PresencaCamerasReport,
     StatusAlarmeReport,
+    StatusHikCentralReport,
     StatusAntenaReport,
     StatusOltReport,
     RTSPTestResponse,
@@ -772,6 +773,29 @@ def receive_alarmes_status(
             verificar_alarmes_equipamento(db, nvr, agora)
         except Exception:
             logger.exception("Falha ao verificar as notificações de alarme de '%s'", nvr.name)
+        atualizados += 1
+    db.commit()
+    return {"status": "ok", "atualizados": atualizados}
+
+
+@router.post("/hikcentral/status")
+def receive_hikcentral_status(
+    body: StatusHikCentralReport,
+    machine: Machine = Depends(get_current_machine),
+    db: Session = Depends(get_db),
+):
+    """Leitura periódica do HikCentral (API do web client) nos equipamentos HIKCENTRAL com a opção ligada."""
+    _recusar_se_bloqueada(machine)
+
+    atualizados = 0
+    agora = datetime.utcnow()  # naive em UTC (REGRA-001)
+    for item in body.equipamentos:
+        nvr = _equipamento_ativo_por_nome(db, machine, item.nome)
+        # leitura desligada no cadastro: um envio do ciclo anterior não ressuscita o status apagado
+        if not nvr or (nvr.tipo or "").upper() != "HIKCENTRAL" or not (nvr.config_extra or {}).get("ler_api"):
+            continue
+        dados = item.model_dump(exclude={"nome"})
+        nvr.hikcentral_status = {"atualizado_em": agora.strftime("%Y-%m-%dT%H:%M:%S"), **dados}
         atualizados += 1
     db.commit()
     return {"status": "ok", "atualizados": atualizados}

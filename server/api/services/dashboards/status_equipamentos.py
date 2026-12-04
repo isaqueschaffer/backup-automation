@@ -1,9 +1,10 @@
-"""Status periódicos de ANTENA, OLT e DEFENSE (alarmes), filtrados para o dashboard e para as consultas das IAs.
+"""Status periódicos de ANTENA, OLT, DEFENSE (alarmes) e HIKCENTRAL, filtrados para o dashboard e para as consultas das IAs.
 
 Esses equipamentos guardam só o último status enviado pelo agente, numa coluna JSON. Cada função `*_publico` é a
 lista branca do que pode sair para o cliente (vale o link público): nada de IP, MAC, serial, texto de erro ou
 `config_extra`. O `nivel` de cada item ("critico" | "atencao" | "ok" | "neutro") define a cor no front.
 """
+import re
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
@@ -248,3 +249,197 @@ def alarme_publico(raw: Any, publico: bool) -> Optional[Dict[str, Any]]:
     if publico:
         totais.pop("armadas")
     return {"falha_leitura": bool(raw.get("erro")), "totais": totais, "centrais": centrais, "incendio": incendio}
+
+
+# ─── HikCentral (HIKCENTRAL com leitura pela API do web client) ─────────
+LIMITE_HIKCENTRAL_DADOS_MIN = 20      # o agente envia a cada 5 min
+LIMIAR_ALARME_RECENTE_H = 24
+LIMIAR_CANAIS_LIVRES = 5
+LIMIAR_SUPORTE_DIAS = 60
+LIMIAR_GRAVACAO_PCT = 99
+# backup mais velho que isto, conforme a frequência agendada no HikCentral, deixou de rodar
+PRAZO_BACKUP_DIAS = {"diario": 2, "semanal": 9, "mensal": 33}
+_IP = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
+
+
+def _opcional(v: Any) -> Optional[int]:
+    n = numero(v)
+    return int(n) if n is not None else None
+
+
+def _logico(v: Any) -> Optional[bool]:
+    return v if isinstance(v, bool) else None
+
+
+def _lista(v: Any, limite: int) -> List[Dict[str, Any]]:
+    return [x for x in v if isinstance(x, dict)][:limite] if isinstance(v, list) else []
+
+
+def hikcentral_publico(raw: Any, publico: bool, agora: datetime) -> Optional[Dict[str, Any]]:
+    """Leitura do HikCentral com os problemas classificados. No link público saem só alarmes e saúde: sem backup,
+    licença, versão, textos de erro, IPs (nem os que vêm dentro de nomes, como "D1_192.168.0.5")."""
+    if not isinstance(raw, dict):
+        return None
+
+    def nome(v: Any, limite: int = 120) -> Optional[str]:
+        texto = _texto(v, limite)
+        return _IP.sub("•", texto) if texto and publico else texto
+
+    problemas: List[Dict[str, str]] = []
+
+    def problema(nivel: str, area: str, texto: str) -> None:
+        problemas.append({"nivel": nivel, "area": area, "texto": texto})
+
+    erro = _texto(raw.get("erro"), 500)
+    saida: Dict[str, Any] = {"falha_leitura": bool(erro)}
+    if erro:
+        problema("atencao", "leitura", "Não foi possível ler o HikCentral")
+
+    gravadores = []
+    for g in _lista(raw.get("gravadores"), 100):
+        online = bool(g.get("online"))
+        anomalos = [n for n in (_opcional(x) for x in (g.get("discos_anomalos") or [])[:64]) if n is not None]
+        discos_ok, hora_ok = _logico(g.get("discos_ok")), _logico(g.get("hora_ok"))
+        rotulo = nome(g.get("nome")) or "Gravador"
+        item = {
+            "nome": rotulo, "online": online, "hora_ok": hora_ok, "discos_ok": discos_ok,
+            "discos_total": _opcional(g.get("discos_total")), "discos_anomalos": anomalos,
+            "uso_disco": _opcional(g.get("uso_disco")),
+            "nivel": "critico" if not online or discos_ok is False or anomalos
+                     else "atencao" if hora_ok is False else "ok",
+        }
+        if not publico:
+            item["ip"] = _texto(g.get("ip"), 60)
+        gravadores.append(item)
+        if not online:
+            problema("critico", "saude", f"Gravador {rotulo} offline")
+        if anomalos:
+            problema("critico", "saude", f"{rotulo}: disco anômalo na posição {', '.join(map(str, anomalos[:12]))}")
+        elif discos_ok is False:
+            problema("critico", "saude", f"{rotulo}: exceção de disco")
+        if hora_ok is False:
+            problema("atencao", "saude", f"{rotulo}: sincronização de hora com exceção")
+    gravadores.sort(key=lambda x: (ORDEM_NIVEL[x["nivel"]], x["nome"].lower()))
+    saida["gravadores"] = gravadores
+
+    cameras = raw.get("cameras")
+    if isinstance(cameras, dict):
+        offline = _inteiro(cameras.get("offline"))
+        saida["cameras"] = {
+            "total": _inteiro(cameras.get("total")), "offline": offline,
+            "lista_offline": [{"nome": nome(c.get("nome")) or "Câmera", "gravador": nome(c.get("gravador"))}
+                              for c in _lista(cameras.get("lista_offline"), 100)],
+        }
+        if offline:
+            problema("atencao", "saude", f"{offline} câmera(s) offline")
+    else:
+        saida["cameras"] = None
+
+    entradas = raw.get("entradas_alarme")
+    if isinstance(entradas, dict):
+        ruins = _inteiro(entradas.get("total_excecao"))
+        saida["entradas_alarme"] = {"total": _inteiro(entradas.get("total")), "total_excecao": ruins}
+        if not publico:
+            saida["entradas_alarme"]["com_excecao"] = [
+                {"nome": nome(c.get("nome")) or "Entrada", "gravador": nome(c.get("gravador"))}
+                for c in _lista(entradas.get("com_excecao"), 100)]
+        if ruins:
+            problema("atencao", "saude", f"{ruins} entrada(s) de alarme com exceção")
+    else:
+        saida["entradas_alarme"] = None
+
+    alarmes = raw.get("alarmes")
+    if isinstance(alarmes, dict):
+        recentes, ultimas_24h = [], 0
+        for a in _lista(alarmes.get("recentes"), 40):
+            inicio = data_status(a.get("inicio_em"))
+            confirmado = bool(a.get("confirmado"))
+            idade = segundos_desde(agora, inicio)
+            ultimas_24h += bool(not confirmado and idade is not None and idade <= LIMIAR_ALARME_RECENTE_H * 3600)
+            recentes.append({"nome": nome(a.get("nome")) or "Alarme", "tipo": nome(a.get("tipo"), 80),
+                             "gravador": nome(a.get("gravador")), "inicio_em": iso(inicio), "confirmado": confirmado})
+        saida["alarmes"] = {
+            "dias": _inteiro(alarmes.get("dias")), "total": _inteiro(alarmes.get("total")),
+            "sem_confirmar": _inteiro(alarmes.get("sem_confirmar")), "sem_confirmar_24h": ultimas_24h,
+            "limitado": bool(alarmes.get("limitado")),
+            "por_nome": [{"nome": nome(a.get("nome")) or "Alarme", "total": _inteiro(a.get("total")),
+                          "sem_confirmar": _inteiro(a.get("sem_confirmar")),
+                          "ultimo_em": iso(data_status(a.get("ultimo_em")))}
+                         for a in _lista(alarmes.get("por_nome"), 30)],
+            "recentes": recentes,
+        }
+        if ultimas_24h:
+            problema("atencao", "alarmes", f"{ultimas_24h} alarme(s) sem confirmação nas últimas 24 h")
+    else:
+        saida["alarmes"] = None
+
+    servidor = raw.get("servidor")
+    saida["servidor"] = ({k: _opcional(servidor.get(k)) for k in ("cpu", "memoria", "disco")}
+                         if isinstance(servidor, dict) else None)
+
+    disponibilidade = raw.get("disponibilidade")
+    if isinstance(disponibilidade, dict):
+        dias = [{"dia": _texto(d.get("dia"), 10), "taxa": numero(d.get("taxa"))}
+                for d in _lista(disponibilidade.get("gravacao"), 31)]
+        saida["disponibilidade"] = {
+            "dias": _inteiro(disponibilidade.get("dias")),
+            "cameras": [{"nome": nome(c.get("nome")) or "Câmera", "gravador": nome(c.get("gravador")),
+                         "segundos_offline": _inteiro(c.get("segundos_offline")), "quedas": _inteiro(c.get("quedas"))}
+                        for c in _lista(disponibilidade.get("cameras"), 20)],
+            "gravacao": dias,
+        }
+        if dias and dias[-1]["taxa"] is not None and dias[-1]["taxa"] < LIMIAR_GRAVACAO_PCT:
+            problema("atencao", "disponibilidade", f"Integridade da gravação em {dias[-1]['taxa']:.0f}% no último dia fechado")
+    else:
+        saida["disponibilidade"] = None
+
+    if not publico:
+        saida["erro"] = erro
+        saida["versao"] = _texto(raw.get("versao"), 40)
+        saida["avisos"] = [a for a in (_texto(x, 300) for x in (raw.get("avisos") or [])[:20]) if a]
+        saida["backup"] = _hik_backup(raw.get("backup"), agora, problema)
+        saida["licenca"] = _hik_licenca(raw.get("licenca"), agora, problema)
+
+    problemas.sort(key=lambda p: ORDEM_NIVEL[p["nivel"]])
+    saida["problemas"] = problemas
+    saida["nivel"] = problemas[0]["nivel"] if problemas else "ok"
+    return saida
+
+
+def _hik_backup(raw: Any, agora: datetime, problema) -> Optional[Dict[str, Any]]:
+    if not isinstance(raw, dict):
+        return None
+    frequencia = raw.get("frequencia") if raw.get("frequencia") in PRAZO_BACKUP_DIAS else None
+    ultimo = data_status(raw.get("ultimo_em"))
+    falhou = _logico(raw.get("falhou"))
+    idade = segundos_desde(agora, ultimo)
+    if falhou:
+        problema("critico", "backup", "O último backup do próprio HikCentral falhou")
+    if frequencia and (idade is None or idade > PRAZO_BACKUP_DIAS[frequencia] * 86400):
+        problema("atencao", "backup", "O backup do HikCentral está atrasado em relação à agenda dele")
+    if frequencia == "mensal":
+        problema("atencao", "backup", "O backup do HikCentral é mensal: só há cópia nova uma vez por mês")
+    return {"frequencia": frequencia, "hora": _texto(raw.get("hora"), 8), "dia": _opcional(raw.get("dia")),
+            "mantidos": _opcional(raw.get("mantidos")), "pasta": _texto(raw.get("pasta"), 300),
+            "ultimo_em": iso(ultimo), "falhou": falhou}
+
+
+def _hik_licenca(raw: Any, agora: datetime, problema) -> Optional[Dict[str, Any]]:
+    if not isinstance(raw, dict):
+        return None
+    usados, total = _opcional(raw.get("canais_usados")), _opcional(raw.get("canais_total"))
+    if usados is not None and total and total - usados < LIMIAR_CANAIS_LIVRES:
+        problema("atencao", "backup", f"Licença com {max(total - usados, 0)} canal(is) de câmera livre(s) ({usados} de {total})")
+    datas = {}
+    for chave, rotulo in (("validade", "A licença"), ("suporte_ate", "O suporte de software")):
+        texto = _texto(raw.get(chave), 10)
+        datas[chave] = texto
+        try:
+            dias = (datetime.strptime(texto or "", "%Y-%m-%d") - agora).days
+        except ValueError:
+            continue
+        if dias < 0:
+            problema("atencao", "backup", f"{rotulo} do HikCentral venceu")
+        elif dias <= LIMIAR_SUPORTE_DIAS:
+            problema("atencao", "backup", f"{rotulo} do HikCentral vence em {dias} dia(s)")
+    return {"canais_usados": usados, "canais_total": total, **datas}

@@ -91,11 +91,80 @@ export interface EquipamentoConfig {
   ssh_chave?: string;
   ssh_chave_definida?: boolean;
   ssh_fingerprint?: string;
+  // HIKCENTRAL: leitura de alarmes, saúde, backup e licença pela API do web client (a senha nunca volta ao painel)
+  ler_api?: boolean;
+  api_url?: string;
+  api_usuario?: string;
+  api_senha?: string;
+  api_senha_definida?: boolean;
   [key: string]: unknown;
+}
+
+// Leitura do HikCentral como o servidor entrega (problemas já classificados). No link público do dashboard não
+// vêm IPs, backup, licença, versão nem textos de erro.
+export interface HikCentralAlarmes {
+  dias: number;
+  total: number;
+  sem_confirmar: number;
+  sem_confirmar_24h: number;
+  limitado: boolean;
+  por_nome: { nome: string; total: number; sem_confirmar: number; ultimo_em: string | null }[];
+  recentes: { nome: string; tipo: string | null; gravador: string | null; inicio_em: string | null; confirmado: boolean }[];
+}
+
+export interface HikCentralDados {
+  falha_leitura: boolean;
+  gravadores: {
+    nome: string;
+    ip?: string | null;
+    online: boolean;
+    hora_ok: boolean | null;
+    discos_ok: boolean | null;
+    discos_total: number | null;
+    discos_anomalos: number[];
+    uso_disco: number | null;
+    nivel: "critico" | "atencao" | "ok" | "neutro";
+  }[];
+  cameras: { total: number; offline: number; lista_offline: { nome: string; gravador: string | null }[] } | null;
+  entradas_alarme: { total: number; total_excecao: number; com_excecao?: { nome: string; gravador: string | null }[] } | null;
+  alarmes: HikCentralAlarmes | null;
+  servidor: { cpu: number | null; memoria: number | null; disco: number | null } | null;
+  disponibilidade: {
+    dias: number;
+    cameras: { nome: string; gravador: string | null; segundos_offline: number; quedas: number }[];
+    gravacao: { dia: string | null; taxa: number | null }[];
+  } | null;
+  backup?: {
+    frequencia: "diario" | "semanal" | "mensal" | null;
+    hora: string | null;
+    dia: number | null;
+    mantidos: number | null;
+    pasta: string | null;
+    ultimo_em: string | null;
+    falhou: boolean | null;
+  } | null;
+  licenca?: { canais_usados: number | null; canais_total: number | null; validade: string | null; suporte_ate: string | null } | null;
+  erro?: string | null;
+  versao?: string | null;
+  avisos?: string[];
+  problemas: { nivel: "critico" | "atencao" | "ok" | "neutro"; area: "leitura" | "saude" | "alarmes" | "disponibilidade" | "backup"; texto: string }[];
+  nivel: "critico" | "atencao" | "ok" | "neutro";
+}
+
+export interface HikCentralStatusResponse {
+  ler_api: boolean;
+  atualizado_em: string | null;
+  status: HikCentralDados | null;
 }
 
 // Estado do formulário de equipamento (MachineDetail)
 export interface EqForm {
+  // HIKCENTRAL: leitura pela API do web client
+  ler_api?: boolean;
+  api_url?: string;
+  api_usuario?: string;
+  api_senha?: string;
+  api_senha_definida?: boolean;
   tipo: TipoEquipamento;
   name: string;
   ip: string;
