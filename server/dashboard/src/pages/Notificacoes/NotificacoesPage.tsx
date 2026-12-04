@@ -38,10 +38,12 @@ const DESCRICAO_TIPO: Record<TipoNotificacao, string> = {
   ANTENA_OFFLINE: "",
   ONU_OFFLINE: "",
   SINAL_OPTICO: "",
+  PABX: "Avisa quando um PABX monitorado tem tronco ou registro no provedor fora por mais de 5 minutos, telefonia (Asterisk) parada, disco quase cheio, relógio errado ou fica 10 minutos sem leitura. Os troncos que não interessam são desmarcados na tela \"Telefonia\" do equipamento. Envia um e-mail ao abrir e um por dia enquanto continuar.",
+  PABX_RAMAL: "Avisa quando um ramal do PABX fica offline por mais de 10 minutos; vários ramais vão num e-mail só. Os ramais que não interessam são desmarcados na tela \"Telefonia\" do equipamento.",
   DISCO_SERVIDOR: "Avisa quando o SMART de um disco físico de um servidor com o agente indica problema (falha prevista, disco não íntegro ou com aviso, temperatura alta, erros não corrigidos ou SSD gasto) ou quando o Windows registra nas últimas 24 h bloco defeituoso, erro de controladora ou corrupção do sistema de arquivos. Envia um e-mail ao abrir e um por dia enquanto continuar.",
 };
 
-const TIPOS_AUTOMATICOS: TipoNotificacao[] = ["LICENCA_UNM2000", "BACKUP_FALHOU", "AGENTE_OFFLINE", "DISCO_SERVIDOR"];
+const TIPOS_AUTOMATICOS: TipoNotificacao[] = ["LICENCA_UNM2000", "BACKUP_FALHOU", "AGENTE_OFFLINE", "DISCO_SERVIDOR", "PABX", "PABX_RAMAL"];
 
 // Agrupa por máquina mantendo a ordem que o servidor já devolve (máquina, depois equipamento)
 function agruparPorMaquina<T extends { machine_id: string; machine_nome: string }>(itens: T[]) {

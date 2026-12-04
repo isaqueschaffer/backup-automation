@@ -97,7 +97,58 @@ export interface EquipamentoConfig {
   api_usuario?: string;
   api_senha?: string;
   api_senha_definida?: boolean;
+  // PABX (Issabel): ler ramais, troncos, filas e saúde (padrão ligado) e itens sem notificação ("ramal:1009")
+  monitorar?: boolean;
+  sem_aviso?: string[];
   [key: string]: unknown;
+}
+
+export type SituacaoPabx = "ONLINE" | "OFFLINE" | "SEM_MONITORAMENTO";
+
+export interface PabxLinha {
+  nome: string;
+  status: SituacaoPabx;
+  ip?: string | null;
+  ip_ultimo?: boolean;
+  latencia_ms?: number | null;
+  lento?: boolean;
+  offline_desde?: string | null;
+  ultimo_online?: string | null;
+}
+
+export interface PabxStatusResponse {
+  atualizado_em: string | null;
+  erro: string | null;
+  monitorar: boolean;
+  sem_aviso: string[];
+  asterisk: { ativo?: boolean; versao?: string | null; ligado_s?: number | null; canais?: number | null; chamadas?: number | null; parado_desde?: string | null };
+  ramais: (PabxLinha & { numero: string; aparelho?: string | null })[];
+  troncos: (PabxLinha & { peer: string; ramal?: boolean; desativado?: boolean })[];
+  registros: { servidor: string; estado: string; ok: boolean; offline_desde?: string | null }[];
+  filas: {
+    numero: string;
+    estrategia?: string;
+    esperando: number;
+    atendidas: number;
+    abandonadas: number;
+    nivel_servico?: number;
+    tempo_espera_s?: number;
+    tempo_conversa_s?: number;
+    membros?: { nome: string; ramal: string | null; estado: string | null; pausado: boolean }[];
+  }[];
+  // relogio_hora e ultimo_backup_no_pabx são o horário local do próprio PABX, sem fuso
+  saude: {
+    memoria_pct?: number | null;
+    servidor_ligado_s?: number | null;
+    disco_pct?: number | null;
+    disco_tamanho?: string | null;
+    relogio_hora?: string | null;
+    relogio_fuso?: string | null;
+    relogio_diferenca_s?: number | null;
+    ultimo_backup_no_pabx?: string | null;
+    backups_no_pabx?: number | null;
+  };
+  avisos: string[];
 }
 
 // Leitura do HikCentral como o servidor entrega (problemas já classificados). No link público do dashboard não
@@ -159,6 +210,9 @@ export interface HikCentralStatusResponse {
 
 // Estado do formulário de equipamento (MachineDetail)
 export interface EqForm {
+  // PABX: monitoramento (padrão ligado) e itens sem aviso, editados na tela "Telefonia"
+  monitorar?: boolean;
+  sem_aviso?: string[];
   // HIKCENTRAL: leitura pela API do web client
   ler_api?: boolean;
   api_url?: string;
@@ -804,7 +858,7 @@ export interface AlarmeStatusResponse {
 }
 
 // ─── Notificações ───────────────────────────────────────────────────────────
-export type TipoNotificacao = "LICENCA_UNM2000" | "BACKUP_FALHOU" | "AGENTE_OFFLINE" | "PERSONALIZADA" | "CAMERA_OFFLINE" | "ALARME" | "ANTENA_OFFLINE" | "ONU_OFFLINE" | "SINAL_OPTICO" | "DISCO_SERVIDOR";
+export type TipoNotificacao = "LICENCA_UNM2000" | "BACKUP_FALHOU" | "AGENTE_OFFLINE" | "PERSONALIZADA" | "CAMERA_OFFLINE" | "ALARME" | "ANTENA_OFFLINE" | "ONU_OFFLINE" | "SINAL_OPTICO" | "DISCO_SERVIDOR" | "PABX" | "PABX_RAMAL";
 export type ModoNotificacaoPersonalizada = "RECORRENTE" | "DATA";
 
 export interface Notificacao {

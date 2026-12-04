@@ -37,6 +37,12 @@ function graficosDe(serie: HistoricoEquipamento["series"][number]): Grafico[] {
       { titulo: "Antenas", formato: inteiro, contagem: true, series: [s("online", "Online"), s("offline", "Fora do ar")] },
       { titulo: "Antenas: tempo de resposta (ping)", formato: (v) => `${numeroBr(v)} ms`, series: seriesPorPrefixo(p, "ping:") },
     ],
+    PABX: () => [
+      { titulo: "Ramais", formato: inteiro, contagem: true, series: [s("ramais_online", "Online"), s("ramais_fora", "Offline")] },
+      { titulo: "Troncos (linhas)", formato: inteiro, contagem: true, series: [s("troncos_online", "Online"), s("troncos_fora", "Fora")] },
+      { titulo: "Chamadas", formato: inteiro, contagem: true, series: [s("chamadas", "Em andamento"), s("na_fila", "Esperando na fila")] },
+      { titulo: "PABX: disco e memória", formato: pct, yMax: 100, series: [s("disco", "Disco"), s("memoria", "Memória")] },
+    ],
     ALARME: () => [
       { titulo: "Centrais de alarme", formato: inteiro, contagem: true, series: [s("centrais", "Cadastradas"), s("conectadas", "Conectadas")] },
       { titulo: "Partições", formato: inteiro, contagem: true, series: [s("particoes", "Total"), s("armadas", "Armadas"), s("disparadas", "Disparadas")] },

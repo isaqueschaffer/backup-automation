@@ -23,7 +23,7 @@ from services.licenca_unm import licenca_da_config
 
 logger = logging.getLogger("trilan.notificacoes")
 
-TIPOS = ("LICENCA_UNM2000", "BACKUP_FALHOU", "AGENTE_OFFLINE", "DISCO_SERVIDOR")  # tipos com preferência geral por conta (ConfiguracaoNotificacao)
+TIPOS = ("LICENCA_UNM2000", "BACKUP_FALHOU", "AGENTE_OFFLINE", "DISCO_SERVIDOR", "PABX", "PABX_RAMAL")  # tipos com preferência geral por conta (ConfiguracaoNotificacao)
 LIMIAR_LICENCA_DIAS = 10          # a partir de quantos dias antes do vencimento o alerta (e o e-mail diário) começam
 LIMIAR_AGENTE_OFFLINE_MIN = 15    # máquina ativa sem contato por mais que isso = notificação (o status "ao vivo" usa 180s)
 LIMIAR_CAMERA_OFFLINE_MIN = 15    # câmera marcada para notificar, offline por mais que isso = notificação
@@ -702,9 +702,13 @@ def verificar_pabx_equipamento(db: Session, nvr: NVR, agora: Optional[datetime] 
         Notificacao.conta_id == conta_id, Notificacao.tipo.in_(("PABX", "PABX_RAMAL")), Notificacao.nvr_id == nvr.id,
         Notificacao.resolvido_em.is_(None),
     ).all()
-    if not servico_pabx.monitorado(nvr.config_extra):
-        for notif in abertas:
+    ativos = {t: tipo_ativo(db, conta_id, t) for t in ("PABX", "PABX_RAMAL")}
+    monitorando = servico_pabx.monitorado(nvr.config_extra)
+    for notif in abertas:
+        if not monitorando or not ativos[notif.tipo]:  # desligado no equipamento ou para a conta
             notif.resolvido_em = agora
+    abertas = [n for n in abertas if n.resolvido_em is None]
+    if not monitorando:
         return 0
 
     coletado = _data_status((nvr.pabx_status or {}).get("atualizado_em"))
@@ -730,6 +734,8 @@ def verificar_pabx_equipamento(db: Session, nvr: NVR, agora: Optional[datetime] 
 
     avisar: dict = {"PABX": [], "PABX_RAMAL": []}
     for referencia, (tipo, titulo, mensagem) in situacoes.items():
+        if not ativos[tipo]:
+            continue
         notif = abrir_ou_atualizar(db, conta_id, tipo, titulo, mensagem, nvr_id=nvr.id, referencia=referencia)
         if notif.ultimo_email_em != agora.date():
             avisar[tipo].append((notif, titulo, mensagem))

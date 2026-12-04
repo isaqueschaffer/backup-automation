@@ -24,7 +24,7 @@ from sqlalchemy.dialects.postgresql import ARRAY
 
 from auth import Contexto
 from database import Base, engine, SessionLocal
-from models import Conta, HistoricoEvento, Machine, Notificacao, NVR
+from models import ConfiguracaoNotificacao, Conta, HistoricoEvento, Machine, Notificacao, NVR
 from routers import equipamentos as rotas
 from schemas import PabxAvisos
 from services import historico
@@ -218,6 +218,14 @@ def test_monitoramento_desligado_fecha_tudo_e_status_velho_nao_mexe(db):
     assert _abertas(db, nvr)
     nvr.config_extra = {"monitorar": False}
     assert _verificar(db, nvr).call_count == 0 and _abertas(db, nvr) == set()
+
+
+def test_tipo_desligado_na_conta_fecha_e_nao_reabre(db):
+    nvr = _cenario(db)
+    _verificar(db, nvr)
+    db.add(ConfiguracaoNotificacao(conta_id=nvr.machine.conta_id, tipo="PABX_RAMAL", ativo=False))
+    db.commit()
+    assert _verificar(db, nvr).call_count == 0 and _abertas(db, nvr) == {("PABX", "TRONCO:LINHA")}
 
 
 # ── histórico, consultas e dashboard ──────────────────────────────────────

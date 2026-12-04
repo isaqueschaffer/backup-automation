@@ -25,6 +25,7 @@ export type TipoWidget =
   | "status_olt"
   | "alarmes_defense"
   | "status_hikcentral"
+  | "status_pabx"
   | "visao_numeros"
   | "visao_sem_backup"
   | "visao_maquinas"
@@ -272,6 +273,24 @@ export interface AtualidadeStatus {
   desatualizado: boolean;
   sem_status: boolean;
   nivel: NivelStatus;
+}
+
+export interface DadosPabx {
+  mostrar_ramais: boolean;
+  total: { ramais_total: number; ramais_online: number; troncos_total: number; troncos_online: number };
+  // Sem leitura ainda, só vêm os campos de AtualidadeStatus
+  equipamentos: (AtualidadeStatus & {
+    ramais_total?: number;
+    ramais_online?: number;
+    troncos_total?: number;
+    troncos_online?: number;
+    registros_fora?: number;
+    telefonia_parada?: boolean;
+    falha_leitura?: boolean;
+    ramais?: { numero: string; nome: string; online: boolean; fora_segundos: number | null; nivel: NivelStatus }[];
+    troncos?: { nome: string; online: boolean; fora_segundos: number | null; nivel: NivelStatus }[];
+    filas?: { numero: string; esperando: number; atendidas: number; abandonadas: number }[];
+  })[];
 }
 
 export interface DadosAntenas {

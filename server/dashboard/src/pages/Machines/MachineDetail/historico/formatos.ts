@@ -28,6 +28,9 @@ export const CATEGORIAS: Record<string, string> = {
   CENTRAL: "Central de alarme desconectada",
   PARTICAO: "Partição desarmada",
   DISPARO: "Alarme disparado",
+  RAMAL: "Ramal offline",
+  TRONCO: "Tronco fora",
+  PABX: "Telefonia parada",
   LEITURA: "Falha de leitura",
 };
 
@@ -45,6 +48,7 @@ const ESTADOS: Record<string, string> = {
   CRITICO: "Crítico",
   ERRO: "Erro",
   SEM_LEITURA: "Sem leitura",
+  PARADO: "Parada",
   FORA_DO_AR: "Fora do ar",
   SAUDE_BAIXA: "Saúde baixa",
   SOMENTE_LEITURA: "Somente leitura",

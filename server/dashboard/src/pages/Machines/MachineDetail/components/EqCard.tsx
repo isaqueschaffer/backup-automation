@@ -1,4 +1,4 @@
-import { Activity, Cable, CalendarClock, CloudLightning, Edit2, FolderOpen, Image, MonitorCheck, Pause, PlugZap, RadioTower, RefreshCw, Siren, Trash2, Video } from "lucide-react";
+import { Activity, Cable, CalendarClock, CloudLightning, Edit2, FolderOpen, Image, MonitorCheck, Pause, Phone, PlugZap, RadioTower, RefreshCw, Siren, Trash2, Video } from "lucide-react";
 import MenuAcoes from "../../../../components/MenuAcoes";
 import { NVR } from "../../../../api/types";
 import { fmtDate } from "../../../../utils/date";
@@ -45,7 +45,7 @@ Testado em ${fmtDate(st.testado_em)}`.trim()
   );
 }
 
-export default function EqCard({ eq, agendaMaquina, somenteLeitura, podeTestar = !somenteLeitura, onDelete, onViewRecording, onViewCameras, onViewTelemetry, onViewOlt, onTestConexao, onViewAlarmes, onViewAntenas, onViewHikCentral, onEdit, onToggleActive, onBackupAgora }: {
+export default function EqCard({ eq, agendaMaquina, somenteLeitura, podeTestar = !somenteLeitura, onDelete, onViewRecording, onViewCameras, onViewTelemetry, onViewOlt, onTestConexao, onViewAlarmes, onViewAntenas, onViewHikCentral, onViewPabx, onEdit, onToggleActive, onBackupAgora }: {
   eq: NVR;
   // Agenda que o equipamento herda quando não tem a própria (a da máquina ou a do Cliente)
   agendaMaquina?: AgendaBackup;
@@ -60,6 +60,7 @@ export default function EqCard({ eq, agendaMaquina, somenteLeitura, podeTestar =
   onViewAlarmes?: () => void;
   onViewAntenas?: () => void;
   onViewHikCentral?: () => void;
+  onViewPabx?: () => void;
   onEdit: () => void;
   onToggleActive: () => void;
   // "Fazer backup só deste": fora da agenda, no próximo contato do agente
@@ -149,6 +150,12 @@ export default function EqCard({ eq, agendaMaquina, somenteLeitura, podeTestar =
           <button className="btn btn-secondary btn-sm" onClick={onViewAntenas}
             style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <RadioTower size={13} /> Antenas
+          </button>
+        )}
+        {eq.tipo === "PABX" && eq.config_extra?.monitorar !== false && onViewPabx && (
+          <button className="btn btn-secondary btn-sm" onClick={onViewPabx} title="Ramais, troncos, filas e saúde do PABX"
+            style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <Phone size={13} /> Telefonia
           </button>
         )}
         {eq.tipo === "DEFENSE" && onViewAlarmes && (

@@ -37,6 +37,7 @@ import ConexaoTesteModal from "./components/ConexaoTesteModal";
 import AlarmesModal from "./components/AlarmesModal";
 import AntenasModal from "./components/AntenasModal";
 import HikCentralModal from "./components/HikCentralModal";
+import PabxModal from "./components/PabxModal";
 import HistoricoAba from "./historico/HistoricoAba";
 import ImportCamerasModal from "./components/ImportCamerasModal";
 import { usePodeTestar, useSomenteLeitura } from "../../../contexts/AuthContext";
@@ -93,6 +94,7 @@ export default function MachineDetail() {
   const [showAlarmesModal, setShowAlarmesModal] = useState<{ nvrId: string, nvrName: string } | null>(null);
   const [showAntenasModal, setShowAntenasModal] = useState<string | null>(null); // id do equipamento ANTENA
   const [showHikCentralModal, setShowHikCentralModal] = useState<{ nvrId: string, nvrName: string } | null>(null);
+  const [showPabxModal, setShowPabxModal] = useState<{ nvrId: string, nvrName: string } | null>(null);
   const [rotatedKey, setRotatedKey] = useState<string | null>(null);
   const [eqForm, setEqForm] = useState<EqForm>(emptyEqForm());
   // "Testar conexão" aberto (depois de salvar o equipamento ou pelo botão do card)
@@ -550,6 +552,7 @@ export default function MachineDetail() {
                           onViewAlarmes={() => setShowAlarmesModal({ nvrId: eq.id, nvrName: eq.name })}
                           onViewAntenas={() => setShowAntenasModal(eq.id)}
                           onViewHikCentral={() => setShowHikCentralModal({ nvrId: eq.id, nvrName: eq.name })}
+                          onViewPabx={() => setShowPabxModal({ nvrId: eq.id, nvrName: eq.name })}
                           onEdit={() => openEqModal(eqToForm(eq), eq.id)}
                           onToggleActive={() => handleToggleEquipamento(eq)}
                         />
@@ -698,6 +701,16 @@ export default function MachineDetail() {
           nvrId={showHikCentralModal.nvrId}
           nvrName={showHikCentralModal.nvrName}
           onClose={() => setShowHikCentralModal(null)}
+        />
+      )}
+
+      {showPabxModal && (
+        <PabxModal
+          machineId={id!}
+          nvrId={showPabxModal.nvrId}
+          nvrName={showPabxModal.nvrName}
+          onAlterado={() => load(true)}
+          onClose={() => setShowPabxModal(null)}
         />
       )}
 

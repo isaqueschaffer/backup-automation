@@ -9,6 +9,7 @@ import {
   List,
   MonitorCheck,
   Network,
+  Phone,
   PieChart as IconePizza,
   Server,
   ShieldAlert,
@@ -26,6 +27,7 @@ import {
   DadosEquipamentos,
   DadosHikCentral,
   DadosHistorico,
+  DadosPabx,
   DadosResumo,
   DadosSaudeServidor,
   DadosStatusBackups,
@@ -57,6 +59,7 @@ import AntenasWidget from "./AntenasWidget";
 import StatusOltWidget from "./StatusOltWidget";
 import AlarmesDefenseWidget from "./AlarmesDefenseWidget";
 import HikCentralWidget from "./HikCentralWidget";
+import PabxWidget from "./PabxWidget";
 
 export type CampoWidget =
   | { chave: string; tipo: "maquinas"; rotulo: string }
@@ -486,6 +489,30 @@ export const DEFINICOES: Record<string, DefinicaoWidget> = {
         equipamentos: [],
       }) as DadosHikCentral;
       return <HikCentralWidget dados={d} widget={widget} />;
+    },
+  },
+  status_pabx: {
+    tipo: "status_pabx",
+    rotulo: "PABX (telefonia)",
+    descricao: "Ramais online/offline, troncos (linhas) e filas de atendimento, problemas primeiro",
+    icone: Phone,
+    larguraPadrao: 12,
+    alturaPadrao: 14,
+    larguraMin: 3,
+    alturaMin: 3,
+    configPadrao: { equipamentos: [], mostrar_ramais: true, mostrar_filas: true },
+    campos: [
+      { chave: "equipamentos", tipo: "equipamentos", rotulo: "PABX exibidos", tipos: ["PABX"] },
+      { chave: "mostrar_ramais", tipo: "booleano", rotulo: "Mostrar a lista de ramais (número e nome)" },
+      { chave: "mostrar_filas", tipo: "booleano", rotulo: "Mostrar as filas de atendimento" },
+    ],
+    renderizar: (dados, widget) => {
+      const d = (dados || {
+        mostrar_ramais: true,
+        total: { ramais_total: 0, ramais_online: 0, troncos_total: 0, troncos_online: 0 },
+        equipamentos: [],
+      }) as DadosPabx;
+      return <PabxWidget dados={d} widget={widget} />;
     },
   },
 };

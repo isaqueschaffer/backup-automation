@@ -40,6 +40,8 @@ export function emptyEqForm(overrides: Partial<EqForm> = {}): EqForm {
     porta_alarme: 3001,
     porta_ssh: 22,
     prefixos_mac: "",
+    monitorar: true,
+    sem_aviso: [],
     smb_host: "",
     smb_usuario: "",
     smb_senha: "",
@@ -94,6 +96,8 @@ export function eqToForm(eq: NVR): EqForm {
     porta_ssh: cfg?.porta_ssh ?? 22,
     prefixos_mac: cfg?.prefixos_mac || "",
     antenas: cfg?.antenas || [],
+    monitorar: cfg?.monitorar !== false,
+    sem_aviso: cfg?.sem_aviso || [],
     smb_host: cfg?.smb_host || "",
     smb_usuario: cfg?.smb_usuario || "",
     smb_senha: "",
@@ -188,6 +192,8 @@ export function buildEqPayload(
       payload.config_extra = { modelo: eqForm.modelo || "Hikvision" };
     } else if (eqForm.tipo === "NVR") {
       payload.config_extra = { marca: eqForm.marca || "Hikvision" };
+    } else if (eqForm.tipo === "PABX") {
+      payload.config_extra = { monitorar: eqForm.monitorar !== false, sem_aviso: eqForm.sem_aviso || [] };
     } else if (eqForm.tipo === "ANTENA") {
       const porta = Number(eqForm.porta_ssh) || 22;
       if (porta < 1 || porta > 65535) return { error: "A porta SSH do MikroTik deve estar entre 1 e 65535." };

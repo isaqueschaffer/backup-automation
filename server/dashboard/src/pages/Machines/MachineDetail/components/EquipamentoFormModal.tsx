@@ -64,6 +64,19 @@ export default function EquipamentoFormModal({ machineId, agenteTipo, agendaMaqu
                 value={eqForm.password} onChange={e => setEqForm({ ...eqForm, password: e.target.value })} />
             </div>
           </div>
+          {eqForm.tipo === "PABX" && (
+            <div className="form-group" style={{ margin: "12px 0 0" }}>
+              <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
+                <input type="checkbox" checked={eqForm.monitorar !== false}
+                  onChange={e => setEqForm(f => ({ ...f, monitorar: e.target.checked }))} />
+                Monitorar ramais, troncos, filas e saúde do PABX
+              </label>
+              <span style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 4, display: "block" }}>
+                PABX Issabel: a cada 3 minutos o agente entra na interface web e só consulta (o usuário precisa do menu
+                "Asterisk CLI"). O resultado aparece no botão "Telefonia" do card, onde se escolhe quais ramais e troncos avisam.
+              </span>
+            </div>
+          )}
           {eqForm.tipo === "ANTENA" && (
             <>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 2fr", gap: 12, marginTop: 12 }}>
