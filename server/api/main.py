@@ -244,6 +244,8 @@ _MIGRACOES_COLUNAS = [
     ("nvrs", "antena_status", "ALTER TABLE nvrs ADD COLUMN antena_status JSON;"),
     # Leitura do HikCentral pela API do web client (04/12/2026)
     ("nvrs", "hikcentral_status", "ALTER TABLE nvrs ADD COLUMN hikcentral_status JSON;"),
+    # Equipamento PABX: ramais, troncos, filas e saúde lidos pelo agente na interface web do Issabel
+    ("nvrs", "pabx_status", "ALTER TABLE nvrs ADD COLUMN pabx_status JSON;"),
     # Notificação de ONUs offline e sinal óptico crítico (OLT): avisos ligados e estado dos alertas
     ("nvrs", "olt_notificar", "ALTER TABLE nvrs ADD COLUMN olt_notificar JSON;"),
     ("nvrs", "olt_alertas", "ALTER TABLE nvrs ADD COLUMN olt_alertas JSON;"),
@@ -293,8 +295,8 @@ if _tem_tabela("notificacoes"):
     _run_ddl("ALTER TABLE notificacoes DROP CONSTRAINT IF EXISTS ck_notificacoes_tipo;", "dropar ck_notificacoes_tipo antigo")
     _run_ddl(
         "ALTER TABLE notificacoes ADD CONSTRAINT ck_notificacoes_tipo "
-        "CHECK (tipo IN ('LICENCA_UNM2000', 'BACKUP_FALHOU', 'AGENTE_OFFLINE', 'PERSONALIZADA', 'CAMERA_OFFLINE', 'ALARME', 'ANTENA_OFFLINE', 'ONU_OFFLINE', 'SINAL_OPTICO', 'DISCO_SERVIDOR'));",
-        "recriar ck_notificacoes_tipo com PERSONALIZADA, CAMERA_OFFLINE, ALARME, ANTENA_OFFLINE, ONU_OFFLINE, SINAL_OPTICO e DISCO_SERVIDOR",
+        "CHECK (tipo IN ('LICENCA_UNM2000', 'BACKUP_FALHOU', 'AGENTE_OFFLINE', 'PERSONALIZADA', 'CAMERA_OFFLINE', 'ALARME', 'ANTENA_OFFLINE', 'ONU_OFFLINE', 'SINAL_OPTICO', 'DISCO_SERVIDOR', 'PABX', 'PABX_RAMAL'));",
+        "recriar ck_notificacoes_tipo com PERSONALIZADA, CAMERA_OFFLINE, ALARME, ANTENA_OFFLINE, ONU_OFFLINE, SINAL_OPTICO, DISCO_SERVIDOR, PABX e PABX_RAMAL",
     )
 
 

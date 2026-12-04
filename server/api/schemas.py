@@ -507,6 +507,27 @@ class StatusAntenaReport(BaseModel):
     equipamentos: List[EquipamentoStatusAntena] = Field(default_factory=list, max_length=50)
 
 
+class EquipamentoStatusPabx(BaseModel):
+    nome: str
+    erro: Optional[str] = Field(default=None, max_length=1000)
+    asterisk: Dict[str, Any] = Field(default_factory=dict)
+    ramais: List[Dict[str, Any]] = Field(default_factory=list, max_length=1000)
+    troncos: List[Dict[str, Any]] = Field(default_factory=list, max_length=200)
+    registros: List[Dict[str, Any]] = Field(default_factory=list, max_length=100)
+    filas: List[Dict[str, Any]] = Field(default_factory=list, max_length=100)
+    saude: Dict[str, Any] = Field(default_factory=dict)
+    avisos: List[str] = Field(default_factory=list, max_length=20)
+
+
+class StatusPabxReport(BaseModel):
+    equipamentos: List[EquipamentoStatusPabx] = Field(default_factory=list, max_length=50)
+
+
+class PabxAvisos(BaseModel):
+    """Ramais e troncos que não geram notificação ("ramal:1009", "tronco:LINHA")."""
+    sem_aviso: List[str] = Field(default_factory=list, max_length=1000)
+
+
 class EquipamentoStatusAlarme(BaseModel):
     nome: str
     ip: Optional[str] = None
@@ -553,7 +574,7 @@ class ComandoAlarmeResultado(BaseModel):
 # ─────────────────────────────────────────────
 # Notificações
 # ─────────────────────────────────────────────
-TipoNotificacao = Literal["LICENCA_UNM2000", "BACKUP_FALHOU", "AGENTE_OFFLINE", "PERSONALIZADA", "CAMERA_OFFLINE", "ALARME", "ANTENA_OFFLINE", "ONU_OFFLINE", "SINAL_OPTICO", "DISCO_SERVIDOR"]
+TipoNotificacao = Literal["LICENCA_UNM2000", "BACKUP_FALHOU", "AGENTE_OFFLINE", "PERSONALIZADA", "CAMERA_OFFLINE", "ALARME", "ANTENA_OFFLINE", "ONU_OFFLINE", "SINAL_OPTICO", "DISCO_SERVIDOR", "PABX", "PABX_RAMAL"]
 ModoNotificacaoPersonalizada = Literal["RECORRENTE", "DATA"]
 
 
@@ -1230,7 +1251,7 @@ class PlanoResponse(BaseModel):
 # Tipos de notificação que saem por e-mail (o usuário escolhe quais recebe)
 TIPOS_EMAIL_NOTIFICACAO = (
     "LICENCA_UNM2000", "CAMERA_OFFLINE", "ALARME", "ANTENA_OFFLINE", "ONU_OFFLINE", "SINAL_OPTICO", "PERSONALIZADA",
-    "DISCO_SERVIDOR",
+    "DISCO_SERVIDOR", "PABX", "PABX_RAMAL",
 )
 
 

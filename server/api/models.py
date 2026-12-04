@@ -275,6 +275,8 @@ class NVR(Base):
     hikcentral_status = Column(JSON, nullable=True)
     # ANTENA: status das antenas lido pelo MikroTik (services/antenas.py: atualizado_em, erro, mikrotik, antenas, descobertas)
     antena_status = Column(JSON, nullable=True)
+    # PABX (Issabel): ramais, troncos, registros, filas e saúde lidos pela web (services/pabx.py)
+    pabx_status = Column(JSON, nullable=True)
     conexao_status = Column(JSON, nullable=True)  # último "Testar conexão" feito pelo agente: ok, mensagem, etapas, testado_em (UTC naive)
     # DEFENSE: ids (texto) das centrais de alarme que geram notificação ALARME; opt-in, vazio até o usuário marcar
     alarmes_notificar = Column(JSON, nullable=True)
@@ -451,7 +453,7 @@ class Notificacao(Base):
     __tablename__ = "notificacoes"
     __table_args__ = (
         CheckConstraint(
-            "tipo IN ('LICENCA_UNM2000', 'BACKUP_FALHOU', 'AGENTE_OFFLINE', 'PERSONALIZADA', 'CAMERA_OFFLINE', 'ALARME', 'ANTENA_OFFLINE', 'ONU_OFFLINE', 'SINAL_OPTICO', 'DISCO_SERVIDOR')",
+            "tipo IN ('LICENCA_UNM2000', 'BACKUP_FALHOU', 'AGENTE_OFFLINE', 'PERSONALIZADA', 'CAMERA_OFFLINE', 'ALARME', 'ANTENA_OFFLINE', 'ONU_OFFLINE', 'SINAL_OPTICO', 'DISCO_SERVIDOR', 'PABX', 'PABX_RAMAL')",
             name="ck_notificacoes_tipo",
         ),
     )
@@ -469,6 +471,7 @@ class Notificacao(Base):
     # "<central>:<partição>:DESARMADA" ou "FALHA"; separa os alertas abertos de um mesmo DEFENSE.
     # Tipo ANTENA_OFFLINE: o MAC cadastrado da antena, ou "FALHA" (o MikroTik não respondeu ao agente).
     # Tipos ONU_OFFLINE e SINAL_OPTICO: o nome da OLT do equipamento
+    # Tipo PABX: "FALHA", "ASTERISK", "DISCO", "RELOGIO", "TRONCO:<peer>" ou "REGISTRO:<servidor>"; PABX_RAMAL: o ramal
     referencia = Column(String(120), nullable=True)
     # Definição que gerou o alerta (tipo PERSONALIZADA); SET NULL ao apagar a definição para preservar o histórico
     definicao_id = Column(UUID(as_uuid=True), ForeignKey("notificacoes_personalizadas.id", ondelete="SET NULL"), nullable=True)

@@ -346,30 +346,59 @@ def _testar_olt(t: _Teste, eq: dict, cfg: dict, conf: dict) -> str:
     return f"Conectado: {detalhe}. O status das ONUs já está no painel."
 
 
-def _testar_pabx(t: _Teste, eq: dict, cfg: dict) -> str:
+def _testar_pabx(t: _Teste, eq: dict, cfg: dict, conf: dict = None) -> str:
     import requests
-    from src.pabx.issabel import login
+    from src.pabx import issabel
 
     ip = (eq.get("ip") or "").strip()
     url_base = ip if ip.startswith("http") else f"https://{ip}"
-    t.planejar(("rede", "Alcançando o PABX"), ("login", "Autenticando no Issabel"))
+    monitorar = cfg.get("monitorar", True) is not False
+    etapas = [("rede", "Alcançando o PABX"), ("login", "Autenticando no Issabel")]
+    if monitorar:
+        etapas += [("leitura", "Lendo ramais, troncos e filas"), ("envio", "Atualizando o painel")]
+    t.planejar(*etapas)
     _tcp(t, "rede", *host_porta(url_base, 443))
     t.iniciar("login")
-    s = requests.Session()
-    s.cookies.set("lang", "pt_BR")
+    s = issabel._nova_sessao(url_base)
     try:
-        login(s, url_base, eq.get("username") or "", eq.get("password") or "")
-        r = s.get(f"{url_base}/index.php?menu=backup_restore", verify=False, timeout=15)
+        if not issabel.login(s, url_base, eq.get("username") or "", eq.get("password") or ""):
+            t.erro("login", "Usuário ou senha recusados")
+            raise _Falha("O Issabel recusou o usuário ou a senha.")
+        r = s.get(f"{url_base}/index.php?menu=backup_restore", verify=False, timeout=60)
+        if issabel.tela_de_login(r.text):
+            t.erro("login", "Usuário sem acesso ao menu de backup")
+            raise _Falha("O usuário não tem acesso ao menu Backup/Restauração do Issabel.")
     except requests.RequestException as e:
         t.erro("login", str(e))
         raise _Falha(f"O PABX não respondeu ao login: {e}")
     finally:
         s.close()
-    if "input_pass" in r.text:
-        t.erro("login", "Usuário ou senha recusados")
-        raise _Falha("O Issabel recusou o usuário ou a senha.")
     t.ok("login", "Acesso ao menu de backup liberado")
-    return "Conectado ao Issabel: login e acesso ao backup ok."
+    if not monitorar:
+        return "Conectado ao Issabel: login e acesso ao backup ok."
+
+    from src.application.api_client import send_status_pabx
+    from src.application.status_pabx import coletar_pabx
+
+    t.iniciar("leitura")
+    estado = coletar_pabx({**eq, "name": eq.get("name"), "ip": ip})
+    if estado.get("erro"):
+        t.erro("leitura", estado["erro"])
+        raise _Falha(f"O login funciona, mas o estado do PABX não pôde ser lido: {estado['erro']}.")
+    online = sum(1 for r in estado["ramais"] if r["status"] != "OFFLINE")
+    detalhe = f"{online} de {len(estado['ramais'])} ramal(is) online, {len(estado['troncos'])} tronco(s), {len(estado['filas'])} fila(s)"
+    if not estado["asterisk"]["ativo"]:
+        t.erro("leitura", "O serviço Asterisk está parado")
+        raise _Falha("O painel do Issabel responde, mas o Asterisk está parado.")
+    t.ok("leitura", detalhe)
+
+    t.iniciar("envio")
+    if send_status_pabx(conf or {}, [estado]):
+        t.ok("envio", "Status atualizado no painel")
+    else:
+        t.erro("envio", "O servidor não aceitou o status")
+        raise _Falha("O PABX respondeu, mas o envio do status ao painel falhou; o ciclo automático tenta de novo em instantes.")
+    return f"Conectado ao Issabel: {detalhe}."
 
 
 def _testar_mikrotik(t: _Teste, eq: dict, cfg: dict) -> str:
@@ -517,7 +546,7 @@ def executar_teste_conexao(task: dict, conf: dict, enviar: Callable[[dict], None
         elif tipo == "OLT":
             mensagem = _testar_olt(t, task, cfg, conf)
         elif tipo == "PABX":
-            mensagem = _testar_pabx(t, task, cfg)
+            mensagem = _testar_pabx(t, task, cfg, conf)
         elif tipo == "MIKROTIK":
             mensagem = _testar_mikrotik(t, task, cfg)
         elif tipo == "ANTENA":

@@ -149,7 +149,7 @@ def sincronizar_estados(db: Session, machine_id: UUID, categoria: str, leituras:
 
 
 def _falha_de_leitura(db: Session, nvr: NVR, erro: Optional[str], agora: datetime) -> None:
-    """Período em que o agente não conseguiu ler o equipamento (OLT, antena, alarmes)."""
+    """Período em que o agente não conseguiu ler o equipamento (OLT, antena, alarmes, PABX)."""
     estado = ("Equipamento", "SEM_LEITURA" if erro else "OK", erro)
     sincronizar_estados(db, nvr.machine_id, "LEITURA", {"": estado}, agora, equipamento=nvr)
 
@@ -405,6 +405,45 @@ def registrar_antenas(db: Session, nvr: NVR, status: Any, agora: datetime) -> No
     sincronizar_estados(db, nvr.machine_id, "ANTENA", estados, agora, equipamento=nvr, inicios=inicios)
     if valores["total"]:
         gravar_leitura(db, nvr.machine_id, "ANTENA", valores, agora, equipamento_id=nvr.id, rotulo=nvr.name)
+
+
+def registrar_pabx(db: Session, nvr: NVR, status: Any, agora: datetime) -> None:
+    """PABX: ramais e troncos online/fora, chamadas, disco e memória, e os períodos fora de cada um."""
+    status = status if isinstance(status, dict) else {}
+    erro = status.get("erro")
+    _falha_de_leitura(db, nvr, erro, agora)
+    if erro:
+        return
+    asterisk = status.get("asterisk") or {}
+    ativo = asterisk.get("ativo") is not False
+    sincronizar_estados(db, nvr.machine_id, "PABX", {"asterisk": ("Telefonia (Asterisk)", "OK" if ativo else "PARADO", None)},
+                        agora, equipamento=nvr)
+    saude = status.get("saude") or {}
+    valores: Dict[str, Any] = {"disco": saude.get("disco_pct"), "memoria": saude.get("memoria_pct")}
+    if ativo:
+        for categoria, chave_lista, chave, prefixo in (("RAMAL", "ramais", "numero", "ramais"),
+                                                       ("TRONCO", "troncos", "peer", "troncos")):
+            estados: Dict[str, Estado] = {}
+            inicios: Dict[str, datetime] = {}
+            itens = [i for i in status.get(chave_lista) or [] if isinstance(i, dict) and i.get(chave)
+                     and not i.get("desativado")]
+            fora = 0
+            for item in itens:
+                ident = str(item[chave])
+                nome = str(item.get("nome") or ident)
+                caiu = item.get("status") == "OFFLINE"
+                fora += caiu
+                estados[ident] = (nome if nome == ident else f"{ident} {nome}", "OFFLINE" if caiu else "OK", None)
+                if caiu and (desde := _data(item.get("offline_desde"))):
+                    inicios[ident] = desde
+            sincronizar_estados(db, nvr.machine_id, categoria, estados, agora, equipamento=nvr, inicios=inicios)
+            if itens:
+                valores[f"{prefixo}_online"], valores[f"{prefixo}_fora"] = len(itens) - fora, fora
+        valores["chamadas"] = asterisk.get("chamadas")
+        filas = [f for f in status.get("filas") or [] if isinstance(f, dict)]
+        if filas:
+            valores["na_fila"] = sum(numero(f.get("esperando")) or 0 for f in filas)
+    gravar_leitura(db, nvr.machine_id, "PABX", valores, agora, equipamento_id=nvr.id, rotulo=nvr.name)
 
 
 def registrar_alarmes(db: Session, nvr: NVR, status: Any, agora: datetime) -> None:

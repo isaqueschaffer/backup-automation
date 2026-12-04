@@ -24,12 +24,13 @@ from schemas import (
     NVRCreate, NVRUpdate, NVRResponse, TIPOS_EQUIPAMENTO, NVRCameraResponse,
     NVRCameraSetPerfect, NVRCameraBulkImport, NVRCameraConfigItem, RTSPTestResponse,
     NVRPlanilhaEntrada, NVRPlanilhaResposta, ConexaoTesteResponse, ComandoAlarmeRequest, ComandoAlarmeResultado,
-    LeituraCamerasResponse, PosicaoDisco,
+    LeituraCamerasResponse, PosicaoDisco, PabxAvisos,
 )
 from services import aviso_ping, discos_gravador, historico
 from services.agent_logs import registrar_alteracao
 from services.agenda import agenda_de_dict, agenda_do_equipamento, descrever_agenda, faz_backup
 from services.antenas import normalizar_config as normalizar_config_antena
+from services import pabx as servico_pabx
 from services.camera_offline import segundos_offline
 from services.contas import maquina_bloqueada
 from services.crypto_service import encrypt
@@ -125,6 +126,14 @@ def _config_antena(config: Optional[dict]) -> Optional[dict]:
         raise HTTPException(status_code=400, detail=str(e))
 
 
+def _config_pabx(config: Optional[dict]) -> Optional[dict]:
+    """Valida o cadastro de um PABX (monitoramento e itens sem aviso); erro vira 400 com a mensagem do painel."""
+    try:
+        return servico_pabx.normalizar_config(config)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 def _campos_alterados(antes: dict, eq: NVR) -> List[str]:
     """Nomes dos campos do equipamento que mudaram (nunca os valores: senhas e segredos ficam fora do evento)."""
     alterados = [rotulo for campo, rotulo in _ROTULOS_CAMPOS.items() if getattr(eq, campo) != antes[campo]]
@@ -179,6 +188,8 @@ def create_equipamento(
         raise HTTPException(status_code=400, detail=erro_acesso)
     if tipo == "ANTENA":
         config_extra = _config_antena(config_extra)
+    elif tipo == "PABX":
+        config_extra = _config_pabx(config_extra)
 
     config_protegida = proteger_segredos(config_extra)
     if tipo == "HIKCENTRAL":
@@ -235,6 +246,8 @@ def update_equipamento(
                 raise HTTPException(status_code=400, detail=erro_acesso)
             if (body.tipo or eq.tipo or "").upper() == "ANTENA":
                 value = _config_antena(value)
+            elif (body.tipo or eq.tipo or "").upper() == "PABX":
+                value = _config_pabx(value)
             eq.config_extra = proteger_segredos(value, eq.config_extra)
             if (body.tipo or eq.tipo or "").upper() == "HIKCENTRAL":
                 _conferir_leitura_hikcentral(eq.config_extra)
@@ -701,6 +714,65 @@ def get_hikcentral_status(
         "atualizado_em": (nvr.hikcentral_status or {}).get("atualizado_em"),
         "status": hikcentral_publico(nvr.hikcentral_status, publico=False, agora=agora),
     }
+
+
+# ─── PABX (Issabel) ─────────────────────────────────────────────────────────
+
+def _obter_pabx(db: Session, ctx: Contexto, machine_id: UUID, equipamento_id: UUID) -> NVR:
+    _, nvr = _obter_equipamento(db, ctx, machine_id, equipamento_id)
+    if (nvr.tipo or "").upper() != "PABX":
+        raise HTTPException(status_code=400, detail="Este equipamento não é do tipo PABX.")
+    return nvr
+
+
+def _resposta_pabx(nvr: NVR) -> dict:
+    vazio = {"atualizado_em": None, "erro": None, "asterisk": {}, "ramais": [], "troncos": [], "registros": [],
+             "filas": [], "saude": {}, "avisos": []}
+    return {**vazio, **(nvr.pabx_status or {}), "monitorar": servico_pabx.monitorado(nvr.config_extra),
+            "sem_aviso": sorted(servico_pabx.sem_aviso(nvr.config_extra))}
+
+
+@router.get("/{id}/pabx-status")
+def get_pabx_status(
+    machine_id: UUID,
+    id: UUID,
+    db: Session = Depends(get_db),
+    ctx: Contexto = Depends(get_contexto),
+):
+    """Último estado de um PABX Issabel lido pelo agente a cada 3 min: ramais (online/offline, aparelho, desde
+    quando), troncos, registros no provedor, filas (atendidas, abandonadas, quem atende) e saúde (memória, disco,
+    relógio, último backup guardado). Vazio se ainda não chegou."""
+    return _resposta_pabx(_obter_pabx(db, ctx, machine_id, id))
+
+
+@router.put("/{id}/pabx-avisos")
+def put_pabx_avisos(
+    machine_id: UUID,
+    id: UUID,
+    body: PabxAvisos,
+    db: Session = Depends(get_db),
+    ctx: Contexto = Depends(get_contexto),
+):
+    """Define os ramais e troncos do PABX que NÃO geram notificação ("ramal:1009", "tronco:LINHA"). Lista completa."""
+    from services.notificacoes import verificar_pabx_equipamento
+
+    nvr = _obter_pabx(db, ctx, machine_id, id)
+    try:
+        itens = servico_pabx.normalizar_sem_aviso(body.sem_aviso)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    nvr.config_extra = {**(nvr.config_extra or {}), "sem_aviso": itens}
+    registrar_alteracao(db, machine_id, ctx.feito_por,
+                        f"alterou os avisos do PABX '{nvr.name}': {len(itens)} ramal(is)/tronco(s) sem aviso.", nvr.name)
+    db.commit()
+    try:
+        verificar_pabx_equipamento(db, nvr)  # fecha na hora os avisos do que foi desmarcado
+        db.commit()
+    except Exception:
+        logger.exception("Falha ao reavaliar os avisos do PABX '%s'", nvr.name)
+        db.rollback()
+    db.refresh(nvr)
+    return _resposta_pabx(nvr)
 
 
 # ─── Alarmes (DEFENSE) ──────────────────────────────────────────────────────

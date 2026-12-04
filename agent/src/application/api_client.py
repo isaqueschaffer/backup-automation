@@ -443,6 +443,11 @@ def send_status_antenas(conf: dict, equipamentos: list) -> bool:
                         "Erro ao enviar status das antenas")
 
 
+def send_status_pabx(conf: dict, equipamentos: list) -> bool:
+    return _enviar_json(conf, "/api/v1/agent/pabx/status", {"equipamentos": equipamentos}, 60,
+                        "Erro ao enviar status do PABX")
+
+
 def send_status_alarmes(conf: dict, equipamentos: list) -> bool:
     return _enviar_json(conf, "/api/v1/agent/defense/alarmes/status", {"equipamentos": equipamentos}, 60,
                         "Erro ao enviar status dos alarmes")

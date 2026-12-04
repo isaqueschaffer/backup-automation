@@ -165,7 +165,7 @@ class TestIssabel(unittest.TestCase):
         from src.pabx import issabel
         with mock.patch.object(issabel.requests, "Session") as sessao:
             res = issabel.realizar_backup_issabel({"name": "PABX", "username": "admin"}, Path("."))
-        self.assertEqual(res, {"nome": "PABX", "status": "ERRO", "cameras": None})
+        self.assertEqual(res, {"nome": "PABX", "status": "ERRO", "cameras": None, "motivo": "IP do PABX não informado"})
         sessao.assert_not_called()
 
     def test_url_de_download_igual_nas_duas_rotas(self):

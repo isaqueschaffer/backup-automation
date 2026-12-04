@@ -34,6 +34,7 @@ from schemas import (
     StatusAlarmeReport,
     StatusHikCentralReport,
     StatusAntenaReport,
+    StatusPabxReport,
     StatusOltReport,
     RTSPTestResponse,
     TIPOS_EQUIPAMENTO,
@@ -742,6 +743,36 @@ def receive_antenas_status(
             verificar_antenas_equipamento(db, nvr, agora)
         except Exception:
             _logger_notificacoes.exception("Falha ao verificar as antenas de '%s'", nvr.name)
+    db.commit()
+    return {"status": "ok", "atualizados": atualizados}
+
+
+@router.post("/pabx/status")
+def receive_pabx_status(
+    body: StatusPabxReport,
+    machine: Machine = Depends(get_current_machine),
+    db: Session = Depends(get_db),
+):
+    """Estado periódico dos PABX Issabel (ramais, troncos, filas e saúde), lido pelo agente na interface web.
+    Já verifica as notificações PABX e PABX_RAMAL do equipamento."""
+    from services.notificacoes import verificar_pabx_equipamento
+    from services.pabx import mesclar_status
+
+    _recusar_se_bloqueada(machine)
+
+    agora = datetime.utcnow()  # naive em UTC (REGRA-001)
+    atualizados = 0
+    for item in body.equipamentos:
+        nvr = _equipamento_ativo_por_nome(db, machine, item.nome)
+        if not nvr or (nvr.tipo or "").upper() != "PABX":
+            continue
+        nvr.pabx_status = mesclar_status(nvr.pabx_status, item.model_dump(), agora)
+        historico.com_seguranca(db, "PABX", lambda: historico.registrar_pabx(db, nvr, nvr.pabx_status, agora))
+        atualizados += 1
+        try:
+            verificar_pabx_equipamento(db, nvr, agora)
+        except Exception:
+            _logger_notificacoes.exception("Falha ao verificar o PABX '%s'", nvr.name)
     db.commit()
     return {"status": "ok", "atualizados": atualizados}
 

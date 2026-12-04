@@ -411,6 +411,16 @@ def executar_backup_tunel(trigger: str = "scheduled", somente=None, agendado_par
                  extra={"enviar_servidor": True})
 
 
+def _depois_do_envio(enviados: List[dict], apos_envio: dict) -> None:
+    """Roda as ações que dependem do recebimento, só para os equipamentos que foram no ZIP aceito pelo servidor."""
+    for r in enviados:
+        for acao in apos_envio.get(r["nome"], []):
+            try:
+                acao()
+            except Exception as e:
+                logging.warning(f"  [TUNEL] {r['nome']}: ação depois do envio falhou: {e}")
+
+
 def _enviar(conf: dict, server_cfg: dict, resultados: List[dict], senha: Optional[str], client_name: str,
             started_at: datetime, trigger: str, agendado_para: Optional[datetime] = None) -> None:
     from src.application.api_client import corrigir_resultado, post_report
@@ -419,6 +429,8 @@ def _enviar(conf: dict, server_cfg: dict, resultados: List[dict], senha: Optiona
     from src.backup.tunel_preparo import nomear_planilhas
 
     prontos = [r for r in resultados if r["status"] == "PRONTO"]
+    # O que só pode ser feito com o arquivo já no servidor (ex.: apagar do PABX o backup gerado)
+    apos_envio = {r["nome"]: r.pop("_apos_envio") for r in resultados if r.get("_apos_envio")}
     planilhas = {r["nome"]: r.pop("_planilha") for r in resultados if r.get("_planilha")}
     extras = nomear_planilhas(planilhas, server_cfg.get("customer_name"), client_name)
     for r in prontos:
@@ -439,6 +451,7 @@ def _enviar(conf: dict, server_cfg: dict, resultados: List[dict], senha: Optiona
         logging.info(f"  [TUNEL] Enviando {len(pendentes)} equipamento(s) em {nome_zip}")
         ok, erro_leitura = enviar_em_tunel(conf, backup_id, nome_zip, pendentes, senha, extras)
         if ok:
+            _depois_do_envio(pendentes, apos_envio)
             break
         if erro_leitura is not None and getattr(erro_leitura, "item", None):
             culpado = erro_leitura.item

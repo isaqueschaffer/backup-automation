@@ -1,4 +1,4 @@
-"""Status periódicos de ANTENA, OLT, DEFENSE (alarmes) e HIKCENTRAL, filtrados para o dashboard e para as consultas das IAs.
+"""Status periódicos de ANTENA, OLT, PABX, DEFENSE (alarmes) e HIKCENTRAL, filtrados para o dashboard e para as consultas das IAs.
 
 Esses equipamentos guardam só o último status enviado pelo agente, numa coluna JSON. Cada função `*_publico` é a
 lista branca do que pode sair para o cliente (vale o link público): nada de IP, MAC, serial, texto de erro ou
@@ -29,6 +29,10 @@ LIMITE_SINAL_BOM_DBM = -25.5        # iguais aos do agente (agent/src/olt/unm_te
 LIMITE_SINAL_CRITICO_DBM = -27.0
 LIMITE_ONUS_POR_OLT = 2048          # lista por OLT; as com problema vêm primeiro, então o corte nunca as esconde
 ESTADOS_ONU = ("ONLINE", "OFFLINE", "FALHA", "SEM_ENERGIA")
+
+# PABX (Issabel)
+LIMIAR_PABX_CRITICO_S = 10 * 60      # igual a LIMIAR_PABX_RAMAL_MIN da notificação
+LIMITE_PABX_DADOS_MIN = 20           # igual a LIMIAR_PABX_SEM_DADOS_MIN (o agente envia a cada 3 min)
 
 # Centrais de alarme (DEFENSE)
 LIMITE_ALARME_DADOS_MIN = 20        # igual a LIMIAR_ALARME_SEM_DADOS_MIN (o agente envia a cada 5 min)
@@ -443,3 +447,54 @@ def _hik_licenca(raw: Any, agora: datetime, problema) -> Optional[Dict[str, Any]
         elif dias <= LIMIAR_SUPORTE_DIAS:
             problema("atencao", "backup", f"{rotulo} do HikCentral vence em {dias} dia(s)")
     return {"canais_usados": usados, "canais_total": total, **datas}
+
+
+# ─── PABX (Issabel) ─────────────────────────────────────────────────────
+_TELEFONE = re.compile(r"\+?\d[\d .()-]{6,}\d")
+
+
+def _sem_telefone(v: Any, limite: int) -> Optional[str]:
+    """Texto cortado e sem sequências com cara de telefone (nome de ramal ou tronco pode trazer o número da linha)."""
+    t = _texto(v, limite)
+    return _TELEFONE.sub("•••", t) if t else None
+
+
+def _linha_pabx(item: dict, chave: str, prefixo: str, ignorados: set, agora: datetime) -> Dict[str, Any]:
+    ident = str(item.get(chave) or "")
+    fora = item.get("status") == "OFFLINE"
+    fora_s = segundos_desde(agora, data_status(item.get("offline_desde"))) if fora else None
+    if not fora:
+        nivel = "ok"
+    elif f"{prefixo}:{ident}" in ignorados:
+        nivel = "neutro"
+    else:
+        nivel = "critico" if fora_s is not None and fora_s > LIMIAR_PABX_CRITICO_S else "atencao"
+    return {"nome": _sem_telefone(item.get("nome"), 80) or _sem_telefone(ident, 40) or "?",
+            "online": not fora, "fora_segundos": fora_s, "nivel": nivel}
+
+
+def pabx_publico(raw: Any, ignorados: set, agora: datetime) -> Optional[Dict[str, Any]]:
+    """Ramais (número e nome), troncos e filas de um PABX, problemas primeiro. Ficam de fora IP, aparelho, saúde do
+    servidor, endereço do provedor e telefones. `ignorados` = itens sem aviso: offline aparece sem cor de alerta."""
+    if not isinstance(raw, dict):
+        return None
+    brutos_troncos = [t for t in (raw.get("troncos") or [])[:200] if isinstance(t, dict)]
+    como_tronco = {str(t.get("peer")) for t in brutos_troncos if t.get("ramal")}
+    ramais = []
+    for r in (raw.get("ramais") or [])[:1000]:
+        if isinstance(r, dict) and str(r.get("numero")) not in como_tronco:
+            ramais.append({**_linha_pabx(r, "numero", "ramal", ignorados, agora), "numero": _texto(r.get("numero"), 10) or ""})
+    troncos = [_linha_pabx(t, "peer", "tronco", ignorados, agora) for t in brutos_troncos if not t.get("desativado")]
+    filas = [{"numero": _sem_telefone(f.get("numero"), 20) or "?", "esperando": _inteiro(f.get("esperando")),
+              "atendidas": _inteiro(f.get("atendidas")), "abandonadas": _inteiro(f.get("abandonadas"))}
+             for f in (raw.get("filas") or [])[:100] if isinstance(f, dict)]
+    ramais.sort(key=lambda x: (ORDEM_NIVEL[x["nivel"]], x["numero"]))
+    troncos.sort(key=lambda x: (ORDEM_NIVEL[x["nivel"]], x["nome"].lower()))
+    return {
+        "ramais_total": len(ramais), "ramais_online": sum(r["online"] for r in ramais),
+        "troncos_total": len(troncos), "troncos_online": sum(t["online"] for t in troncos),
+        "registros_fora": sum(1 for r in (raw.get("registros") or []) if isinstance(r, dict) and r.get("ok") is not True),
+        "telefonia_parada": (raw.get("asterisk") or {}).get("ativo") is False,
+        "falha_leitura": bool(raw.get("erro")),
+        "ramais": ramais, "troncos": troncos, "filas": filas,
+    }

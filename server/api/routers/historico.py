@@ -31,7 +31,7 @@ def historico_da_maquina(machine_id: UUID, periodo: str = _PERIODO, de: Optional
 @router.get("/ocorrencias")
 def ocorrencias_da_maquina(machine_id: UUID, periodo: str = _PERIODO, de: Optional[date] = _DE,
                            ate: Optional[date] = _ATE,
-                           categoria: Optional[str] = Query(None, description="AGENTE, SISTEMA, DISCO, EVENTO_DISCO (erro de disco no log do Windows), ENERGIA (desligamento inesperado), CAMERA, GRAVACAO, HD, ONU, SINAL, ANTENA, CENTRAL, PARTICAO, DISPARO ou LEITURA"),
+                           categoria: Optional[str] = Query(None, description="AGENTE, SISTEMA, DISCO, EVENTO_DISCO (erro de disco no log do Windows), ENERGIA (desligamento inesperado), CAMERA, GRAVACAO, HD, ONU, SINAL, ANTENA, CENTRAL, PARTICAO, DISPARO, RAMAL, TRONCO, PABX (telefonia parada) ou LEITURA"),
                            limite: int = Query(300, ge=1, le=consulta.MAX_EVENTOS),
                            db: Session = Depends(get_db), ctx: Contexto = Depends(get_contexto)):
     """Períodos em que algo esteve fora do normal na máquina (quedas, câmeras offline, ONUs, antenas, alarmes, discos)."""
@@ -45,7 +45,7 @@ def ocorrencias_da_maquina(machine_id: UUID, periodo: str = _PERIODO, de: Option
 def historico_do_equipamento(machine_id: UUID, equipamento_id: UUID, periodo: str = _PERIODO,
                              de: Optional[date] = _DE, ate: Optional[date] = _ATE, db: Session = Depends(get_db),
                              ctx: Contexto = Depends(get_contexto)):
-    """Histórico de um equipamento: gráficos (câmeras, gravador, OLT, antenas, alarmes), ocorrências e ONUs."""
+    """Histórico de um equipamento: gráficos (câmeras, gravador, OLT, antenas, alarmes, PABX), ocorrências e ONUs."""
     maquina = obter_maquina(db, ctx, machine_id)
     agora = datetime.utcnow()
     return consulta.historico_equipamento(db, maquina, equipamento_id,

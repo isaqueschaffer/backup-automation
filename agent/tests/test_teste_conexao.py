@@ -64,7 +64,7 @@ class Execucao(unittest.TestCase):
         r = self._rodar({"tipo": "PABX", "name": "p", "ip": f"http://127.0.0.1:{porta}", "password": "segredo"})
         self.assertFalse(r["ok"])
         final = self.estados[-1]
-        self.assertEqual([e["estado"] for e in final["etapas"]], ["erro", "pulado"])
+        self.assertEqual([e["estado"] for e in final["etapas"]], ["erro", "pulado", "pulado", "pulado"])
 
     def test_senha_nunca_sai_na_mensagem(self):
         with mock.patch.object(tc, "_testar_generico", side_effect=RuntimeError("falhou com senha segredo123")):

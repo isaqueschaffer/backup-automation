@@ -34,6 +34,7 @@ def _pyinstaller_hidden_imports():
     import src.application.captura_noite_vms  # noqa: F401
     import src.application.status_olt  # noqa: F401
     import src.application.status_antena  # noqa: F401
+    import src.application.status_pabx  # noqa: F401
     import src.mikrotik.antenas  # noqa: F401
     import src.application.teste_conexao  # noqa: F401
     import src.application.leitura_cameras  # noqa: F401
@@ -642,6 +643,13 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
         self._ciclo_loop(conf, 90, INTERVALO_ANTENA_S, coletar_status_antenas, send_status_antenas,
                          "Falha no ciclo de status das antenas")
 
+    def _pabx_loop(self, conf: dict):
+        """Ramais, troncos, filas e saúde dos PABX Issabel, lidos pela interface web (só consultas)."""
+        from src.application.api_client import send_status_pabx
+        from src.application.status_pabx import INTERVALO_PABX_S, coletar_status_pabx
+        self._ciclo_loop(conf, 105, INTERVALO_PABX_S, coletar_status_pabx, send_status_pabx,
+                         "Falha no ciclo de status do PABX")
+
     def _alarmes_loop(self, conf: dict):
         """Alarmes das centrais Intelbras cadastradas nos equipamentos DEFENSE, independente do backup diário."""
         from src.application.api_client import send_status_alarmes
@@ -799,6 +807,7 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
             threading.Thread(target=self._alarmes_loop, args=(conf,), daemon=True).start()
             threading.Thread(target=self._antena_loop, args=(conf,), daemon=True).start()
             threading.Thread(target=self._hikcentral_loop, args=(conf,), daemon=True).start()
+            threading.Thread(target=self._pabx_loop, args=(conf,), daemon=True).start()
             threading.Thread(target=self._vigia_backup_loop, daemon=True).start()
             threading.Thread(target=self._logs_loop, args=(conf,), daemon=True).start()
             threading.Thread(target=self._agenda_loop, args=(conf,), daemon=True).start()

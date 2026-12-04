@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, selectinload
 from models import ConfiguracaoNotificacao, Conta, Machine, NotificacaoPersonalizada, NVR, Notificacao, Usuario
 from database import encerrar_transacao
 from services import eventos_sistema
+from services import pabx as servico_pabx
 from services.camera_offline import formatar_offline_ha, opcoes_cameras_sem_fotos, segundos_offline
 from services.datas import FORMATO_STATUS, para_utc_naive
 from services.datas import ler_data_status as _data_status
@@ -29,6 +30,10 @@ LIMIAR_CAMERA_OFFLINE_MIN = 15    # câmera marcada para notificar, offline por 
 LIMIAR_ALARME_SEM_DADOS_MIN = 20  # status dos alarmes mais velho que isso (agente coleta a cada 5 min) não abre nem fecha alerta
 LIMIAR_ANTENA_OFFLINE_MIN = 10    # antena marcada para notificar, fora do ar por mais que isso = notificação (o agente coleta a cada 3 min)
 LIMIAR_ANTENA_SEM_DADOS_MIN = 20  # status das antenas mais velho que isso não abre nem fecha alerta
+LIMIAR_PABX_RAMAL_MIN = 10        # ramal offline por mais que isso = notificação (o agente coleta a cada 3 min)
+LIMIAR_PABX_MIN = 5               # tronco/registro fora ou Asterisk parado por mais que isso
+LIMIAR_PABX_FALHA_MIN = 10        # PABX sem leitura por mais que isso
+LIMIAR_PABX_SEM_DADOS_MIN = 20    # status do PABX mais velho que isso não abre nem fecha alerta
 LIMIAR_OLT_MIN = 10              # ONU offline/sinal crítico por mais que isso entra no alerta da OLT (o agente coleta a cada 30 s a 5 min)
 LIMIAR_OLT_SEM_DADOS_MIN = 20    # status da OLT mais velho que isso não abre nem fecha alerta
 LIMIAR_DISCO_SEM_DADOS_MIN = 90  # SMART lido há mais que isso (agente lê a cada 30 min) ou máquina sem ping: não abre nem fecha
@@ -576,6 +581,198 @@ def verificar_antenas(db: Session, agora: Optional[datetime] = None) -> int:
     return enviados
 
 
+# ─── PABX Issabel: troncos, ramais, serviço, disco e relógio ──────────────────────────────
+
+def _enviar_email_pabx(db: Session, conta: Conta, assunto: str, linhas: list, tipo: str, machine_id=None) -> bool:
+    corpo = "".join(f"<p>{html.escape(linha)}</p>" for linha in linhas)
+    return _enviar_email(db, conta, assunto[:200], "\n".join(linhas), corpo, f"PABX '{assunto}'", tipo, machine_id)
+
+
+def _fora_ha(item: dict, agora: datetime, limiar_min: int, campo: str = "offline_desde") -> Optional[str]:
+    """Texto "há X" se o item está fora há pelo menos `limiar_min`; None caso contrário."""
+    desde = _data_status(item.get(campo))
+    if desde is None or agora - desde < timedelta(minutes=limiar_min):
+        return None
+    return formatar_offline_ha(int((agora - desde).total_seconds()))
+
+
+def situacoes_pabx(nvr: NVR, agora: datetime) -> tuple:
+    """({referencia: (tipo, titulo, mensagem)}, avaliavel). `avaliavel(referencia)` diz se a leitura atual permite
+    fechar um alerta: sem ler o PABX (ou com o Asterisk parado) não dá para saber se um ramal voltou."""
+    status = nvr.pabx_status or {}
+    saida: dict = {}
+    sufixo = _sufixo_origem(nvr)
+    onde = f"do PABX '{nvr.name}'{sufixo}"
+
+    def alerta(referencia: str, titulo: str, mensagem: str, tipo: str = "PABX") -> None:
+        saida[referencia[:120]] = (tipo, titulo[:255], mensagem)
+
+    if status.get("erro"):
+        ha = _fora_ha(status, agora, LIMIAR_PABX_FALHA_MIN, "erro_desde")
+        if ha:
+            alerta("FALHA", f"PABX '{nvr.name}'{sufixo} sem leitura",
+                   f"O agente não consegue ler o estado {onde} {ha}: {status.get('erro')}")
+        return saida, lambda referencia: False
+
+    asterisk = status.get("asterisk") or {}
+    parado = asterisk.get("ativo") is False
+    ignorados = servico_pabx.sem_aviso(nvr.config_extra)
+    como_tronco = servico_pabx.ramais_que_sao_tronco(status)
+    if parado:
+        ha = _fora_ha(asterisk, agora, LIMIAR_PABX_MIN, "parado_desde")
+        if ha:
+            alerta("ASTERISK", f"Telefonia parada no PABX '{nvr.name}'{sufixo}",
+                   f"O serviço Asterisk {onde} está parado {ha}.")
+    else:
+        for t in servico_pabx.dicionarios(status.get("troncos"), servico_pabx.MAX_TRONCOS):
+            if t.get("status") != "OFFLINE" or t.get("desativado") or f"tronco:{t.get('peer')}" in ignorados:
+                continue
+            ha = _fora_ha(t, agora, LIMIAR_PABX_MIN)
+            if ha:
+                nome = t.get("nome") or t.get("peer")
+                alerta(f"TRONCO:{t.get('peer')}", f"Tronco '{nome}' fora no PABX '{nvr.name}'{sufixo}",
+                       f"O tronco '{nome}' {onde} está sem comunicação {ha}.")
+        for r in servico_pabx.dicionarios(status.get("registros"), servico_pabx.MAX_REGISTROS):
+            if r.get("ok") is True:
+                continue
+            ha = _fora_ha(r, agora, LIMIAR_PABX_MIN)
+            if ha:
+                alerta(f"REGISTRO:{r.get('servidor')}", f"Registro no provedor falhando no PABX '{nvr.name}'{sufixo}",
+                       f"O registro em {r.get('servidor')} {onde} está com a situação '{r.get('estado')}' {ha}.")
+        for r in servico_pabx.dicionarios(status.get("ramais"), servico_pabx.MAX_RAMAIS):
+            numero = str(r.get("numero"))
+            if r.get("status") != "OFFLINE" or f"ramal:{numero}" in ignorados or numero in como_tronco:
+                continue
+            ha = _fora_ha(r, agora, LIMIAR_PABX_RAMAL_MIN)
+            if ha:
+                nome = r.get("nome") or numero
+                rotulo = numero if nome == numero else f"{numero} ({nome})"
+                alerta(numero, f"Ramal {rotulo} offline no PABX '{nvr.name}'{sufixo}",
+                       f"O ramal {rotulo} {onde} está offline {ha}.", "PABX_RAMAL")
+
+    saude = status.get("saude") or {}
+    if servico_pabx.disco_cheio(saude):
+        alerta("DISCO", f"Disco quase cheio no PABX '{nvr.name}'{sufixo}",
+               f"O disco {onde} está com {saude['disco_pct']:.0f}% de uso.")
+    if servico_pabx.relogio_errado(saude):
+        alerta("RELOGIO", f"Relógio errado no PABX '{nvr.name}'{sufixo}",
+               f"O relógio {onde} está {servico_pabx.texto_diferenca(saude['relogio_diferenca_s'])} em relação ao "
+               "horário de Brasília. Relatórios de ligação e regras de horário saem errados.")
+
+    def avaliavel(referencia: str) -> bool:
+        if referencia in ("FALHA", "ASTERISK"):
+            return True
+        if referencia == "DISCO":
+            return servico_pabx.numero(saude.get("disco_pct")) is not None
+        if referencia == "RELOGIO":
+            return servico_pabx.numero(saude.get("relogio_diferenca_s")) is not None
+        return not parado
+
+    return saida, avaliavel
+
+
+def _voltou_pabx(nvr: NVR, referencia: str, tipo: str) -> Optional[str]:
+    """Frase de "normalizou" para o alerta fechado; None quando ele fechou por sair do cadastro ou ser desmarcado."""
+    status = nvr.pabx_status or {}
+    onde = f"do PABX '{nvr.name}'{_sufixo_origem(nvr)}"
+    if tipo == "PABX_RAMAL":
+        r = next((x for x in status.get("ramais") or [] if str(x.get("numero")) == referencia), None)
+        return f"O ramal {referencia} {onde} voltou." if r and r.get("status") != "OFFLINE" else None
+    if referencia.startswith("TRONCO:"):
+        peer = referencia[7:]
+        t = next((x for x in status.get("troncos") or [] if x.get("peer") == peer), None)
+        if t and t.get("status") != "OFFLINE":
+            return f"O tronco '{t.get('nome') or peer}' {onde} voltou."
+        return None
+    if referencia.startswith("REGISTRO:"):
+        return f"O registro em {referencia[9:]} {onde} voltou."
+    textos = {"FALHA": f"A leitura {onde} voltou.", "ASTERISK": f"O serviço Asterisk {onde} voltou.",
+              "DISCO": f"O disco {onde} voltou a ter espaço.", "RELOGIO": f"O relógio {onde} voltou ao normal."}
+    return textos.get(referencia)
+
+
+def verificar_pabx_equipamento(db: Session, nvr: NVR, agora: Optional[datetime] = None) -> int:
+    """Abre/atualiza/resolve as notificações de um PABX (tipo PABX: serviço, troncos, registros, disco, relógio e
+    falha de leitura; PABX_RAMAL: um alerta por ramal, com um e-mail só juntando os ramais) e manda o e-mail diário de
+    cada alerta aberto. Leitura velha não muda nada: a queda do agente já tem a própria notificação. Retorna quantos
+    e-mails saíram."""
+    agora = agora or datetime.utcnow()
+    conta_id = nvr.machine.conta_id
+    abertas = db.query(Notificacao).filter(
+        Notificacao.conta_id == conta_id, Notificacao.tipo.in_(("PABX", "PABX_RAMAL")), Notificacao.nvr_id == nvr.id,
+        Notificacao.resolvido_em.is_(None),
+    ).all()
+    if not servico_pabx.monitorado(nvr.config_extra):
+        for notif in abertas:
+            notif.resolvido_em = agora
+        return 0
+
+    coletado = _data_status((nvr.pabx_status or {}).get("atualizado_em"))
+    if coletado is None or agora - coletado > timedelta(minutes=LIMIAR_PABX_SEM_DADOS_MIN):
+        return 0
+
+    situacoes, avaliavel = situacoes_pabx(nvr, agora)
+    conta, machine_id, nome_pabx = nvr.machine.conta, nvr.machine_id, nvr.name
+    sufixo = _sufixo_origem(nvr)
+    ignorados = servico_pabx.sem_aviso(nvr.config_extra)
+    voltaram: dict = {"PABX": [], "PABX_RAMAL": []}
+    for notif in abertas:
+        if notif.referencia in situacoes:
+            continue
+        desmarcado = (f"ramal:{notif.referencia}" in ignorados if notif.tipo == "PABX_RAMAL"
+                      else notif.referencia.startswith("TRONCO:") and f"tronco:{notif.referencia[7:]}" in ignorados)
+        if not desmarcado and not avaliavel(notif.referencia):
+            continue
+        notif.resolvido_em = agora
+        frase = None if desmarcado else _voltou_pabx(nvr, notif.referencia, notif.tipo)
+        if frase and notif.ultimo_email_em is not None:
+            voltaram[notif.tipo].append(frase)
+
+    avisar: dict = {"PABX": [], "PABX_RAMAL": []}
+    for referencia, (tipo, titulo, mensagem) in situacoes.items():
+        notif = abrir_ou_atualizar(db, conta_id, tipo, titulo, mensagem, nvr_id=nvr.id, referencia=referencia)
+        if notif.ultimo_email_em != agora.date():
+            avisar[tipo].append((notif, titulo, mensagem))
+    if not conta:
+        return 0
+
+    enviados = 0
+    # Um e-mail por problema do PABX; os ramais vão juntos num só, para uma queda geral não virar dezenas de e-mails
+    lotes = [[item] for item in avisar["PABX"]]
+    if avisar["PABX_RAMAL"]:
+        lotes.append(avisar["PABX_RAMAL"])
+    for lote in lotes:
+        tipo = "PABX_RAMAL" if lote is avisar["PABX_RAMAL"] else "PABX"
+        assunto = lote[0][1] if len(lote) == 1 else f"{len(lote)} ramais offline no PABX '{nome_pabx}'{sufixo}"
+        if _enviar_email_pabx(db, conta, assunto, [m for _, _, m in lote], tipo, machine_id):
+            enviados += 1
+            for notif, _, _ in lote:
+                notif.ultimo_email_em = agora.date()
+    for tipo, frases in voltaram.items():
+        if not frases:
+            continue
+        grupos = [frases] if tipo == "PABX_RAMAL" else [[f] for f in frases]
+        for grupo in grupos:
+            assunto = grupo[0] if len(grupo) == 1 else f"{len(grupo)} ramais voltaram no PABX '{nome_pabx}'{sufixo}"
+            if _enviar_email_pabx(db, conta, assunto, grupo, tipo, machine_id):
+                enviados += 1
+    return enviados
+
+
+def verificar_pabx(db: Session, agora: Optional[datetime] = None) -> int:
+    """Roda `verificar_pabx_equipamento` em todos os PABX ativos. Retorna quantos e-mails saíram."""
+    enviados = 0
+    nvrs = db.query(NVR).join(Machine, NVR.machine_id == Machine.id).filter(
+        NVR.tipo == "PABX", NVR.active == True, Machine.active == True  # noqa: E712
+    ).all()
+    for nvr in nvrs:
+        try:
+            enviados += verificar_pabx_equipamento(db, nvr, agora)
+        except Exception:
+            logger.exception("Falha ao verificar o PABX '%s' (%s)", getattr(nvr, "name", ""), getattr(nvr, "id", None))
+    return enviados
+
+
 # ─── OLT: ONUs offline e sinal óptico crítico (opt-in por equipamento OLT, NVR.olt_notificar) ───────────────
 
 ESTADOS_ONU_OFFLINE = {"SEM_ENERGIA": "sem energia", "FALHA": "fibra desconectada", "OFFLINE": "offline"}
@@ -814,7 +1011,7 @@ def verificar_notificacoes(db: Session) -> dict:
     """Roda as verificações (cada uma isolada: uma falhar não impede as outras) e salva. Usada pela tarefa
     de fundo do main.py. Retorna um pequeno resumo para o log."""
     resumo = {"emails_licenca": 0, "emails_personalizadas": 0, "emails_camera_offline": 0, "emails_alarme": 0,
-              "emails_antena": 0, "emails_olt": 0, "emails_disco": 0}
+              "emails_antena": 0, "emails_olt": 0, "emails_disco": 0, "emails_pabx": 0}
     etapas = [
         ("emails_licenca", verificar_licencas_unm2000, "licenças da UNM2000"),
         (None, verificar_backups_falhos, "backups com falha"),
@@ -823,6 +1020,7 @@ def verificar_notificacoes(db: Session) -> dict:
         ("emails_alarme", verificar_alarmes, "alarmes"),
         ("emails_olt", verificar_olts, "ONUs das OLTs"),
         ("emails_antena", verificar_antenas, "antenas"),
+        ("emails_pabx", verificar_pabx, "PABX"),
         ("emails_disco", verificar_discos_servidor, "discos dos servidores"),
         ("emails_personalizadas", verificar_personalizadas, "notificações personalizadas"),
     ]
