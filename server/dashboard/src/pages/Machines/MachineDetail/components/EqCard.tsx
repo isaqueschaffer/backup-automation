@@ -1,0 +1,204 @@
+import { Activity, Cable, CalendarClock, CloudLightning, Edit2, FolderOpen, Image, MonitorCheck, Pause, Phone, PlugZap, RadioTower, RefreshCw, Siren, Trash2, Video } from "lucide-react";
+import MenuAcoes from "../../../../components/MenuAcoes";
+import { NVR } from "../../../../api/types";
+import { fmtDate } from "../../../../utils/date";
+import { AgendaBackup, fmtAgenda, normalizarAgenda } from "../../../../utils/agenda";
+import { eqCor, eqIcone } from "./eqTipos";
+
+// Câmeras e antenas são só monitoramento: não entram no backup
+export const eqFazBackup = (tipo: string) => tipo !== "CAMERA" && tipo !== "ANTENA";
+
+// Agenda do backup do equipamento: a própria ou a da máquina/cliente (herdada)
+function SeloAgenda({ eq, agendaMaquina }: { eq: NVR; agendaMaquina?: AgendaBackup }) {
+  const propria = !!eq.agenda;
+  const agenda = propria ? normalizarAgenda(eq.agenda) : agendaMaquina;
+  if (!agenda) return null;
+  const dica = `${propria ? "Agenda própria deste equipamento" : "Segue a agenda da máquina"}.\nÚltimo backup deste equipamento: ${fmtDate(eq.ultimo_backup_em, { empty: "ainda não registrado" })}`;
+  return (
+    <span title={dica} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+      <CalendarClock size={12} /> {fmtAgenda(agenda)}
+      <span style={{ opacity: 0.75 }}>{propria ? "· própria" : "· da máquina"}</span>
+    </span>
+  );
+}
+
+// Selo do último "Testar conexão" gravado no equipamento
+function SeloConexao({ eq }: { eq: NVR }) {
+  const st = eq.conexao_status;
+  const [cor, fundo, texto] = !st
+    ? ["var(--text-muted)", "rgba(255,255,255,0.05)", "Conexão não testada"]
+    : st.ok
+      ? ["var(--ok)", "var(--ok-bg)", "Conectado"]
+      : ["var(--err)", "var(--err-bg)", "Falha na conexão"];
+  const dica = st
+    ? `${st.mensagem || ""}
+Testado em ${fmtDate(st.testado_em)}`.trim()
+    : "Use \"Testar\" para o agente conferir o IP e o login deste equipamento.";
+  return (
+    <span title={dica} style={{
+      fontSize: 11, fontWeight: 600, padding: "2px 8px", borderRadius: 999, background: fundo, color: cor,
+      display: "inline-flex", alignItems: "center", gap: 5, whiteSpace: "nowrap",
+    }}>
+      <span style={{ width: 6, height: 6, borderRadius: "50%", background: cor }} />
+      {texto}{st ? ` · ${fmtDate(st.testado_em, { short: true })}` : ""}
+    </span>
+  );
+}
+
+export default function EqCard({ eq, agendaMaquina, somenteLeitura, podeTestar = !somenteLeitura, onDelete, onViewRecording, onViewCameras, onViewTelemetry, onViewOlt, onTestConexao, onViewAlarmes, onViewAntenas, onViewHikCentral, onViewPabx, onEdit, onToggleActive, onBackupAgora }: {
+  eq: NVR;
+  // Agenda que o equipamento herda quando não tem a própria (a da máquina ou a do Cliente)
+  agendaMaquina?: AgendaBackup;
+  somenteLeitura?: boolean;
+  podeTestar?: boolean;
+  onDelete: () => void;
+  onViewRecording: () => void;
+  onViewCameras?: () => void;
+  onViewTelemetry?: () => void;
+  onViewOlt?: () => void;
+  onTestConexao?: () => void;
+  onViewAlarmes?: () => void;
+  onViewAntenas?: () => void;
+  onViewHikCentral?: () => void;
+  onViewPabx?: () => void;
+  onEdit: () => void;
+  onToggleActive: () => void;
+  // "Fazer backup só deste": fora da agenda, no próximo contato do agente
+  onBackupAgora?: () => void;
+}) {
+  const color = eqCor(eq.tipo);
+  const fazBackup = eqFazBackup(eq.tipo);
+
+  return (
+    <div style={{
+      background: "var(--surface-2, rgba(255,255,255,0.03))",
+      border: "1px solid var(--border)", borderRadius: "var(--radius)",
+      padding: "16px 20px", display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap",
+      transition: "border-color 0.15s", opacity: eq.active === false ? 0.6 : 1
+    }}
+      onMouseEnter={e => (e.currentTarget.style.borderColor = color)}
+      onMouseLeave={e => (e.currentTarget.style.borderColor = "var(--border)")}
+    >
+      {/* Icon */}
+      <div style={{
+        width: 42, height: 42, borderRadius: "var(--radius-sm)", flexShrink: 0,
+        background: `${color}18`, border: `1px solid ${color}40`,
+        display: "flex", alignItems: "center", justifyContent: "center", color
+      }}>
+        {eqIcone(eq.tipo)}
+      </div>
+
+      {/* Info */}
+      <div style={{ flex: "1 1 220px", minWidth: 0 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4, flexWrap: "wrap" }}>
+          <span style={{ fontWeight: 700, color: "var(--text-primary)", fontSize: 14 }}>{eq.name}</span>
+          <span style={{ fontSize: 11, fontWeight: 600, padding: "2px 8px", borderRadius: 999, background: `${color}18`, color, border: `1px solid ${color}30` }}>
+            {eq.tipo}
+          </span>
+          {eq.active === false && (
+            <span style={{ fontSize: 11, fontWeight: 600, padding: "2px 8px", borderRadius: 999, background: `var(--warn-bg)`, color: "var(--warn)", border: `1px solid rgba(245,158,11,0.3)` }}>
+              PAUSADO
+            </span>
+          )}
+          <SeloConexao eq={eq} />
+        </div>
+        <div style={{ fontSize: 12, color: "var(--text-muted)", display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+          {eq.tipo === "OLT" || eq.tipo === "DIGIFORT" || eq.tipo === "HIKCENTRAL" ? (
+            <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
+              <FolderOpen size={12} /> {eq.config_extra?.pasta_origem || "—"}
+            </span>
+          ) : (
+            <>
+              <span style={{ fontFamily: "monospace" }}>{eq.ip}</span>
+              {eq.username && <span style={{ display: "flex", alignItems: "center", gap: 3 }}>👤 {eq.username}</span>}
+            </>
+          )}
+          {fazBackup && <SeloAgenda eq={eq} agendaMaquina={agendaMaquina} />}
+        </div>
+      </div>
+
+      {/* Actions */}
+      <div className="eq-acoes" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginLeft: "auto" }}>
+        {(eq.tipo === "NVR" || eq.tipo === "DIGIFORT" || eq.tipo === "DEFENSE") && onViewCameras && (
+          <button className="btn btn-secondary btn-sm" onClick={onViewCameras}
+            style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <Image size={13} /> Galeria
+          </button>
+        )}
+        {(eq.tipo === "NVR" || eq.tipo === "DIGIFORT" || eq.tipo === "DEFENSE") && (
+          <button className="btn btn-secondary btn-sm" onClick={onViewRecording}
+            style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <Video size={13} /> Gravações
+          </button>
+        )}
+        {eq.tipo === "OLT" && onViewOlt && (
+          eq.config_extra?.fabricante_olt === "VSOL" || eq.config_extra?.fabricante_olt === "HUAWEI"
+          || String(eq.config_extra?.olts || "").trim()
+        ) && (
+          <button className="btn btn-secondary btn-sm" onClick={onViewOlt}
+            style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <Cable size={13} /> ONUs
+          </button>
+        )}
+        {eq.tipo === "NVR" && onViewTelemetry && (
+          <button className="btn btn-secondary btn-sm" onClick={onViewTelemetry}
+            style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <Activity size={13} /> Saúde
+          </button>
+        )}
+        {eq.tipo === "ANTENA" && onViewAntenas && (
+          <button className="btn btn-secondary btn-sm" onClick={onViewAntenas}
+            style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <RadioTower size={13} /> Antenas
+          </button>
+        )}
+        {eq.tipo === "PABX" && eq.config_extra?.monitorar !== false && onViewPabx && (
+          <button className="btn btn-secondary btn-sm" onClick={onViewPabx} title="Ramais, troncos, filas e saúde do PABX"
+            style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <Phone size={13} /> Telefonia
+          </button>
+        )}
+        {eq.tipo === "DEFENSE" && onViewAlarmes && (
+          <button className="btn btn-secondary btn-sm" onClick={onViewAlarmes}
+            style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <Siren size={13} /> Alarmes
+          </button>
+        )}
+        {eq.tipo === "HIKCENTRAL" && eq.config_extra?.ler_api && onViewHikCentral && (
+          <button className="btn btn-secondary btn-sm" onClick={onViewHikCentral} title="Alarmes, saúde, backup e licença lidos do HikCentral"
+            style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <MonitorCheck size={13} /> Situação
+          </button>
+        )}
+        {podeTestar && onTestConexao && (
+          <button className="btn btn-secondary btn-sm" onClick={onTestConexao} title="O agente confere se alcança o equipamento e se o login funciona"
+            style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <PlugZap size={13} /> Testar
+          </button>
+        )}
+        {!somenteLeitura && (
+          <>
+            <button className="btn btn-secondary btn-sm" title="Editar equipamento" onClick={onEdit}
+              style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <Edit2 size={13} /> Editar
+            </button>
+            {/* Pausar e remover no menu: a lixeira não fica colada aos botões do dia a dia */}
+            <MenuAcoes compacto rotulo={`Mais ações de ${eq.name}`} acoes={[
+              ...(fazBackup && eq.active !== false && onBackupAgora ? [{
+                rotulo: "Fazer backup só deste",
+                icone: <CloudLightning size={14} />,
+                onClick: onBackupAgora,
+              }] : []),
+              {
+                rotulo: eq.active === false ? "Retomar backup" : "Pausar backup",
+                icone: eq.active === false ? <RefreshCw size={14} /> : <Pause size={14} />,
+                onClick: onToggleActive,
+              },
+              { rotulo: "Remover equipamento", icone: <Trash2 size={14} />, onClick: onDelete, perigo: true },
+            ]} />
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
