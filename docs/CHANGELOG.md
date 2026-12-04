@@ -9,6 +9,13 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-04] — Painel: "Saúde do servidor" e "Câmeras e gravação" crescem e encolhem com a caixa
+
+- **Pedido do usuário**: esses dois componentes do dashboard não aumentavam nem diminuíam ao redimensionar.
+- **Causa**: a escala partia só da largura, relativa ao tamanho padrão. Na "Saúde do servidor" o padrão é a largura total, então entre ¼ e ¾ ficava presa no mínimo (0,75) e nunca aumentava; aumentar a altura não mudava nada em nenhum dos dois.
+- **Correção**: modo de escala novo (`ajustar`, em `Escala.tsx`): usa a maior escala (0,75 a 2,5) em que o conteúdo cabe na largura e na altura; sem caber nem no mínimo, rola em escala legível. Máquinas e gravadores ficam lado a lado quando há largura (`widgets/gradeCartoes.ts`, cartão mínimo de 340 px, ligado por `larguraCartao` no `registry.tsx`). Os demais componentes não mudaram.
+- **Testes**: `tsc --noEmit` OK; conferido no Edge headless com dados de exemplo em caixas de vários tamanhos. Publicado no painel pelo `deploy_producao.ps1`; sem versão nova do agente.
+
 ### [2026-12-04] — Agente 1.1.83: revisão e limpeza do código do agente (etapa 2 de 3) e correção de bugs
 
 - **Pedido do usuário**: continuar a revisão (depois da API) no agente, sem mudar comportamento e corrigindo os bugs claros.

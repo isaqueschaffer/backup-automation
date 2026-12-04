@@ -12,6 +12,8 @@ import {
 } from "../../Machines/MachineDetail/telemetry";
 import { PhysicalDisksLine } from "../../Machines/MachineDetail/components/PhysicalDisks";
 
+import { GRADE_CARTOES } from "./gradeCartoes";
+
 interface Props {
   dados: DadosSaudeServidor;
   widget: WidgetInstancia;
@@ -47,14 +49,7 @@ export default function SaudeServidorWidget({ dados }: Props) {
   }
 
   return (
-    <div
-      style={{
-        height: "100%",
-        display: "flex",
-        flexDirection: "column",
-        gap: 10,
-      }}
-    >
+    <div style={GRADE_CARTOES}>
       {dados.maquinas.map((m) => {
         const t = parseTelemetry(m.telemetria);
         const lvl = t ? overallLevel(t) : null;

@@ -37,6 +37,7 @@ import {
   LARGURA_GRADE_BASE_PX,
 } from "../types";
 import type { ConfigEscala } from "../Escala";
+import { LARGURA_CARTAO_PX } from "./gradeCartoes";
 import NumerosHoje from "../../Overview/blocos/NumerosHoje";
 import SemBackup from "../../Overview/blocos/SemBackup";
 import ListaMaquinas from "../../Overview/blocos/ListaMaquinas";
@@ -70,12 +71,14 @@ export function escalaDe(def: DefinicaoWidget, config: Record<string, unknown>):
   const altura = def.alturaPadrao * ALTURA_LINHA_PX;
   const fluida =
     def.tipo === "historico_backups" || (def.tipo === "status_nvr" && config.visual === "agregado");
+  const modo = def.alturaAutomatica ? "auto" : def.larguraCartao ? "ajustar" : fluida ? "fluida" : "caixa";
   return {
     // descontados o respiro da grade e, nos componentes com moldura, o cartão e o cabeçalho
     base: def.cartaoProprio
       ? { largura: largura - 14, altura: altura - 14 }
       : { largura: largura - 42, altura: altura - 62 },
-    modo: def.alturaAutomatica ? "auto" : fluida ? "fluida" : "caixa",
+    modo,
+    larguraCartao: def.larguraCartao,
   };
 }
 
@@ -98,6 +101,9 @@ export interface DefinicaoWidget {
   alturaMin: number;
   // Conteúdo que preenche a altura da caixa (gráficos): não é ajustado ao conteúdo
   alturaFluida?: boolean;
+  // Cartões que se rearranjam em colunas e crescem/encolhem pela largura e pela altura da caixa:
+  // largura mínima de um cartão em 100%
+  larguraCartao?: number;
   // Blocos próprios da Visão Geral: não aparecem no Dashboard por Cliente
   soVisaoGeral?: boolean;
   // Busca os próprios dados na tela (não espera os do dashboard)
@@ -200,6 +206,7 @@ export const DEFINICOES: Record<string, DefinicaoWidget> = {
     alturaPadrao: 18,
     larguraMin: 4,
     alturaMin: 6,
+    larguraCartao: LARGURA_CARTAO_PX,
     configPadrao: { maquinas: [] },
     campos: [{ chave: "maquinas", tipo: "maquinas", rotulo: "Máquinas exibidas" }],
     renderizar: (dados, widget) => {
@@ -264,6 +271,7 @@ export const DEFINICOES: Record<string, DefinicaoWidget> = {
     alturaPadrao: 12,
     larguraMin: 3,
     alturaMin: 6,
+    larguraCartao: LARGURA_CARTAO_PX,
     configPadrao: { equipamentos: [], apenas_problemas: false },
     campos: [
       { chave: "equipamentos", tipo: "equipamentos", rotulo: "Gravadores e câmeras exibidos", tipos: ["NVR", "DIGIFORT", "DEFENSE", "MIXED", "CAMERA"] },

@@ -1,6 +1,7 @@
 import StatusBadge from "../../../components/StatusBadge";
 import { fmtOfflineHa } from "../../../utils/date";
 import { DadosCameras, WidgetInstancia } from "../types";
+import { GRADE_CARTOES } from "./gradeCartoes";
 
 interface Props {
   dados: DadosCameras;
@@ -26,14 +27,7 @@ export default function CamerasWidget({ dados }: Props) {
   }
 
   return (
-    <div
-      style={{
-        height: "100%",
-        display: "flex",
-        flexDirection: "column",
-        gap: 10,
-      }}
-    >
+    <div style={GRADE_CARTOES}>
       {dados.equipamentos.map((eq) => {
         const total = eq.total || 0;
         const onlinePct = total > 0 ? (eq.online / total) * 100 : 0;
