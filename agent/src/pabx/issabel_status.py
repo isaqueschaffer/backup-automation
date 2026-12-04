@@ -209,7 +209,8 @@ def limpar_aparelho(texto: str) -> Optional[str]:
 
 
 def ler_aparelho(texto: str) -> Optional[str]:
-    m = re.search(r"^\s*Useragent\s*:\s*(.*)$", texto, re.MULTILINE)
+    # Só espaços e tabs em volta: com "\s*" um Useragent vazio (Asterisk 11) pegava a linha seguinte ("Reg. Contact")
+    m = re.search(r"^[ \t]*Useragent[ \t]*:[ \t]*(.*)$", texto, re.MULTILINE)
     return limpar_aparelho(m.group(1)) if m else None
 
 

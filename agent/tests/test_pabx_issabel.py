@@ -179,6 +179,11 @@ class Leitores(unittest.TestCase):
                          11 * 604800 + 4 * 86400 + 3 * 3600 + 17 * 60 + 20)
         self.assertEqual(issabel_status.limpar_aparelho("Fanvil X1S 2.4.12 0c:38:3e:2f:e2:61"), "Fanvil X1S 2.4.12")
         self.assertEqual(issabel_status.limpar_aparelho("Intelbras UAC/3.0 VTO SN:WF0L500"), "Intelbras UAC/3.0 VTO")
+        # Asterisk 11 com o Useragent vazio: não pode pegar a linha de baixo
+        self.assertIsNone(issabel_status.ler_aparelho(
+            "  Useragent    : \n  Reg. Contact : sip:1001@192.168.12.65:5060\n  Qualify Freq : 60000 ms"))
+        self.assertEqual(issabel_status.ler_aparelho("  Useragent    : Yealink SIP-T21P 52.84.0.15\n"),
+                         "Yealink SIP-T21P 52.84.0.15")
 
 
 class Backup(unittest.TestCase):

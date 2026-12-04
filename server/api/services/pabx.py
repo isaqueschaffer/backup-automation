@@ -82,7 +82,9 @@ def _mesclar_itens(anteriores: Any, novos: Any, chave: str, limite: int, fora, a
             novo["ultimo_online"] = prev.get("ultimo_online")
         else:
             novo["offline_desde"], novo["ultimo_online"] = None, agora_txt
-        if not novo.get("aparelho") and prev.get("aparelho"):
+        if str(novo.get("aparelho") or "").startswith("Reg. Contact"):
+            novo["aparelho"] = None  # leitura errada do agente 1.1.85/1.1.86 com Useragent vazio (Asterisk 11)
+        if not novo.get("aparelho") and prev.get("aparelho") and not str(prev["aparelho"]).startswith("Reg. Contact"):
             novo["aparelho"] = prev["aparelho"]
         if not novo.get("ip") and prev.get("ip"):
             novo["ip"], novo["ip_ultimo"] = prev["ip"], True

@@ -86,6 +86,15 @@ def test_mescla_guarda_desde_quando_esta_fora():
     assert depois["saude"]["relogio_diferenca_s"] == 30 - 9 * 60 and "relogio_lido_ha_s" not in depois["saude"]
 
 
+def test_aparelho_lido_errado_e_descartado():
+    errado = _relatorio(ramais=[_ramal("1000", aparelho="Reg. Contact : sip:1000@10.0.0.2:5060")])
+    primeiro = pabx.mesclar_status(None, errado, AGORA)
+    assert primeiro["ramais"][0]["aparelho"] is None
+    guardado = {"ramais": [_ramal("1000", aparelho="Reg. Contact : sip:1000@10.0.0.2:5060")]}
+    depois = pabx.mesclar_status(guardado, _relatorio(ramais=[_ramal("1000", aparelho=None)]), AGORA)
+    assert depois["ramais"][0]["aparelho"] is None
+
+
 def test_falha_de_leitura_e_asterisk_parado_mantem_a_ultima_lista():
     bom = pabx.mesclar_status(None, _relatorio(), AGORA)
     falha = pabx.mesclar_status(bom, {"nome": "x", "erro": "senha recusada"}, AGORA + timedelta(minutes=3))

@@ -9,6 +9,13 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-04] — Agente 1.1.87: aparelho do ramal no Asterisk 11
+
+- **Problema** (visto no PABX do Navarro, Asterisk 11.25.3): com o `Useragent` vazio em `sip show peer`, o leitor do agente pegava a linha seguinte e o aparelho aparecia como "Reg. Contact : sip:1001@IP:porta". IP e latência estavam certos.
+- **Correção**: `issabel_status.ler_aparelho` só aceita espaço e tab em volta do valor (sem aparelho informado, fica "—"); o servidor descarta o texto errado já gravado e não o herda nas próximas leituras (`services/pabx._mesclar_itens`).
+
+---
+
 ### [2026-12-04] — Agente 1.1.86: PABX lido de 30 em 30 s e consulta na hora para as IAs
 
 - **Pedido do usuário**: o PABX precisa de retorno rápido para os técnicos, atualizado o tempo todo como a OLT, e a IA tem de consultar os dados na hora.
