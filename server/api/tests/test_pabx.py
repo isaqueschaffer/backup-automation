@@ -111,14 +111,21 @@ def db():
     sessao.close()
 
 
-def _cenario(db, relatorio=None, config=None):
-    """PABX cujo status foi recebido 15 min antes de AGORA e de novo em AGORA (itens fora há 15 min)."""
+def _tudo_online(relatorio):
+    return {**relatorio, "ramais": [{**r, "status": "ONLINE"} for r in relatorio["ramais"]]}
+
+
+def _cenario(db, relatorio=None, config=None, ramais_ja_vistos=True):
+    """PABX cujo status foi recebido 15 min antes de AGORA e de novo em AGORA (itens fora há 15 min). Com
+    `ramais_ja_vistos`, houve antes uma leitura com todos os ramais online."""
     conta = Conta(id=uuid.uuid4(), nome="Conta Teste", tipo="INTEGRADOR")
     mid = uuid.uuid4()
     machine = Machine(id=mid, conta_id=conta.id, name="Maquina Teste", api_key_hash=mid.hex, api_key_prefix="sk_t",
                       active=True)
     nvr = NVR(id=uuid.uuid4(), machine_id=mid, tipo="PABX", name="PABX Sede", ip="10.0.0.1", username="u",
               password="x", active=True, config_extra=config)
+    if ramais_ja_vistos:
+        _receber(nvr, _tudo_online(relatorio or _relatorio()), AGORA - timedelta(minutes=30))
     _receber(nvr, relatorio or _relatorio(), AGORA - timedelta(minutes=15))
     _receber(nvr, relatorio or _relatorio(), AGORA)
     db.add_all([conta, machine, nvr])
@@ -159,6 +166,28 @@ def test_queda_recente_nao_avisa(db):
     _receber(nvr, _relatorio(), AGORA)
     _verificar(db, nvr)
     assert _abertas(db, nvr) == set()
+
+
+def test_ramal_nunca_visto_online_so_avisa_depois_de_entrar_e_cair(db):
+    nvr = _cenario(db, ramais_ja_vistos=False)
+    envio = _verificar(db, nvr)
+    assert _abertas(db, nvr) == {("PABX", "TRONCO:LINHA")} and envio.call_count == 1
+    _receber(nvr, _relatorio(ramais=[_ramal("1000"), _ramal("1001")]), AGORA + timedelta(minutes=3))
+    for minutos in (6, 18):
+        _receber(nvr, _relatorio(), AGORA + timedelta(minutes=minutos))
+    _verificar(db, nvr, AGORA + timedelta(minutes=18))
+    assert ("PABX_RAMAL", "1001") in _abertas(db, nvr)
+
+
+def test_alerta_ja_aberto_de_ramal_nunca_visto_fecha_sem_email(db):
+    nvr = _cenario(db, _relatorio(troncos=[]))
+    _verificar(db, nvr)
+    assert _abertas(db, nvr) == {("PABX_RAMAL", "1001")}
+    nvr.pabx_status = {**nvr.pabx_status,
+                       "ramais": [{**r, "ultimo_online": None if r["status"] == "OFFLINE" else r["ultimo_online"]}
+                                  for r in nvr.pabx_status["ramais"]]}
+    envio = _verificar(db, nvr)
+    assert _abertas(db, nvr) == set() and envio.call_count == 0
 
 
 def test_voltou_resolve_e_avisa_juntando(db):

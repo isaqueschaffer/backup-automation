@@ -643,6 +643,8 @@ def situacoes_pabx(nvr: NVR, agora: datetime) -> tuple:
             numero = str(r.get("numero"))
             if r.get("status") != "OFFLINE" or f"ramal:{numero}" in ignorados or numero in como_tronco:
                 continue
+            if not r.get("ultimo_online"):
+                continue  # nunca visto online desde o início do monitoramento (ex.: ramal sem aparelho): não avisa
             ha = _fora_ha(r, agora, LIMIAR_PABX_RAMAL_MIN)
             if ha:
                 nome = r.get("nome") or numero

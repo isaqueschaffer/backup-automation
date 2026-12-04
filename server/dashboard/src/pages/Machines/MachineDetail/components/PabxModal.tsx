@@ -289,7 +289,12 @@ export default function PabxModal({ machineId, nvrId, nvrName, onAlterado, onClo
                       </td>
                       <td style={{ fontSize: 12 }}>{r.aparelho || "—"}</td>
                       <td>{r.latencia_ms != null ? `${r.latencia_ms} ms` : "—"}</td>
-                      <td style={{ fontSize: 12 }}><Desde item={r} /></td>
+                      <td style={{ fontSize: 12 }}>
+                        <Desde item={r} />
+                        {r.status === "OFFLINE" && !r.ultimo_online && !comoTronco.has(r.numero) && (
+                          <div style={{ fontSize: 11, color: "var(--text-muted)" }}>nunca visto online: não avisa</div>
+                        )}
+                      </td>
                       {!somenteLeitura && (
                         <td>
                           {comoTronco.has(r.numero)

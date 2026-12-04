@@ -9,6 +9,14 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-04] — PABX: ramal que nunca esteve online não avisa
+
+- **Motivo**: na primeira leitura de um PABX em produção, uma grande parte dos ramais estava offline desde o início (sem aparelho), o que abriria um alerta para cada um.
+- **Mudança (só servidor e painel)**: `PABX_RAMAL` só abre para ramal já visto online desde o início do monitoramento (`ultimo_online`). Quem nunca entrou passa a avisar depois de entrar uma vez e cair. Alertas já abertos desses ramais se fecham sozinhos, sem e-mail de "voltou". Troncos, filas e saúde não mudam.
+- **Painel**: a tela "Telefonia" marca "nunca visto online: não avisa" e a descrição em Notificações explica a regra.
+
+---
+
 ### [2026-12-04] — Agente 1.1.85: monitoramento do PABX Issabel e correções no backup dele
 
 - **Pedido do usuário**: explorar o PABX Issabel e, sem mexer no equipamento, fazer o sistema abranger o que faltava (até aqui só o backup). Escolhas dele: ler ramais, troncos, filas e saúde; mostrar na tela do equipamento, em alertas, no Dashboard por Cliente e nas consultas das IAs com histórico; qualquer ramal offline avisa, com opção de desmarcar; no link público, resumo e problemas, sem dados do servidor; apagar do PABX só o `.tar` criado pelo próprio backup; gravações sempre incluídas no backup.
