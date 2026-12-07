@@ -9,6 +9,15 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-07] — Agente: tarefa de vigia religa o serviço quando a partida falha (queda de energia)
+
+- **Problema** (CFTV 03 - Navarro): em 06/12 às 07:10 a máquina desligou sem encerrar o Windows; no boot, o serviço não respondeu em 30 s (eventos 7009/7000, às 07:15) e o Windows não tentou de novo — a recuperação do SCM só vale para serviço que caiu depois de iniciado. Ficou 25 h sem agente (backup do dia perdido), até o reinício manual.
+- **Correção**: `src/application/vigia.py` cria, a cada início do serviço (chega também por OTA), a tarefa agendada `TrilanAgentVigia` (a cada 5 min, SYSTEM, roda mesmo em bateria/nobreak), que inicia o serviço parado. Não religa: parada a pedido desde o último boot (marca `parado_a_pedido`, gravada no `SvcStop`; o desligamento do Windows não marca), atualização OTA em andamento (marca `atualizando`, expira em 20 min), menos de 8 min desde o boot ou serviço desabilitado. O instalador e o desinstalador removem a tarefa antes de parar o serviço. Script e XML ficam na pasta de instalação (não em ProgramData, que um usuário comum consegue gravar).
+- **Testes**: `agent/tests/test_vigia.py` (10 casos; o script roda de verdade no PowerShell com os comandos substituídos); suíte do agente: 520 OK (2 pulados).
+- **Pendente**: não testado numa máquina instalada (criação da tarefa pelo serviço e religamento reais) — conferir numa máquina antes de liberar a todas. Versão não subida (fica para o merge). Em aberto, à parte: o Histórico mostrou 100% de disponibilidade nessas 25 h.
+
+---
+
 ### [2026-12-04] — Agente 1.1.87: aparelho do ramal no Asterisk 11
 
 - **Problema** (visto no PABX do Navarro, Asterisk 11.25.3): com o `Useragent` vazio em `sip show peer`, o leitor do agente pegava a linha seguinte e o aparelho aparecia como "Reg. Contact : sip:1001@IP:porta". IP e latência estavam certos.

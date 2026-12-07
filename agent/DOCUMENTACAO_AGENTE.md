@@ -281,6 +281,7 @@ O cadastro da versão no painel libera a atualização para todos os agentes.
 | `C:\ProgramData\Trilan NVR Backup Agent\logs\servico.log` | Log do serviço (pasta gravável sem administrador). |
 | `...\logs\atualizacao.log` | Resultado do script de OTA. |
 | `...\logs\reinicio.log` | Resultado do script de reinício. |
+| `...\logs\vigia.log` | Vezes em que a tarefa de vigia religou o serviço (ou falhou ao religar). |
 | `<pasta do agente>\logs\agent.log` | Log detalhado do backup. |
 | Visualizador de Eventos do Windows | Mensagens do serviço. |
 
@@ -341,6 +342,7 @@ Todos sob `/api/v1/agent/`:
 |---|---|---|
 | Serviço não aparece como online no painel | Sem rede, URL ou API Key errada | `servico.log`: "FALHA na comunicacao com o servidor". Conferir o `agent.conf`. |
 | Erro 1053 ao iniciar | Início normal em vez de atrasado | O serviço se auto-corrige; senão `sc config TrilanAgentNVR start= delayed-auto`. |
+| Serviço parado depois de queda de energia | Partida passou dos 30 s (eventos 7009/7000) | A tarefa agendada `TrilanAgentVigia` (`src/application/vigia.py`, a cada 5 min, como SYSTEM) religa o serviço parado; não religa parada a pedido (bandeja, services.msc) desde o último boot, atualização em andamento nem serviço desabilitado. Ver `vigia.log`. |
 | Backup parado há horas | Equipamento sem resposta | O vigia reinicia o serviço em 6 h; o limite por equipamento é 2 h. |
 | Atualização não aplica | Executável travado | `atualizacao.log` (o script encerra à força depois de ~45 s). |
 | Defense não registra quedas | Porta 8181 bloqueada | Liberar no firewall. |

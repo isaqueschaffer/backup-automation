@@ -41,6 +41,7 @@ def _pyinstaller_hidden_imports():
     import src.olt.unm_telnet  # noqa: F401
     import src.olt.unm_nomes  # noqa: F401
     import src.application.log_remoto  # noqa: F401
+    import src.application.vigia  # noqa: F401
 
 
 DIRETORIO = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
@@ -270,6 +271,9 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
     def SvcStop(self):
         self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING)
         log("Parada solicitada.")
+        # Parada a pedido: a tarefa de vigia não religa. No desligamento do Windows (SvcShutdown) não há marca.
+        from src.application import vigia
+        vigia.marcar_parado()
         self.stop_requested = True
         win32event.SetEvent(self.hWaitStop)
 
@@ -284,6 +288,11 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
         # Reporta SERVICE_RUNNING imediatamente ao SCM para evitar timeout de inicialização no boot
         self.ReportServiceStatus(win32service.SERVICE_RUNNING)
         _garantir_logging()
+        from src.application import vigia
+        vigia.limpar_marcas()
+        # Tarefa que religa o serviço se a partida falhar (só no executável instalado, nunca rodando do código)
+        if getattr(sys, "frozen", False):
+            threading.Thread(target=vigia.instalar_tarefa, args=(DIRETORIO,), daemon=True).start()
 
         # Auto-cura em background: aplica delayed-auto e políticas de falha mesmo em máquinas atualizadas via OTA
         threading.Thread(target=_configurar_recuperacao_servico, daemon=True).start()

@@ -33,7 +33,13 @@ Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""Trilan Agen
 Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""Trilan Agent Service FTP"" dir=in action=allow program=""{app}\TrilanAgentService.exe"" enable=yes protocol=TCP localport=21"; Flags: runhidden
 Filename: "{app}\TrilanAgentTray.exe"; Flags: nowait postinstall; Description: "Iniciar o Trilan Agent Tray agora"
 
+[UninstallDelete]
+Type: files; Name: "{app}\vigia.ps1"
+Type: files; Name: "{app}\vigia_tarefa.xml"
+
 [UninstallRun]
+; antes de parar o servico, senao a tarefa de vigia o religaria durante a desinstalacao
+Filename: "schtasks.exe"; Parameters: "/Delete /TN TrilanAgentVigia /F"; Flags: runhidden
 Filename: "{app}\TrilanAgentService.exe"; Parameters: "stop"; Flags: runhidden
 Filename: "{app}\TrilanAgentService.exe"; Parameters: "remove"; Flags: runhidden
 Filename: "taskkill"; Parameters: "/f /im TrilanAgentTray.exe"; Flags: runhidden
@@ -92,6 +98,8 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;
 begin
+  // Sem a tarefa de vigia durante a copia (o servico a recria ao iniciar)
+  Exec(ExpandConstant('{sys}\schtasks.exe'), '/Delete /TN TrilanAgentVigia /F', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Exec(ExpandConstant('{sys}\sc.exe'), 'stop TrilanAgentNVR', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/f /im TrilanAgentTray.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Sleep(5000);
