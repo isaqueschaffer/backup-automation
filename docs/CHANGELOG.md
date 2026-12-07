@@ -9,6 +9,17 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-07] — Agente 1.1.91: "login recusado pela OLT" intermitente (UNM2000 por Telnet)
+
+- **Relato**: na máquina "GTR SERVER OLT" (Gramado Termas Resort, OLT AN6000-7 192.168.99.7, ~556 ONUs) aparecia direto "login recusado pela OLT (usuario ou senha)", com leituras boas entre uma falha e outra (às vezes "timed out").
+- **Causa**: a senha não mudava; o erro era demora tratada como recusa. O login esperava 8 s pelo pedido de usuário e de senha e **enviava assim mesmo** quando o pedido não vinha: com a OLT ocupada (leitura a cada 30 s desde a 1.1.82 + rodízio óptico), a senha chegava no lugar do usuário e qualquer resposta sem `Admin#`/`User>` em 8 s virava "login recusado". Além disso a sessão era fechada sem sair do CLI, o que pode deixar a vaga presa na OLT (limite baixo de sessões Telnet).
+- **Correção** (`agent/src/olt/unm_telnet.py`): cada passo do login espera até 20 s e só envia usuário/senha depois de ver o pedido; o resultado é separado em senha recusada, OLT sem vaga ("limite de sessões") e OLT que não respondeu, com o trecho do que a OLT disse no log; uma nova tentativa 5 s depois quando o login falha (menos senha enable recusada); ao terminar, `exit`/`quit`/`logout` antes de fechar o socket. Testes em `agent/tests/test_unm_telnet.py`.
+
+### [2026-12-07] — Roteiro e scripts para montar o ambiente num computador novo
+
+- **Pedido**: o usuário vai trocar de computador e quer que o Claude da máquina nova instale e configure tudo sozinho.
+- **O que foi feito**: inventário da máquina atual (winget, pip, npm, Claude Code, MCP, SSH, Docker, Inno Setup) em `docs/SETUP_NOVO_COMPUTADOR.md`; `tools/setup/exportar_config_local.ps1` (máquina antiga: memória/`settings.json` do Claude Code, MCP, chaves SSH e listas de referência em `.credenciais/migracao/`, fora do git) e `tools/setup/instalar_ambiente.ps1` (máquina nova: winget, WSL, Claude Code, pip/npm globais, restauro, venv do agente, `npm ci` do painel e conferência). Referência no `CLAUDE.md`.
+
 ### [2026-12-07] — Painel: contagem e tamanho dos discos de um RAID
 
 - **Relato**: no GTR (R410, RAID 1 de dois discos de 2 TB) o painel mostra 2 TB no volume e 2 TB em cada disco, e o usuário quis confirmar. Os tamanhos estão certos (cada Seagate tem 2.000.398.934.016 bytes, o volume espelhado tem 2 TB úteis, e C: 975 GB + D: 885 GB = o volume em GB do Windows). Mas dois pontos confundiam: o título "Discos (1 físico)" contava o volume da controladora como o único disco físico, e a consulta de hardware do MCP listava volume e discos lado a lado (somados dariam 6 TB).

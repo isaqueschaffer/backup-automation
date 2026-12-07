@@ -203,6 +203,37 @@ def resumir_onus(onus: list) -> tuple:
 
 # ── sessao Telnet ──────────────────────────────────────────────────────────────
 
+TIMEOUT_LOGIN_S = 20           # cada passo do login (a OLT ocupada demora a mostrar o pedido)
+ESPERA_NOVA_TENTATIVA_S = 5    # login que falhou por demora/falta de vaga: tenta mais uma vez depois disso
+_RE_PEDE_LOGIN = re.compile(r"Login:\s*$")
+_RECUSA = ("incorrect", "failed", "invalid", "wrong", "denied")
+_SEM_VAGA = ("exceed", "too many", "maximum", "limit", "busy", "no more")  # so lidos se o prompt nao veio
+
+
+class OltNaoRespondeu(TimeoutError):
+    """A OLT nao mostrou o pedido de login/senha (ou o prompt) a tempo."""
+
+
+class OltSemVaga(RuntimeError):
+    """A OLT avisou que nao aceita mais sessoes Telnet agora."""
+
+
+def _recusou(texto: str) -> bool:
+    baixo = (texto or "").lower()
+    return any(r in baixo for r in _RECUSA)
+
+
+def _sem_vaga(texto: str) -> bool:
+    baixo = (texto or "").lower()
+    return any(r in baixo for r in _SEM_VAGA)
+
+
+def _trecho(texto: str, n: int = 160) -> str:
+    """Fim da resposta da OLT numa linha so, para o log (mostra o que a OLT disse; a senha nao tem eco)."""
+    limpo = " ".join((texto or "").split())
+    return ("..." + limpo[-n:]) if len(limpo) > n else (limpo or "(sem resposta)")
+
+
 def _limpar_telnet(dados: bytes) -> str:
     """Remove as negociacoes Telnet (IAC) e deixa so texto imprimivel."""
     saida, i, n = [], 0, len(dados)
@@ -288,20 +319,50 @@ class SessaoOlt:
         linhas = resposta.replace("\r", "").split("\n")
         return "\n".join(l for l in linhas[1:] if not _RE_PROMPT.search(l) and "--Press any key" not in l)
 
+    def sair(self):
+        """Encerra a sessao no CLI antes de fechar o socket, para a OLT liberar a vaga na hora (o limite de sessoes
+        Telnet e baixo e a leitura periodica loga a cada 30 s). So melhor esforco: sai do `config` e da sessao."""
+        try:
+            for cmd in ("exit", "quit", "logout"):
+                self.enviar(cmd)
+                self._ler_ate(lambda b: bool(_RE_PROMPT.search(b)), 1.0)
+        except OSError:
+            pass
+
+    def _passo_login(self, esperado, limite_s, etapa) -> str:
+        """Espera o pedido `esperado` ("Login:"/"Password:") no fim do que a OLT mandou, ou um aviso de falta de vaga."""
+        fim = re.compile(re.escape(esperado) + r"\s*$")
+        resposta = self._ler_ate(lambda b: bool(fim.search(b)), limite_s)
+        if not fim.search(resposta):
+            if _sem_vaga(resposta):
+                raise OltSemVaga(f"a OLT recusou nova sessao Telnet (limite de sessoes): {_trecho(resposta)}")
+            raise OltNaoRespondeu(f"a OLT nao respondeu ao login em {limite_s} s ({etapa}): {_trecho(resposta)}")
+        return resposta
+
     def entrar(self, usuario, senha, enable) -> str:
-        """Faz login e enable e prepara o CLI. Retorna a familia do CLI: 'classico' ou 'config'."""
-        self.esperar("Login:")
+        """Faz login e enable e prepara o CLI. Retorna a familia do CLI: 'classico' ou 'config'.
+
+        Antes da 1.1.91 cada espera tinha 8 s e o usuario/senha eram enviados mesmo sem o pedido da OLT: com a OLT
+        ocupada (AN6000 com ~550 ONUs) a senha ia no lugar do usuario e o erro saia como "login recusado", que na
+        verdade era demora. Agora so envia depois de ver o pedido e separa recusa de senha, falta de vaga e demora."""
+        self._passo_login("Login:", TIMEOUT_LOGIN_S, "pedido de usuario")
         self.enviar(usuario)
-        self.esperar("Password:")
+        self._passo_login("Password:", TIMEOUT_LOGIN_S, "pedido de senha")
         self.enviar(senha)
-        resposta = self.esperar("User>", "Admin#", "Login:", "incorrect", "failed", limite_s=8)
+        resposta = self._ler_ate(
+            lambda b: "User>" in b or "Admin#" in b or bool(_RE_PEDE_LOGIN.search(b)) or _recusou(b),
+            TIMEOUT_LOGIN_S)
         if "User>" not in resposta and "Admin#" not in resposta:
-            raise PermissionError("login recusado pela OLT (usuario ou senha)")
+            if _sem_vaga(resposta):
+                raise OltSemVaga(f"a OLT recusou nova sessao Telnet (limite de sessoes): {_trecho(resposta)}")
+            if _RE_PEDE_LOGIN.search(resposta) or _recusou(resposta):
+                raise PermissionError(f"login recusado pela OLT (usuario ou senha): {_trecho(resposta)}")
+            raise OltNaoRespondeu(f"a OLT nao respondeu ao login em {TIMEOUT_LOGIN_S} s: {_trecho(resposta)}")
         if "User>" in resposta:
             self.enviar("enable")
-            self.esperar("Password:")
+            self._passo_login("Password:", TIMEOUT_LOGIN_S, "senha enable")
             self.enviar(enable)
-            if "Admin#" not in self.esperar("Admin#", limite_s=8):
+            if "Admin#" not in self.esperar("Admin#", limite_s=TIMEOUT_LOGIN_S):
                 raise PermissionError("senha enable recusada pela OLT")
         tem_onu = bool(re.search(r"<DIR>\s+onu\b", self.comando("dir"), re.I))
         no_config = False
@@ -440,13 +501,32 @@ def _coletar_config(sessao, ip):
     return onus, cadastro
 
 
+def _abrir_sessao(ip, usuario, senha, enable, porta, espera=time.sleep):
+    """Conecta e faz login. Se a OLT demorou ou estava sem vaga (ou, uma vez, recusou o login: com a OLT ocupada a
+    recusa pode ser a senha chegando fora de hora), tenta de novo depois de ESPERA_NOVA_TENTATIVA_S.
+    Devolve (sessao, familia)."""
+    for tentativa in (1, 2):
+        sessao = SessaoOlt(ip, porta)
+        try:
+            return sessao, sessao.entrar(usuario, senha, enable)
+        except (OltNaoRespondeu, OltSemVaga, PermissionError, socket.timeout) as e:
+            sessao.fechar()
+            if tentativa == 2 or (isinstance(e, PermissionError) and "enable" in str(e)):
+                raise
+            logging.info(f"[OLT] {ip}: login falhou ({e}); nova tentativa em {ESPERA_NOVA_TENTATIVA_S} s")
+            espera(ESPERA_NOVA_TENTATIVA_S)
+        except Exception:
+            sessao.fechar()
+            raise
+
+
 def _coletar(ip, usuario, senha, enable, porta) -> dict:
-    sessao = SessaoOlt(ip, porta)
+    sessao, familia = _abrir_sessao(ip, usuario, senha, enable, porta)
     try:
-        familia = sessao.entrar(usuario, senha, enable)
         versao = sessao.versao
         onus, cadastro = (_coletar_classico if familia == "classico" else _coletar_config)(sessao, ip)
     finally:
+        sessao.sair()
         sessao.fechar()
 
     pons_opticos = sessao.pons_opticos
