@@ -9,6 +9,15 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-07] — Agente: porta da API do Defense encontrada sozinha quando muda
+
+- **Problema** (Agerip): a porta de entrada do Defense mudou de 4433 e o agente ficou sem ler o servidor.
+- **Mudança**: `src/vms/defense_porta.py`. Se a porta cadastrada não responder como a API, o agente testa as portas em escuta pelo nginx da própria máquina (só o primeiro passo do login, sem senha) e usa a que responder; vale para leitura de câmeras, backup e "Testar conexão", que também avisa quando a porta aceita conexão mas não é a da API. Servidor em outra máquina não é varrido. O cadastro no painel não é alterado.
+- **Testes**: `agent/tests/test_defense_porta.py`.
+- **Pendente**: não testado no servidor da Agerip.
+
+---
+
 ### [2026-12-07] — Agente: senhas das câmeras do Defense lidas do próprio Defense
 
 - **Problema** (Trilan): sem planilha importada, os testes de imagem usavam a senha padrão e os gravadores `192.168.75.6` e `10.0.40.41` recusavam (401), com nova tentativa a cada 30 min na captura da noite.

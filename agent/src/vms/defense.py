@@ -14,6 +14,7 @@ import urllib3
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 from src.core.config import parse_config_extra
+from src.vms import defense_porta
 from src.vms.defense_senhas import chave_publica, guardar_senhas
 
 # Tipos de dispositivo na árvore do Defense (campo `type`): 2 = câmera IP, 1/6 = DVR/NVR, 16 = controle de acesso
@@ -536,10 +537,19 @@ def _consultar_api_defense(equipamento: dict, incluir_gravacoes: bool = True) ->
 
     status_dict, cameras_api, gravacoes_map = {}, [], {}
     if password:
-        ret = consultar_status_cameras_defense_api(
-            ip=ip, username=username, password=password, porta_api=porta_api,
-            incluir_gravacoes=incluir_gravacoes,
-        )
+        def consultar(porta):
+            return consultar_status_cameras_defense_api(
+                ip=ip, username=username, password=password, porta_api=porta,
+                incluir_gravacoes=incluir_gravacoes,
+            )
+
+        tentada = defense_porta.porta_em_uso(ip, porta_api)
+        ret = consultar(tentada)
+        if not ret[0]:
+            # Porta mudou no servidor? Procura no nginx local; None = a porta está certa e o problema é outro
+            nova = defense_porta.outra_porta(ip, tentada, porta_api)
+            if nova:
+                ret = consultar(nova)
         if len(ret) == 3:
             status_dict, cameras_api, gravacoes_map = ret
         elif len(ret) == 2:

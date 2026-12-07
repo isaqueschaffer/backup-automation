@@ -473,6 +473,7 @@ def _testar_antena(t: _Teste, eq: dict, cfg: dict, conf: dict) -> str:
 
 
 def _testar_defense(t: _Teste, eq: dict, cfg: dict) -> str:
+    from src.vms import defense_porta
     from src.vms.defense import consultar_status_cameras_defense_api
 
     ip = (eq.get("ip") or "").strip()
@@ -481,21 +482,30 @@ def _testar_defense(t: _Teste, eq: dict, cfg: dict) -> str:
     except (TypeError, ValueError):
         porta = 4433
     t.planejar(("rede", "Alcançando a API do Defense IA"), ("login", "Login e leitura das câmeras"))
+    usuario = eq.get("username") or "system"
+    cadastrada = porta
+    porta = defense_porta.porta_em_uso(ip, cadastrada)
+    porta = defense_porta.outra_porta(ip, porta, cadastrada) or porta
     _tcp(t, "rede", ip, porta)
     t.iniciar("login")
     if not eq.get("password"):
         t.erro("login", "Senha não informada")
         raise _Falha("Informe a senha do usuário da API do Defense IA.")
-    ret = consultar_status_cameras_defense_api(ip=ip, username=eq.get("username") or "system",
+    ret = consultar_status_cameras_defense_api(ip=ip, username=usuario,
                                                password=eq.get("password"), porta_api=porta,
                                                incluir_gravacoes=False)
     cameras = ret[1] if len(ret) >= 2 else []
     if not cameras:
+        if not defense_porta.responde_api(ip, porta):
+            t.erro("login", f"A porta {porta} não respondeu como a API")
+            raise _Falha(f"A porta {porta} aceita conexão, mas não é a da API do Defense IA: confira a porta HTTPS "
+                         "no servidor.")
         t.erro("login", "A API não devolveu câmeras")
         raise _Falha("A API do Defense não devolveu câmeras: usuário ou senha incorretos, ou nenhuma câmera "
                      "cadastrada no servidor.")
     t.ok("login", f"{len(cameras)} câmera(s)")
-    return f"Conectado ao Defense IA: {len(cameras)} câmera(s)."
+    aviso = "" if porta == cadastrada else f" A API está na porta {porta}, não na {cadastrada}: atualize o cadastro."
+    return f"Conectado ao Defense IA: {len(cameras)} câmera(s).{aviso}"
 
 
 def _testar_digifort(t: _Teste, eq: dict, cfg: dict) -> str:
