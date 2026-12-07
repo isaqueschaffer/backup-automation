@@ -9,6 +9,14 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-07] — Painel: contagem e tamanho dos discos de um RAID
+
+- **Relato**: no GTR (R410, RAID 1 de dois discos de 2 TB) o painel mostra 2 TB no volume e 2 TB em cada disco, e o usuário quis confirmar. Os tamanhos estão certos (cada Seagate tem 2.000.398.934.016 bytes, o volume espelhado tem 2 TB úteis, e C: 975 GB + D: 885 GB = o volume em GB do Windows). Mas dois pontos confundiam: o título "Discos (1 físico)" contava o volume da controladora como o único disco físico, e a consulta de hardware do MCP listava volume e discos lado a lado (somados dariam 6 TB).
+- **Correção**: o título conta os discos que formam o RAID (`contarFisicos`, "Discos (2 físicos)"); o tamanho do volume aparece como "2 TB úteis"; no inventário (`services/hardware.discos_da_maquina`) o volume vem com `volume_raid` e os discos dele com `no_raid`, e a descrição de `consultar_hardware` diz para não somar.
+- Só servidor e painel; agente continua 1.1.90.
+
+---
+
 ### [2026-12-07] — Agente 1.1.90: discos atrás da SAS 6/iR pelo smartmontools
 
 - **Problema**: o R410 do Gramado Termas Resort ("GTR SERVER OLT") tem controladora **SAS 6/iR** (LSI 1068E), que o MegaCli não atende (`Controller Count: 0`). E a correção da 1.1.89 não valeu para ele (corrige a entrada abaixo): o Windows informa o volume "Dell VIRTUAL DISK" com barramento **SAS**, não RAID, e o servidor continuava saindo como "Máquina virtual".

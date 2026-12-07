@@ -77,7 +77,9 @@ def consultar_hardware(
     usam DDR3 ou têm pouca memória?", "tem placa de vídeo?", "qual Windows?"). Inventário por máquina: processador e
     geração, memória (tipo, velocidade, pentes, slots livres, máximo), placas de vídeo e driver, sistema, fabricante,
     placa-mãe, BIOS e discos físicos. Vem do agente 1.1.81 ou mais novo; 'sem_dados' diz por que falta. Máquina
-    virtual mostra o hardware virtual (sem pentes nem slots). Dados da última comunicação ('visto_em')."""
+    virtual mostra o hardware virtual (sem pentes nem slots). Disco com 'volume_raid' é o disco virtual de uma
+    controladora RAID e os com 'no_raid' são os discos que o formam: não somar os tamanhos. Dados da última
+    comunicação ('visto_em')."""
     return consultas.consultar_hardware(db, ctx, cliente, machine_id, busca, tipo_memoria, memoria_ate_gb)
 
 

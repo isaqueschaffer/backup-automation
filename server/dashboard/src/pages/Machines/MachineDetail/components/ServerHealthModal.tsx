@@ -17,6 +17,7 @@ import {
   fmtMb,
   fmtMbps,
   fmtPct,
+  contarFisicos,
   groupDisks,
   LEVEL_COLOR,
   levelOf,
@@ -170,7 +171,7 @@ export default function ServerHealthModal({
         {grupos && t.physical && (
           <div>
             <div style={{ ...cardTitleStyle, marginBottom: 10 }}>
-              <HardDrive size={13} /> Discos ({grupos.filter((g) => g.fisico).length} físicos, {t.disks.length} unidades)
+              <HardDrive size={13} /> Discos ({contarFisicos(grupos)} físicos, {t.disks.length} unidades)
             </div>
             <DiskGroups groups={grupos} renderParticoes={tabelaParticoes} />
             <SmartRodape p={t.physical} />

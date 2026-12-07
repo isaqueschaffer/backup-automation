@@ -241,6 +241,11 @@ export function groupDisks(t: Telemetry): DiskGroup[] | null {
   return grupos;
 }
 
+// Discos de verdade: o disco virtual de um RAID conta pelos discos que o formam, não como um a mais
+export function contarFisicos(grupos: DiskGroup[]): number {
+  return grupos.reduce((n, g) => n + (!g.fisico ? 0 : g.membros.length > 0 ? g.membros.length : 1), 0);
+}
+
 export function fmtHoras(h: number | null): string {
   if (h === null || !Number.isFinite(h)) return "—";
   if (h >= 24 * 365) {

@@ -214,11 +214,14 @@ def da_maquina(telemetria: Any) -> Optional[dict]:
 
 
 def discos_da_maquina(telemetria: Any) -> List[dict]:
-    """Discos físicos (SMART) em formato de inventário."""
+    """Discos físicos (SMART) em formato de inventário. O volume de uma controladora RAID vem marcado
+    (`volume_raid`) e os discos que o formam também (`no_raid`): somar os três daria o dobro ou o triplo do real."""
     fisicos = telemetria.get("discos_fisicos") if isinstance(telemetria, dict) else None
     saida = []
     for d in _lista(_dict(fisicos).get("discos"), 60):
         saida.append({"modelo": _texto(d.get("modelo")), "tipo": _texto(d.get("tipo"), 10),
                       "tamanho_gb": round(d["tamanho"] / 1e9) if _numero(d.get("tamanho")) else None,
-                      "nivel": _texto(d.get("nivel"), 15)})
+                      "nivel": _texto(d.get("nivel"), 15),
+                      **({"volume_raid": True} if d.get("raid") is True else {}),
+                      **({"no_raid": True} if d.get("vd_membro") else {})})
     return saida

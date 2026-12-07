@@ -100,7 +100,8 @@ function DiskGroupHeader({ g, compact }: { g: DiskGroup; compact: boolean }) {
         .filter(Boolean)
         .join(" · ")
     : null;
-  const sub = [raid, d.tipo, fmtBytes(d.tamanhoBytes) !== "—" ? fmtBytes(d.tamanhoBytes) : null, compact || d.vd ? null : d.serial ? `série ${d.serial}` : null]
+  const tamanho = fmtBytes(d.tamanhoBytes) !== "—" ? fmtBytes(d.tamanhoBytes) + (d.vd ? " úteis" : "") : null;
+  const sub = [raid, d.tipo, tamanho, compact || d.vd ? null : d.serial ? `série ${d.serial}` : null]
     .filter(Boolean)
     .join(" · ");
   return (
