@@ -9,6 +9,12 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-07] — Painel: filtros por status e por último backup na tela de Máquinas
+
+- Na lista de Máquinas, além do Cliente, filtro por status (Online, Offline, Desativada) e pelo resultado do último backup (OK, Parcial, Erro). Os filtros combinam, ficam no endereço da página e valem para o "Exportar inventário"; o subtítulo mostra quantas máquinas estão no filtro.
+
+---
+
 ### [2026-12-07] — Agente: porta da API do Defense encontrada sozinha quando muda
 
 - **Problema** (Agerip): a porta de entrada do Defense mudou de 4433 e o agente ficou sem ler o servidor.

@@ -21,6 +21,9 @@ import { useRotulos, useSomenteLeitura } from "../../contexts/AuthContext";
 
 const NO_CUSTOMER = "__none__";
 
+// Mesmo critério do selo da coluna Status
+const statusDaMaquina = (m: Machine) => (!m.active ? "DESATIVADO" : m.is_online ? "ONLINE" : "OFFLINE");
+
 export default function MachinesPage() {
   const { singular, singularMin } = useRotulos();
   const somenteLeitura = useSomenteLeitura();
@@ -30,7 +33,9 @@ export default function MachinesPage() {
   const [loadFailed, setLoadFailed] = useState(false);
   const [searchParams] = useSearchParams();
   const [customerFilter, setCustomerFilter] = useState(() => lerFiltro(searchParams, "cliente")); // "" = todos
-  useFiltrosNaUrl({ cliente: customerFilter });
+  const [statusFilter, setStatusFilter] = useState(() => lerFiltro(searchParams, "status"));
+  const [backupFilter, setBackupFilter] = useState(() => lerFiltro(searchParams, "backup"));
+  useFiltrosNaUrl({ cliente: customerFilter, status: statusFilter, backup: backupFilter });
   const [showCreate, setShowCreate] = useState(false);
   const [newKey, setNewKey] = useState<{ id: string; name: string; api_key: string } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -53,11 +58,11 @@ export default function MachinesPage() {
     fetchMachines().then((m) => { setMachines(m); setLoadFailed(false); }).catch(() => {});
   }, 15000);
 
-  const visible = useMemo(() => {
-    if (!customerFilter) return machines;
-    if (customerFilter === NO_CUSTOMER) return machines.filter(m => !m.customer_id);
-    return machines.filter(m => m.customer_id === customerFilter);
-  }, [machines, customerFilter]);
+  const visible = useMemo(() => machines.filter(m =>
+    (!customerFilter || (customerFilter === NO_CUSTOMER ? !m.customer_id : m.customer_id === customerFilter))
+    && (!statusFilter || statusDaMaquina(m) === statusFilter)
+    && (!backupFilter || m.last_backup_status === backupFilter),
+  ), [machines, customerFilter, statusFilter, backupFilter]);
 
   const handleCreate = async (form: NewMachineForm) => {
     if (!form.name.trim()) { toast("Nome obrigatório.", "error"); return; }
@@ -140,7 +145,10 @@ export default function MachinesPage() {
       <div className="page-header">
         <div>
           <h1 className="page-title">Máquinas</h1>
-          <p className="page-subtitle">{machines.length} máquina(s) cadastrada(s)</p>
+          <p className="page-subtitle">
+            {machines.length} máquina(s) cadastrada(s)
+            {visible.length !== machines.length && ` · ${visible.length} no filtro`}
+          </p>
         </div>
         <div className="flex gap-2" style={{ flexWrap: "wrap" }}>
           <button className="btn btn-secondary" onClick={handleExportar} disabled={exportando || visible.length === 0}
@@ -169,6 +177,20 @@ export default function MachinesPage() {
           <option value="">{singular}: Todos</option>
           <option value={NO_CUSTOMER}>Sem {singularMin}</option>
           {customers.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </select>
+        <select className="form-input" value={statusFilter} onChange={e => setStatusFilter(e.target.value)}
+          title="Filtrar pelo status da máquina">
+          <option value="">Status: Todos</option>
+          <option value="ONLINE">Online</option>
+          <option value="OFFLINE">Offline</option>
+          <option value="DESATIVADO">Desativada</option>
+        </select>
+        <select className="form-input" value={backupFilter} onChange={e => setBackupFilter(e.target.value)}
+          title="Filtrar pelo resultado do último backup">
+          <option value="">Último backup: Todos</option>
+          <option value="OK">OK</option>
+          <option value="PARTIAL">Parcial</option>
+          <option value="ERROR">Erro</option>
         </select>
       </div>
 
@@ -215,7 +237,7 @@ export default function MachinesPage() {
                       : <span className="text-muted">—</span>}
                   </td>
                   <td>
-                    <StatusBadge status={!m.active ? "DESATIVADO" : m.is_online ? "ONLINE" : "OFFLINE"} />
+                    <StatusBadge status={statusDaMaquina(m)} />
                   </td>
                   <td style={{ fontWeight: 600, color: "var(--text-primary)" }}>{m.nvr_count}</td>
                   <td className="text-secondary" title={`${fmtAgenda(agendaDosCampos(m))}${m.schedule_from_customer ? ` (definida pelo ${singularMin})` : ""}`}>
