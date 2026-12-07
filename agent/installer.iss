@@ -2,7 +2,7 @@
 
 [Setup]
 AppName=Trilan NVR Backup Agent
-AppVersion=1.1.88
+AppVersion=1.1.89
 DefaultDirName={pf}\Trilan NVR Backup Agent
 DefaultGroupName=Trilan NVR
 OutputBaseFilename=TrilanAgentSetup
@@ -14,6 +14,10 @@ OutputDir=dist
 [Files]
 Source: "dist\TrilanAgentService.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "dist\TrilanAgentTray.exe"; DestDir: "{app}"; Flags: ignoreversion
+
+[Dirs]
+; Utilitario da controladora RAID (perccli64.exe / MegaCli64.exe), copiado pelo tecnico: o agente le o estado do RAID
+Name: "{app}\ferramentas"
 
 [Icons]
 Name: "{group}\Trilan Agent Tray"; Filename: "{app}\TrilanAgentTray.exe"

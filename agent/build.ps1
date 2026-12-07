@@ -67,6 +67,7 @@ Invoke-Nativo 'PyInstaller do TrilanAgentService' '.\venv\Scripts\pyinstaller.ex
     '--hidden-import', 'agent',
     '--hidden-import', 'src.application.updater',
     '--hidden-import', 'src.application.discos_fisicos',
+    '--hidden-import', 'src.application.controladora_raid',
     '--hidden-import', 'src.application.eventos_windows',
     '--hidden-import', 'src.application.hardware',
     '--hidden-import', 'src.application.gpu_uso',

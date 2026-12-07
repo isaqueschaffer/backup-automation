@@ -95,7 +95,12 @@ function DiskGroupHeader({ g, compact }: { g: DiskGroup; compact: boolean }) {
     );
   }
   const fatos = d.nivel === "indisponivel" ? [] : diskFacts(d);
-  const sub = [d.tipo, fmtBytes(d.tamanhoBytes) !== "—" ? fmtBytes(d.tamanhoBytes) : null, compact ? null : d.serial ? `série ${d.serial}` : null]
+  const raid = d.vd
+    ? [d.raidNivel, d.raidEstado, d.raidMembros ? `${d.raidMembros} ${d.raidMembros === 1 ? "disco" : "discos"}` : null]
+        .filter(Boolean)
+        .join(" · ")
+    : null;
+  const sub = [raid, d.tipo, fmtBytes(d.tamanhoBytes) !== "—" ? fmtBytes(d.tamanhoBytes) : null, compact || d.vd ? null : d.serial ? `série ${d.serial}` : null]
     .filter(Boolean)
     .join(" · ");
   return (
@@ -120,6 +125,39 @@ function DiskGroupHeader({ g, compact }: { g: DiskGroup; compact: boolean }) {
       {d.motivos.length > 0 && (
         <div style={{ fontSize: 11, color: corNivel(d), fontWeight: 600 }}>{d.motivos.join("; ")}</div>
       )}
+    </div>
+  );
+}
+
+// Discos de verdade de um RAID (controladora lida pelo perccli/MegaCli, agente >= 1.1.89), dentro do disco virtual
+export function RaidMembers({ membros, compact = false }: { membros: PhysicalDisk[]; compact?: boolean }) {
+  if (membros.length === 0) return null;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 4, paddingLeft: compact ? 6 : 10, borderLeft: "2px solid var(--border)" }}>
+      {membros.map((m, i) => {
+        const fatos = [
+          m.temperatura !== null ? `${Math.round(m.temperatura)} °C` : null,
+          compact ? null : fmtBytes(m.tamanhoBytes) !== "—" ? fmtBytes(m.tamanhoBytes) : null,
+          m.errosMidia ? `${m.errosMidia.toLocaleString("pt-BR")} erro(s) de mídia` : null,
+          !compact && m.serial ? `série ${m.serial}` : null,
+        ].filter(Boolean);
+        return (
+          <div key={(m.slot ?? m.modelo) + i} style={{ fontSize: compact ? 11 : 12, minWidth: 0 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+              <span className={"dot " + badgeNivel(m)} style={{ flexShrink: 0 }} />
+              {m.slot && <span style={{ color: "var(--text-muted)", whiteSpace: "nowrap" }}>Slot {m.slot}</span>}
+              <span style={{ fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={m.modelo}>
+                {m.modelo.replace(/\s*\(slot [^)]*\)$/, "")}
+              </span>
+              <span style={{ marginLeft: "auto", color: corNivel(m), fontWeight: 600, whiteSpace: "nowrap" }}>{m.estado ?? PHYSICAL_LABEL[m.nivel]}</span>
+            </div>
+            {fatos.length > 0 && <div style={{ fontSize: 11, color: "var(--text-secondary)", paddingLeft: 14 }}>{fatos.join(" · ")}</div>}
+            {m.motivos.length > 0 && (
+              <div style={{ fontSize: 11, color: corNivel(m), fontWeight: 600, paddingLeft: 14 }}>{m.motivos.join("; ")}</div>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -153,6 +191,7 @@ export function DiskGroups({
           }}
         >
           <DiskGroupHeader g={g} compact={compact} />
+          <RaidMembers membros={g.membros} compact={compact} />
           {g.particoes.length > 0 ? (
             renderParticoes(g.particoes)
           ) : (
@@ -229,6 +268,24 @@ export function PhysicalDisksTable({ p }: { p: PhysicalDisks }) {
 export function SmartRodape({ p }: { p: PhysicalDisks }) {
   return (
     <>
+      {p.controladoras.map((c, i) => (
+        <div key={c.modelo + i} style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 6 }}>
+          {`Controladora ${c.modelo}` + (c.ferramenta ? ` (lida pelo ${c.ferramenta})` : "") + ". Bateria do cache: "}
+          {c.bateria ? (
+            <span style={{ color: c.bateria.ok ? "var(--ok)" : "var(--warn)", fontWeight: 600 }}>{c.bateria.estado}</span>
+          ) : (
+            "não informada"
+          )}
+          .
+        </div>
+      ))}
+      {p.semUtilitarioRaid && (
+        <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 6 }}>
+          Para ver o estado do RAID e dos discos atrás da controladora Dell PERC, copie o utilitário da controladora
+          (perccli64.exe da H330 em diante; MegaCli64.exe na PERC 6/i e H700) para a pasta "ferramentas" na instalação
+          do agente.
+        </div>
+      )}
       {!p.disponivel && (
         <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 6 }}>
           {"SMART indisponível" + (p.motivo ? ` (${p.motivo})` : "") + "."}

@@ -71,12 +71,12 @@ def telemetria_publica(raw: Any) -> Optional[Dict[str, Any]]:
 
 
 def discos_fisicos_publicos(raw: Any) -> Optional[Dict[str, Any]]:
-    """SMART dos discos físicos (agente >= 1.1.76; vida útil, setores e unidades >= 1.1.77) para o dashboard, que pode
-    ser público: sem nº de série nem ids."""
+    """SMART dos discos físicos (agente >= 1.1.76; vida útil, setores e unidades >= 1.1.77; controladora RAID lida
+    pelo perccli/MegaCli >= 1.1.89) para o dashboard, que pode ser público: sem nº de série nem ids."""
     if not isinstance(raw, dict) or not isinstance(raw.get("discos"), list):
         return None
     discos = []
-    for d in raw["discos"][:16]:
+    for d in raw["discos"][:40]:
         if not isinstance(d, dict):
             continue
         item: Dict[str, Any] = {
@@ -87,19 +87,38 @@ def discos_fisicos_publicos(raw: Any) -> Optional[Dict[str, Any]]:
         }
         _copiar_numeros(d, item, ("temperatura", "horas_ligado", "desgaste", "tamanho", "vida_restante",
                                   "setores_realocados", "setores_pendentes", "setores_incorrigiveis"))
-        for bk in ("raid", "virtual"):
+        _copiar_numeros(d, item, ("raid_membros", "erros_midia", "outros_erros"))
+        for bk in ("raid", "virtual", "na_controladora"):
             if isinstance(d.get(bk), bool):
                 item[bk] = d[bk]
+        for ck in ("estado", "slot", "vd", "vd_membro", "raid_nivel", "raid_estado"):
+            if isinstance(d.get(ck), str) and d[ck]:
+                item[ck] = d[ck][:40]
         unidades = d.get("unidades")
         if isinstance(unidades, list):
             item["unidades"] = [str(u)[:8] for u in unidades[:26] if isinstance(u, str)]
         discos.append(item)
     motivo = raw.get("motivo")
-    return {
+    controladoras = []
+    for c in (raw.get("controladoras") or [])[:4] if isinstance(raw.get("controladoras"), list) else []:
+        if not isinstance(c, dict):
+            continue
+        bat = c.get("bateria") if isinstance(c.get("bateria"), dict) else None
+        controladoras.append({
+            "modelo": str(c.get("modelo") or "Controladora RAID")[:80],
+            "ferramenta": str(c.get("ferramenta") or "")[:40] or None,
+            "bateria": {"estado": str(bat.get("estado") or "")[:40], "ok": bool(bat.get("ok"))} if bat else None,
+        })
+    saida = {
         "disponivel": bool(raw.get("disponivel")),
         "motivo": str(motivo)[:160] if isinstance(motivo, str) else None,
         "discos": discos,
     }
+    if controladoras:
+        saida["controladoras"] = controladoras
+    if raw.get("sem_utilitario_raid") is True:
+        saida["sem_utilitario_raid"] = True
+    return saida
 
 
 def disco_com_problema(d: Dict[str, Any]) -> bool:

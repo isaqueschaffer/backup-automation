@@ -9,6 +9,18 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-07] — Agente 1.1.89: estado do RAID das controladoras Dell PERC (perccli/MegaCli)
+
+- **Pedido**: ver os discos e o RAID de servidores com controladora PERC (caso: Dell PowerEdge R410 do Gramado Termas Resort, "GTR SERVER OLT"), em que o Windows só mostra o volume "Dell VIRTUAL DISK" e o painel dizia "Sem SMART (RAID)".
+- **Como ficou**: `agent/src/application/controladora_raid.py` roda o utilitário da controladora, só leitura, junto com a leitura do SMART (a cada 30 min): `perccli64.exe`/`storcli64.exe` (saída JSON, PERC H330 em diante) ou `MegaCli64.exe` (PERC 6/i e H700). O agente **não traz** o utilitário (programa da Dell/Broadcom): o técnico copia para `C:\Program Files\Trilan NVR Backup Agent\ferramentas` (pasta criada pelo instalador a partir desta versão; nas máquinas antigas, criar à mão). Só procura em pastas que exigem administrador (a pasta do agente e as da Dell/Broadcom em Arquivos de Programas), nunca no PATH nem na raiz do C:, porque o serviço roda como SYSTEM.
+- **O que mostra**: o disco virtual ganha nível e estado do RAID e vira crítico se degradado/offline; os discos de verdade aparecem dentro dele no painel (slot, modelo, estado, temperatura, erros de mídia) e viram crítico com falha, offline ou falha prevista pela controladora/SMART, atenção quando reconstruindo; bateria do cache ruim = atenção. Cada um abre a notificação `DISCO_SERVIDOR` que já existia (um alerta por disco). Rodapé dos discos mostra a controladora e a bateria; sem o utilitário, explica onde copiar.
+- **Correção junto**: o volume "Dell VIRTUAL DISK" era tomado por disco de máquina virtual (a palavra VIRTUAL no modelo) e o servidor físico saía como "Máquina virtual".
+- **Não testado em controladora real**: os leitores foram escritos a partir do formato conhecido da saída do perccli e do MegaCli e testados com saídas de exemplo (`agent/tests/test_controladora_raid.py`). Conferir no R410 depois de copiar o MegaCli64.
+- **Arquivos**: `agent/src/application/controladora_raid.py` (novo), `discos_fisicos.py`, `agent/build.ps1`, `agent/installer.iss`, `server/api/services/dashboards/telemetria.py` (campos novos no filtro público, sem nº de série), `server/dashboard/src/pages/Machines/MachineDetail/telemetry.ts` e `components/PhysicalDisks.tsx`, testes novos no agente e na API.
+- **Versão**: 1.1.89.
+
+---
+
 ### [2026-12-07] — Merge do ramo `helena` em `isaque` e agente 1.1.88
 
 - **Entrou** (commits `5c0ecb0` e `afe165f`): a tarefa de vigia `TrilanAgentVigia` do agente (religa o serviço quando a partida falha) e o fechamento dos alertas cujo alvo deixou de ser monitorado, com o horário de Brasília na mensagem de agente offline. Detalhes nas duas entradas abaixo.
