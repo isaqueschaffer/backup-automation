@@ -19,6 +19,8 @@ import time
 
 import requests
 
+from src.application import vigia
+
 logger = logging.getLogger("trilan.updater")
 
 CURRENT_VERSION = "1.1.87"   # <-- Atualizar manualmente a cada build
@@ -181,6 +183,10 @@ def check_and_apply_update(conf: dict) -> bool:
         versao_bat = re.sub(r"[^0-9A-Za-z._-]", "", str(new_version))[:40] or "?"
         bat_content = "@echo off\n"
         bat_content += f'echo [%date% %time%] Atualizando para {versao_bat}... >> "{log_ota}"\n'
+        # A tarefa de vigia não pode religar o serviço enquanto o executável é trocado
+        marca_atualizando = os.path.join(str(vigia.pasta_marcas()), vigia.MARCA_ATUALIZANDO)
+        marca_parado = os.path.join(str(vigia.pasta_marcas()), vigia.MARCA_PARADO)
+        bat_content += f'echo atualizando> "{marca_atualizando}"\n'
         bat_content += "sc stop TrilanAgentNVR >nul 2>&1\n"
         if has_tray_update:
             # Mata o Tray para destravar o arquivo e permitir a substituição
@@ -205,6 +211,8 @@ def check_and_apply_update(conf: dict) -> bool:
         bat_content += "sc config TrilanAgentNVR start= delayed-auto >nul 2>&1\n"
         bat_content += "sc failure TrilanAgentNVR reset= 86400 actions= restart/5000/restart/10000/restart/30000 >nul 2>&1\n"
         bat_content += "sc failureflag TrilanAgentNVR 1 >nul 2>&1\n"
+        # Arquivos trocados: se o início abaixo falhar, a vigia pode religar (o "sc stop" acima deixou a marca)
+        bat_content += f'del /q "{marca_parado}" "{marca_atualizando}" >nul 2>&1\n'
         bat_content += passo("inicia", 'sc start TrilanAgentNVR >nul 2>&1\nping -n 4 127.0.0.1 >nul\n'
                                        'sc query TrilanAgentNVR | find "RUNNING" >nul', 5, 2)
         bat_content += f'echo [%date% %time%] Atualizacao concluida. >> "{log_ota}"\n'
