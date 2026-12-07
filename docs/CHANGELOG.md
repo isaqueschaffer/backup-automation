@@ -9,6 +9,15 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-07] — Notificações presas: alerta de alvo que deixou de ser monitorado agora fecha
+
+- **Relato**: câmera desmarcada continuava na lista de notificações (caso real: 'PERIMETRO 21', aberta e sem atualizar desde 16/11).
+- **Causa**: as verificações só percorrem o que está ativo e marcado. Equipamento sem nenhuma câmera marcada era pulado antes de fechar o alerta; máquina ou equipamento desativado e notificação personalizada desativada também deixavam o alerta aberto para sempre.
+- **Correção**: `services/notificacoes.encerrar_sem_alvo` (primeira etapa do ciclo de 10 min) fecha esses alertas, inclusive os já presos; nas rotas, desligar câmera, tipo, OLT ou personalizada fecha na hora. A mensagem de agente offline mostrava o horário em UTC (3 h à frente); agora é o de Brasília.
+- **Testes**: `server/api/tests/test_notificacoes_sem_alvo.py`; suíte da API 341 OK (2 pulados), em ambiente com SQLite.
+
+---
+
 ### [2026-12-07] — Agente: tarefa de vigia religa o serviço quando a partida falha (queda de energia)
 
 - **Problema** (CFTV 03 - Navarro): em 06/12 às 07:10 a máquina desligou sem encerrar o Windows; no boot, o serviço não respondeu em 30 s (eventos 7009/7000, às 07:15) e o Windows não tentou de novo — a recuperação do SCM só vale para serviço que caiu depois de iniciado. Ficou 25 h sem agente (backup do dia perdido), até o reinício manual.

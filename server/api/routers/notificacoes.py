@@ -30,7 +30,7 @@ from schemas import (
 from services.camera_offline import opcoes_cameras_sem_fotos, segundos_offline
 from services.escopo import filtrar_maquinas, filtrar_por_conta
 from services.galeria_vms import status_por_camera
-from services.notificacoes import TIPOS, id_central, verificar_alarmes_equipamento, verificar_olt_equipamento
+from services.notificacoes import CATEGORIAS_OLT, TIPOS, id_central, resolver, verificar_alarmes_equipamento, verificar_olt_equipamento
 
 router = APIRouter(prefix="/api/v1/notificacoes", tags=["Notificações"])
 
@@ -95,6 +95,10 @@ def atualizar_config(
     else:
         row = ConfiguracaoNotificacao(conta_id=ctx.conta_id, tipo=tipo, ativo=body.ativo)
         db.add(row)
+    if not body.ativo:  # tipo desligado: os alertas abertos dele somem na hora
+        db.query(Notificacao).filter(
+            Notificacao.conta_id == ctx.conta_id, Notificacao.tipo == tipo, Notificacao.resolvido_em.is_(None)
+        ).update({"resolvido_em": datetime.utcnow()})
     db.commit()
     db.refresh(row)
     return row
@@ -161,6 +165,8 @@ def atualizar_camera_notificacao(
     if not camera:
         raise HTTPException(status_code=404, detail="Câmera não encontrada")
     camera.notificar_offline = body.notificar_offline
+    if not body.notificar_offline:  # sai da lista na hora, sem esperar o ciclo
+        resolver(db, camera.nvr.machine.conta_id, "CAMERA_OFFLINE", nvr_id=camera.nvr_id, camera_id=camera.id)
     db.commit()
     db.refresh(camera)
 
@@ -301,6 +307,12 @@ def atualizar_olt_notificacao(
     for campo, valor in body.model_dump(exclude_none=True).items():
         opcoes[campo] = valor
     nvr.olt_notificar = opcoes  # dict novo: o SQLAlchemy só detecta mudança em JSON por atribuição
+    # Desligado por alguém: fecha na hora, mesmo com a leitura velha (agente offline), que a verificação não avalia
+    for _, tipo, opcao in CATEGORIAS_OLT:
+        if not opcoes.get(opcao):
+            db.query(Notificacao).filter(
+                Notificacao.nvr_id == nvr.id, Notificacao.tipo == tipo, Notificacao.resolvido_em.is_(None)
+            ).update({"resolvido_em": datetime.utcnow()})
     verificar_olt_equipamento(db, nvr)
     db.commit()
     return _olt_para_resposta(nvr)
@@ -352,6 +364,10 @@ def atualizar_personalizada(
     definicao = _obter_personalizada(db, ctx, id)
     for campo, valor in body.model_dump().items():
         setattr(definicao, campo, valor)
+    if not definicao.ativo:
+        db.query(Notificacao).filter(
+            Notificacao.definicao_id == definicao.id, Notificacao.resolvido_em.is_(None)
+        ).update({"resolvido_em": datetime.utcnow()})
     db.commit()
     db.refresh(definicao)
     return definicao

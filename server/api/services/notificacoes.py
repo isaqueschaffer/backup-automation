@@ -8,9 +8,10 @@ from datetime import date, datetime, timedelta
 from email.message import EmailMessage
 from typing import Optional
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session, selectinload
 
-from models import ConfiguracaoNotificacao, Conta, Machine, NotificacaoPersonalizada, NVR, Notificacao, Usuario
+from models import ConfiguracaoNotificacao, Conta, Machine, NotificacaoPersonalizada, NVR, NVRCamera, Notificacao, Usuario
 from database import encerrar_transacao
 from services import eventos_sistema
 from services import pabx as servico_pabx
@@ -88,6 +89,30 @@ def resolver(db: Session, conta_id, tipo: str, machine_id=None, nvr_id=None, def
     existente = _notificacao_aberta(db, conta_id, tipo, machine_id, nvr_id, definicao_id, camera_id, referencia)
     if existente:
         existente.resolvido_em = datetime.utcnow()
+
+
+def encerrar_sem_alvo(db: Session, agora: Optional[datetime] = None) -> int:
+    """Fecha os alertas abertos cujo alvo deixou de ser monitorado: máquina ou equipamento desativado, câmera
+    desmarcada e notificação personalizada desativada. As verificações só percorrem o que está ativo e marcado, então
+    sem isto o alerta ficava aberto para sempre, com o texto parado. Retorna quantos fechou."""
+    agora = agora or datetime.utcnow()
+    maquinas_fora = db.query(Machine.id).filter(Machine.active.isnot(True))
+    equipamentos_fora = db.query(NVR.id).join(Machine, NVR.machine_id == Machine.id).filter(
+        or_(NVR.active.isnot(True), Machine.active.isnot(True)))
+    cameras_fora = db.query(NVRCamera.id).filter(NVRCamera.notificar_offline.isnot(True))
+    definicoes_fora = db.query(NotificacaoPersonalizada.id).filter(NotificacaoPersonalizada.ativo.isnot(True))
+    sobrando = db.query(Notificacao).filter(
+        Notificacao.resolvido_em.is_(None),
+        or_(
+            Notificacao.machine_id.in_(maquinas_fora),
+            Notificacao.nvr_id.in_(equipamentos_fora),
+            Notificacao.camera_id.in_(cameras_fora),
+            Notificacao.definicao_id.in_(definicoes_fora),
+        ),
+    ).all()
+    for notif in sobrando:
+        notif.resolvido_em = agora
+    return len(sobrando)
 
 
 def destinatarios_notificacao(db: Session, conta: Conta, tipo: Optional[str] = None, machine_id=None) -> list:
@@ -262,7 +287,8 @@ def verificar_agentes_offline(db: Session, agora: Optional[datetime] = None) -> 
                 abrir_ou_atualizar(
                     db, m.conta_id, "AGENTE_OFFLINE",
                     f"Agente offline em '{m.name}'",
-                    f"'{m.name}' está sem contato desde {m.last_seen.strftime('%d/%m/%Y %H:%M')}.",
+                    f"'{m.name}' está sem contato desde "
+                    f"{(para_utc_naive(m.last_seen) - timedelta(hours=3)).strftime('%d/%m/%Y %H:%M')} (horário de Brasília).",
                     machine_id=m.id,
                 )
             else:
@@ -1021,6 +1047,7 @@ def verificar_notificacoes(db: Session) -> dict:
     resumo = {"emails_licenca": 0, "emails_personalizadas": 0, "emails_camera_offline": 0, "emails_alarme": 0,
               "emails_antena": 0, "emails_olt": 0, "emails_disco": 0, "emails_pabx": 0}
     etapas = [
+        (None, encerrar_sem_alvo, "alertas sem alvo"),
         ("emails_licenca", verificar_licencas_unm2000, "licenças da UNM2000"),
         (None, verificar_backups_falhos, "backups com falha"),
         (None, verificar_agentes_offline, "agentes offline"),

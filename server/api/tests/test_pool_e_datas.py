@@ -63,14 +63,14 @@ def test_etapa_que_falha_nao_derruba_as_outras(monkeypatch):
         raise RuntimeError("banco")
 
     monkeypatch.setattr(notificacoes, "verificar_licencas_unm2000", falha)
-    for nome in ("verificar_backups_falhos", "verificar_agentes_offline", "verificar_cameras_offline",
+    for nome in ("encerrar_sem_alvo", "verificar_backups_falhos", "verificar_agentes_offline", "verificar_cameras_offline",
                  "verificar_alarmes", "verificar_olts", "verificar_antenas", "verificar_pabx", "verificar_discos_servidor"):
         monkeypatch.setattr(notificacoes, nome, ok(nome))
     monkeypatch.setattr(notificacoes, "verificar_personalizadas", ok("personalizadas", 2))
     db = _SessaoFalsa()
     resumo = notificacoes.verificar_notificacoes(db)
-    assert len(chamadas) == 10
-    assert db.rollbacks == 1 and db.commits == 9
+    assert len(chamadas) == 11
+    assert db.rollbacks == 1 and db.commits == 10
     assert resumo["emails_licenca"] == 0 and resumo["emails_personalizadas"] == 2
 
 
