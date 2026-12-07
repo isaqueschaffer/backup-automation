@@ -9,6 +9,15 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-07] — Agente: senhas das câmeras do Defense lidas do próprio Defense
+
+- **Problema** (Trilan): sem planilha importada, os testes de imagem usavam a senha padrão e os gravadores `192.168.75.6` e `10.0.40.41` recusavam (401), com nova tentativa a cada 30 min na captura da noite.
+- **Mudança**: o login no Defense passa a enviar a chave pública; com a chave devolvida, `src/vms/defense_senhas.py` decifra usuário e senha de cada dispositivo da árvore e guarda por IP, **só em memória** (nada em disco, log ou servidor). O teste de imagem do painel e a captura da noite das câmeras da Galeria usam essa senha; sem ela, ou se a câmera a recusar (uma tentativa só), vale a da Galeria. IP com acessos diferentes na árvore fica de fora. Dependência nova: nenhuma (`pycryptodome` já existe).
+- **Testes**: `agent/tests/test_defense_senhas.py`; suíte do agente 527 OK (2 pulados). Teste real no Defense da Trilan: 17 IPs com senha e imagem capturada nos dois gravadores e na câmera TELHADO.
+- **Pendente**: logo após o agente iniciar, vale a senha da Galeria até a primeira leitura do Defense. Versão não subida (fica para o merge).
+
+---
+
 ### [2026-12-07] — Notificações presas: alerta de alvo que deixou de ser monitorado agora fecha
 
 - **Relato**: câmera desmarcada continuava na lista de notificações (caso real: 'PERIMETRO 21', aberta e sem atualizar desde 16/11).

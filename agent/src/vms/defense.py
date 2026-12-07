@@ -14,6 +14,7 @@ import urllib3
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 from src.core.config import parse_config_extra
+from src.vms.defense_senhas import chave_publica, guardar_senhas
 
 # Tipos de dispositivo na árvore do Defense (campo `type`): 2 = câmera IP, 1/6 = DVR/NVR, 16 = controle de acesso
 DEVICE_TYPES_GRAVADOR = {"1", "6"}
@@ -415,6 +416,8 @@ def consultar_status_cameras_defense_api(
             "randomKey": random_key,
             "encryptType": "MD5",
             "clientType": "WINPC_V2",
+            # Com a chave pública o Defense devolve a chave que abre as senhas dos dispositivos
+            "publicKey": chave_publica(),
         }
 
         resp2 = session.post(
@@ -478,6 +481,10 @@ def consultar_status_cameras_defense_api(
                 devices = data3["data"]["devices"]
 
         lista_cameras = extrair_cameras_defense_tree(devices)
+        try:
+            guardar_senhas(resp2.json(), devices)  # só em memória, para os testes de imagem
+        except ValueError:
+            pass
 
         status_dict = {}
         for cam in lista_cameras:
