@@ -13,6 +13,7 @@ import string
 import requests
 
 from src.core.config import parse_config_extra
+from src.vms import defense_porta
 
 TIMEOUT_S = 10
 PORTA_PADRAO = 3001
@@ -108,6 +109,8 @@ def comandar_central(ip: str, username: str, password: str, porta: int, central_
     `requests.RequestException`/`ValueError` em falha."""
     if acao not in ("ARMAR", "DESARMAR"):
         raise ValueError(f"acao invalida: {acao}")
+    # Porta já descoberta pela coleta periódica; um comando de armar/desarmar nunca é reenviado em outra porta
+    porta = defense_porta.porta_em_uso(ip, porta, "alarmes")
     base = f"http://{ip}:{porta}"
     with requests.Session() as sessao:
         _abrir_sessao(sessao, base, username, password)
@@ -182,8 +185,17 @@ def coletar_alarmes_equipamento(equipamento: dict, consultar=None) -> dict:
     if not ip or not password:
         return {"ip": ip, "erro": "IP ou senha nao informados"}
 
+    tentada = defense_porta.porta_em_uso(ip, porta, "alarmes")
     try:
-        return {"ip": ip, **consultar(ip, username, password, porta)}
+        try:
+            return {"ip": ip, **consultar(ip, username, password, tentada)}
+        except Exception:
+            # Porta mudou no servidor? None = a porta está certa e o problema é outro (não repetir o login)
+            nova = defense_porta.outra_porta(ip, tentada, porta, "alarmes")
+            if not nova:
+                raise
+            tentada = nova
+            return {"ip": ip, **consultar(ip, username, password, nova)}
     except Exception as e:
-        logging.warning(f"  [DEFENSE] Falha ao consultar alarmes em {ip}:{porta}: {e}")
+        logging.warning(f"  [DEFENSE] Falha ao consultar alarmes em {ip}:{tentada}: {e}")
         return {"ip": ip, "erro": str(e) or e.__class__.__name__}

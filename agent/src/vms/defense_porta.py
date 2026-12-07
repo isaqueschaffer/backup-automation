@@ -1,7 +1,7 @@
 """
-Descoberta da porta HTTPS da API do Intelbras Defense IA (nginx), para quando a porta cadastrada muda no servidor.
-Só vale com o agente na própria máquina do Defense: as candidatas são as portas que o nginx local escuta (não há
-varredura de rede). Cada porta é conferida só com o primeiro passo do login, que não leva senha: não bloqueia usuário.
+Descoberta das portas do Intelbras Defense IA (API HTTPS no nginx e painel de alarmes), para quando a porta cadastrada
+muda no servidor. Só vale com o agente na própria máquina do Defense: as candidatas são portas que programas locais
+escutam (não há varredura de rede). A conferência de cada porta não leva senha: não bloqueia usuário.
 """
 from __future__ import annotations
 
@@ -11,7 +11,9 @@ from typing import Optional
 import requests
 
 MAX_CANDIDATAS = 40
-_descobertas: dict = {}  # (ip, porta cadastrada) -> porta encontrada
+# O painel de alarmes é Next.js (node); em contêiner, quem escuta é o Docker/WSL
+PROGRAMAS_ALARMES = ("node", "docker", "wslrelay")
+_descobertas: dict = {}  # (serviço, ip, porta cadastrada) -> porta encontrada
 
 
 def responde_api(ip: str, porta: int, timeout: int = 4) -> bool:
@@ -29,6 +31,15 @@ def responde_api(ip: str, porta: int, timeout: int = 4) -> bool:
         return False
 
 
+def responde_alarmes(ip: str, porta: int, timeout: int = 4) -> bool:
+    """A porta é a do painel de alarmes? Um login sem o cookie CSRF é barrado (403) antes de qualquer credencial."""
+    try:
+        resp = requests.post(f"http://{ip}:{porta}/api/auth/login", json={}, timeout=timeout)
+        return resp.status_code == 403 and "csrf" in resp.text.lower()
+    except Exception:
+        return False
+
+
 def _ip_desta_maquina(ip: str) -> bool:
     if ip == "localhost" or ip.startswith("127."):
         return True
@@ -39,49 +50,67 @@ def _ip_desta_maquina(ip: str) -> bool:
         return False
 
 
-def portas_do_defense() -> list:
-    """Portas TCP em escuta pelo nginx desta máquina; sem nginx, por programas instalados na pasta do Defense."""
+def _escutas() -> list:
+    """(porta, nome do programa, caminho do programa) de cada porta TCP em escuta nesta máquina."""
     try:
         import psutil
-        escutas = [(c.laddr.port, c.pid) for c in psutil.net_connections("tcp")
-                   if c.status == psutil.CONN_LISTEN and c.pid]
+        conexoes = [(c.laddr.port, c.pid) for c in psutil.net_connections("tcp")
+                    if c.status == psutil.CONN_LISTEN and c.pid]
     except Exception as e:
         logging.warning(f"  [DEFENSE] Não foi possível listar as portas em escuta ({type(e).__name__}).")
         return []
-    nginx, da_pasta = set(), set()
-    for porta, pid in escutas:
+    saida = []
+    for porta, pid in conexoes:
         try:
             processo = psutil.Process(pid)
-            if "nginx" in processo.name().lower():
-                nginx.add(porta)
-            elif "defense" in processo.exe().lower():
-                da_pasta.add(porta)
+            nome = processo.name().lower()
         except Exception:
             continue
+        try:
+            caminho = processo.exe().lower()
+        except Exception:
+            caminho = ""
+        saida.append((porta, nome, caminho))
+    return saida
+
+
+def portas_do_defense() -> list:
+    """Portas em escuta pelo nginx desta máquina; sem nginx, por programas instalados na pasta do Defense."""
+    escutas = _escutas()
+    nginx = {porta for porta, nome, _ in escutas if "nginx" in nome}
+    da_pasta = {porta for porta, _, caminho in escutas if "defense" in caminho}
     return sorted(nginx or da_pasta)[:MAX_CANDIDATAS]
 
 
-def porta_em_uso(ip: str, cadastrada: int) -> int:
+def portas_dos_alarmes() -> list:
+    return sorted({porta for porta, nome, _ in _escutas()
+                   if any(p in nome for p in PROGRAMAS_ALARMES)})[:MAX_CANDIDATAS]
+
+
+def porta_em_uso(ip: str, cadastrada: int, servico: str = "api") -> int:
     """Porta a tentar primeiro: a já descoberta para este cadastro ou a própria cadastrada."""
-    return _descobertas.get((ip, cadastrada), cadastrada)
+    return _descobertas.get((servico, ip, cadastrada), cadastrada)
 
 
-def outra_porta(ip: str, tentada: int, cadastrada: int) -> Optional[int]:
-    """Chamar depois de uma falha na porta `tentada`. Devolve a porta certa, ou None se `tentada` responde como a API
-    (o problema é outro: não repetir o login) ou se não há outra."""
-    if responde_api(ip, tentada):
+def outra_porta(ip: str, tentada: int, cadastrada: int, servico: str = "api") -> Optional[int]:
+    """Chamar depois de uma falha na porta `tentada` (`servico`: "api" ou "alarmes"). Devolve a porta certa, ou None se
+    `tentada` é mesmo a do serviço (o problema é outro: não repetir o login), se o servidor é outra máquina ou se não
+    há outra."""
+    responde, listar = ((responde_alarmes, portas_dos_alarmes) if servico == "alarmes"
+                        else (responde_api, portas_do_defense))
+    if not _ip_desta_maquina(ip) or responde(ip, tentada):
         return None
-    _descobertas.pop((ip, cadastrada), None)
-    if not _ip_desta_maquina(ip):
-        return None
-    candidatas = [p for p in dict.fromkeys([cadastrada, *portas_do_defense()]) if p != tentada]
+    chave = (servico, ip, cadastrada)
+    _descobertas.pop(chave, None)
+    candidatas = [p for p in dict.fromkeys([cadastrada, *listar()]) if p != tentada]
+    rotulo = "O painel de alarmes" if servico == "alarmes" else "A API"
     for porta in candidatas:
-        if responde_api(ip, porta):
+        if responde(ip, porta):
             if porta != cadastrada:
-                _descobertas[(ip, cadastrada)] = porta
-                logging.warning(f"  [DEFENSE] A API não está na porta cadastrada ({cadastrada}); usando a porta "
+                _descobertas[chave] = porta
+                logging.warning(f"  [DEFENSE] {rotulo} não está na porta cadastrada ({cadastrada}); usando a porta "
                                 f"{porta}, encontrada no servidor. Atualize o cadastro do equipamento no painel.")
             return porta
-    logging.warning(f"  [DEFENSE] Nenhuma porta respondeu como a API em {ip}. Testadas: "
+    logging.warning(f"  [DEFENSE] {rotulo}: nenhuma porta respondeu em {ip}. Testadas: "
                     f"{', '.join(map(str, [tentada, *candidatas]))}.")
     return None

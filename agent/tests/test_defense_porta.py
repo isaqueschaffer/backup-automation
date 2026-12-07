@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from src.vms import defense, defense_porta as dp
+from src.vms import defense, defense_alarmes, defense_porta as dp
 
 EQ = {"ip": "127.0.0.1", "username": "system", "password": "x", "config_extra": {"porta_api": 4433}}
 
@@ -56,6 +56,40 @@ class TestDefensePorta(unittest.TestCase):
         with patch.object(defense, "consultar_status_cameras_defense_api", api):
             defense._consultar_api_defense(EQ)
         self.assertEqual(usadas, [4433])
+
+    def _alarmes(self):
+        for nome, valor in (("responde_alarmes", lambda ip, porta, timeout=4: porta in self.abertas),
+                            ("portas_dos_alarmes", lambda: [3002])):
+            p = patch.object(dp, nome, valor)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def _consultar(self, usadas):
+        def consultar(ip, usuario, senha, porta):
+            usadas.append(porta)
+            if porta != 3002:
+                raise ValueError("sem conexão")
+            return {"alarmes": [], "incendio": []}
+        return consultar
+
+    def test_alarmes_acha_a_porta_nova(self):
+        self._alarmes()
+        self.abertas = {3002}
+        usadas = []
+        for _ in range(2):
+            res = defense_alarmes.coletar_alarmes_equipamento(EQ, self._consultar(usadas))
+        self.assertEqual(usadas, [3001, 3002, 3002])
+        self.assertNotIn("erro", res)
+        self.assertEqual(dp.porta_em_uso("127.0.0.1", 3001, "alarmes"), 3002)
+        self.assertEqual(dp.porta_em_uso("127.0.0.1", 3001), 3001)  # não mistura com a API
+
+    def test_alarmes_porta_certa_nao_repete_o_login(self):
+        self._alarmes()
+        self.abertas = {3001, 3002}
+        usadas = []
+        res = defense_alarmes.coletar_alarmes_equipamento(EQ, self._consultar(usadas))
+        self.assertEqual(usadas, [3001])
+        self.assertIn("erro", res)
 
 
 if __name__ == "__main__":

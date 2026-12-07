@@ -13,6 +13,7 @@ nova entrada que cite a antiga.
 
 - **Problema** (Agerip): a porta de entrada do Defense mudou de 4433 e o agente ficou sem ler o servidor.
 - **Mudança**: `src/vms/defense_porta.py`. Se a porta cadastrada não responder como a API, o agente testa as portas em escuta pelo nginx da própria máquina (só o primeiro passo do login, sem senha) e usa a que responder; vale para leitura de câmeras, backup e "Testar conexão", que também avisa quando a porta aceita conexão mas não é a da API. Servidor em outra máquina não é varrido. O cadastro no painel não é alterado.
+- **Painel de alarmes**: a mesma busca vale para a porta do middleware (`porta_alarme`), entre as portas de `node`/Docker da máquina; a porta é reconhecida por um login sem token CSRF (403, nenhuma credencial é avaliada). Comando de armar/desarmar usa a porta já descoberta e nunca é reenviado.
 - **Testes**: `agent/tests/test_defense_porta.py`.
 - **Pendente**: não testado no servidor da Agerip.
 
