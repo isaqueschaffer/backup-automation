@@ -9,6 +9,15 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-07] — Merge do ramo `helena` em `isaque` e agente 1.1.88
+
+- **Entrou** (commits `5c0ecb0` e `afe165f`): a tarefa de vigia `TrilanAgentVigia` do agente (religa o serviço quando a partida falha) e o fechamento dos alertas cujo alvo deixou de ser monitorado, com o horário de Brasília na mensagem de agente offline. Detalhes nas duas entradas abaixo.
+- **Auditoria**: sem data com fuso (REGRA-001), sem segredos, sem mudança em compose, nginx, `models.py`, migrações ou `requirements*.txt`; as rotas alteradas de `routers/notificacoes.py` continuam filtrando pela conta do contexto (REGRA-010). Nada bloqueado.
+- **Testes**: agente 520 OK (1 pulado); API 341 OK (2 pulados).
+- **Versão**: 1.1.88 (updater.py, installer.iss, package.json). A vigia ainda não foi vista funcionando numa máquina instalada: conferir em uma depois da atualização (tarefa `TrilanAgentVigia` no Agendador e `C:\ProgramData\Trilan NVR Backup Agent\logs\vigia.log`).
+
+---
+
 ### [2026-12-07] — Notificações presas: alerta de alvo que deixou de ser monitorado agora fecha
 
 - **Relato**: câmera desmarcada continuava na lista de notificações (caso real: 'PERIMETRO 21', aberta e sem atualizar desde 16/11).
