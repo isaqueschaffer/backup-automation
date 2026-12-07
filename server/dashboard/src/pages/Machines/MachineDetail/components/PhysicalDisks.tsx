@@ -116,7 +116,7 @@ function DiskGroupHeader({ g, compact }: { g: DiskGroup; compact: boolean }) {
         {sub && <span style={{ fontSize: 11, color: "var(--text-muted)", whiteSpace: "nowrap" }}>{sub}</span>}
         <span className={"badge " + badgeNivel(d)} style={{ marginLeft: "auto", padding: "1px 7px", fontSize: 9, flexShrink: 0 }}>
           {d.nivel !== "indisponivel" && <span className={"dot " + badgeNivel(d)} />}
-          {d.nivel === "indisponivel" ? (d.raid ? "Sem SMART (RAID)" : d.virtual ? "Disco virtual" : "Sem SMART") : PHYSICAL_LABEL[d.nivel]}
+          {d.nivel === "indisponivel" ? (d.vd ? "Estado do RAID não lido" : d.raid ? "Sem SMART (RAID)" : d.virtual ? "Disco virtual" : "Sem SMART") : PHYSICAL_LABEL[d.nivel]}
         </span>
       </div>
       {fatos.length > 0 && (
@@ -136,7 +136,7 @@ export function RaidMembers({ membros, compact = false }: { membros: PhysicalDis
     <div style={{ display: "flex", flexDirection: "column", gap: 4, paddingLeft: compact ? 6 : 10, borderLeft: "2px solid var(--border)" }}>
       {membros.map((m, i) => {
         const fatos = [
-          m.temperatura !== null ? `${Math.round(m.temperatura)} °C` : null,
+          ...diskFacts(m),
           compact ? null : fmtBytes(m.tamanhoBytes) !== "—" ? fmtBytes(m.tamanhoBytes) : null,
           m.errosMidia ? `${m.errosMidia.toLocaleString("pt-BR")} erro(s) de mídia` : null,
           !compact && m.serial ? `série ${m.serial}` : null,
@@ -279,11 +279,17 @@ export function SmartRodape({ p }: { p: PhysicalDisks }) {
           .
         </div>
       ))}
+      {p.peloSmartctl && (
+        <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 6 }}>
+          Discos atrás da controladora lidos pelo smartmontools: mostra a saúde de cada disco, mas a controladora não
+          informa o estado do RAID. O nível do RAID é deduzido pelo tamanho dos discos.
+        </div>
+      )}
       {p.semUtilitarioRaid && (
         <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 6 }}>
-          Para ver o estado do RAID e dos discos atrás da controladora Dell PERC, copie o utilitário da controladora
-          (perccli64.exe da H330 em diante; MegaCli64.exe na PERC 6/i e H700) para a pasta "ferramentas" na instalação
-          do agente.
+          Para ver os discos atrás da controladora: PERC H330 em diante, copie o perccli64.exe para a pasta
+          "ferramentas" na instalação do agente; PERC 6/i e H700, o MegaCli64.exe na mesma pasta; SAS 6/iR (volume
+          "Dell VIRTUAL DISK"), instale o smartmontools no servidor.
         </div>
       )}
       {!p.disponivel && (

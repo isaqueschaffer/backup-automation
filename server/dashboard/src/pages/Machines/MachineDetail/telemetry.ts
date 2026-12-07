@@ -80,7 +80,8 @@ export interface PhysicalDisks {
   lidoHaMin: number | null;
   discos: PhysicalDisk[];
   controladoras: RaidController[];
-  semUtilitarioRaid: boolean; // há RAID, mas o agente não achou o perccli/MegaCli
+  semUtilitarioRaid: boolean; // há RAID, mas o agente não achou como ler os discos
+  peloSmartctl: boolean; // discos lidos pelo smartmontools (agente >= 1.1.90): sem o estado do RAID
 }
 
 export interface Telemetry {
@@ -182,6 +183,7 @@ export function parsePhysicalDisks(raw: unknown): PhysicalDisks | null {
     discos,
     controladoras,
     semUtilitarioRaid: r.sem_utilitario_raid === true,
+    peloSmartctl: r.smartctl === true,
   };
 }
 

@@ -9,6 +9,17 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-07] — Agente 1.1.90: discos atrás da SAS 6/iR pelo smartmontools
+
+- **Problema**: o R410 do Gramado Termas Resort ("GTR SERVER OLT") tem controladora **SAS 6/iR** (LSI 1068E), que o MegaCli não atende (`Controller Count: 0`). E a correção da 1.1.89 não valeu para ele (corrige a entrada abaixo): o Windows informa o volume "Dell VIRTUAL DISK" com barramento **SAS**, não RAID, e o servidor continuava saindo como "Máquina virtual".
+- **Correção**: o volume de controladora LSI passa a ser reconhecido pelo nome. `agent/src/application/smartctl_discos.py` lê, só leitura, os discos de verdade pela interface CSMI (`smartctl --scan` -> `/dev/csmi0,N`), quando o Windows mostra um volume desses e o perccli/MegaCli não achou controladora. Usa o smartmontools instalado em Arquivos de Programas (ou `smartctl.exe` na pasta `ferramentas`); o agente não o traz.
+- **O que mostra**: SMART de cada disco (mesmas regras dos discos comuns, com o alerta `DISCO_SERVIDOR`). A controladora **não informa o estado do RAID** por esse caminho: o nível (RAID 1 ou 0) é deduzido pelo tamanho dos discos, o painel avisa "Estado do RAID não lido", e só se alerta perda de redundância quando sobra um disco respondendo num espelho (ainda não visto acontecer de verdade).
+- **Conferido no servidor**: dois Seagate ST2000DM001-1ER164 de 2 TB (RAID 1), sem setor ruim, ~8 anos ligados (entram em atenção pela idade).
+- **Arquivos**: `agent/src/application/smartctl_discos.py` (novo), `discos_fisicos.py`, `agent/build.ps1`, `server/api/services/dashboards/telemetria.py`, `server/dashboard/src/pages/Machines/MachineDetail/telemetry.ts` e `components/PhysicalDisks.tsx`, `agent/tests/test_controladora_raid.py`.
+- **Versão**: 1.1.90.
+
+---
+
 ### [2026-12-07] — Agente 1.1.89: estado do RAID das controladoras Dell PERC (perccli/MegaCli)
 
 - **Pedido**: ver os discos e o RAID de servidores com controladora PERC (caso: Dell PowerEdge R410 do Gramado Termas Resort, "GTR SERVER OLT"), em que o Windows só mostra o volume "Dell VIRTUAL DISK" e o painel dizia "Sem SMART (RAID)".

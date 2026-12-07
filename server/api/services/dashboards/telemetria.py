@@ -116,8 +116,9 @@ def discos_fisicos_publicos(raw: Any) -> Optional[Dict[str, Any]]:
     }
     if controladoras:
         saida["controladoras"] = controladoras
-    if raw.get("sem_utilitario_raid") is True:
-        saida["sem_utilitario_raid"] = True
+    for marca in ("sem_utilitario_raid", "smartctl"):
+        if raw.get(marca) is True:
+            saida[marca] = True
     return saida
 
 

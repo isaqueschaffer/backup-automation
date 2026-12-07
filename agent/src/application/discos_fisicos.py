@@ -15,6 +15,8 @@ INTERVALO_S e o ping só devolve o último resultado. Máquina virtual e control
 discos físicos: aí o resultado sai com `disponivel=False` e o motivo, e o painel mostra só um aviso discreto.
 Controladora Dell PERC / LSI MegaRAID com o utilitário (perccli/storcli/MegaCli) na pasta `ferramentas` do agente:
 o disco virtual ganha o estado do RAID e os discos de verdade entram na lista (controladora_raid.py, agente >= 1.1.89).
+Controladora LSI simples (SAS 6/iR), que o MegaCli não atende: com o smartmontools instalado, os discos de verdade são
+lidos pelo smartctl (smartctl_discos.py, agente >= 1.1.90).
 A classificação (ok/warn/err) é feita aqui, num lugar só: o painel e a notificação DISCO_SERVIDOR usam `nivel`."""
 import json
 import logging
@@ -78,6 +80,8 @@ $modelo = [string](Get-CimInstance Win32_ComputerSystem).Model
 """
 
 _VIRTUAL = ("VIRTUAL", "VMWARE", "QEMU", "VBOX", "XEN", "MSFT VIRTUAL", "RED HAT", "PROXMOX")
+# Volume de controladora LSI/Dell simples: o Windows pode informar barramento SAS (não RAID) e o nome tem "VIRTUAL"
+_VOLUME_LSI = ("DELL VIRTUAL DISK", "LSILOGIC LOGICAL VOLUME", "LSI LOGICAL VOLUME")
 
 _lock = threading.Lock()
 _ultimo: Optional[dict] = None
@@ -97,6 +101,11 @@ def _midia(d: dict) -> str:
     if (d.get("barramento") or "").upper() == "NVME":
         return "SSD"
     return ""
+
+
+def volume_lsi(d: dict) -> bool:
+    modelo = " ".join((d.get("modelo") or "").upper().split())
+    return any(v in modelo for v in _VOLUME_LSI)
 
 
 def atributos_smart(tabela) -> dict:
@@ -131,7 +140,8 @@ def _contador(attrs: dict, aid: int) -> Optional[int]:
 
 def _aplicar_tabela(d: dict, tipo: str) -> None:
     """Completa o disco com o que só a tabela crua do SMART tem (e troca o `desgaste` falso dos SATA)."""
-    attrs = atributos_smart(d.pop("tabela_smart", None))
+    prontos = d.pop("atributos", None)     # o smartctl já entrega os atributos separados
+    attrs = prontos or atributos_smart(d.pop("tabela_smart", None))
     nvme = (d.get("barramento") or "").upper() == "NVME"
     vida = None
     if nvme and _num(d.get("desgaste")) is not None:
@@ -215,7 +225,7 @@ def classificar(d: dict) -> dict:
         motivos_warn.append(f"{erros:.0f} erro(s) de leitura/escrita não corrigido(s)")
 
     modelo = (d.get("modelo") or "").upper()
-    raid = (d.get("barramento") or "").upper() == "RAID"
+    raid = (d.get("barramento") or "").upper() == "RAID" or volume_lsi(d)
     virtual = not raid and any(v in modelo for v in _VIRTUAL)   # "Dell VIRTUAL DISK" é o volume da PERC, não VM
     if motivos_err:
         nivel = "err"
@@ -229,7 +239,7 @@ def classificar(d: dict) -> dict:
     return d
 
 
-def montar(bruto: dict, raid: Optional[dict] = None) -> dict:
+def montar(bruto: dict, raid: Optional[dict] = None, por_smartctl: Optional[list] = None) -> dict:
     """Do JSON do PowerShell (e da leitura da controladora RAID, se houver) ao bloco `discos_fisicos` da telemetria."""
     discos = bruto.get("discos") or []
     if isinstance(discos, dict):    # ConvertTo-Json devolve objeto, não lista, quando há um disco só
@@ -240,6 +250,9 @@ def montar(bruto: dict, raid: Optional[dict] = None) -> dict:
     if raid and not vm:
         from src.application import controladora_raid
         discos = controladora_raid.aplicar(discos, raid)
+    elif por_smartctl and not vm:
+        from src.application import smartctl_discos
+        discos = smartctl_discos.aplicar(discos, por_smartctl)
     com_smart = [d for d in discos if d["nivel"] != "indisponivel"]
     motivo = None
     if not com_smart:
@@ -253,8 +266,10 @@ def montar(bruto: dict, raid: Optional[dict] = None) -> dict:
     if raid and not vm:
         from src.application import controladora_raid
         saida["controladoras"] = controladora_raid.resumo_controladoras(raid)
+    elif por_smartctl and not vm:
+        saida["smartctl"] = True                # o painel avisa que o estado do RAID não é informado
     elif not vm and any(d["raid"] for d in discos):
-        saida["sem_utilitario_raid"] = True     # o painel explica onde pôr o perccli/MegaCli
+        saida["sem_utilitario_raid"] = True     # o painel explica o que instalar
     return saida
 
 
@@ -271,16 +286,22 @@ def _coletar() -> Optional[dict]:
         logging.warning(f"SMART dos discos: PowerShell sem saída (código {proc.returncode}).")
         return None
     bruto = json.loads(saida[saida.find("{"):])
-    raid = None
+    raid = por_smartctl = None
     discos = bruto.get("discos")
-    if any(isinstance(d, dict) and (d.get("barramento") or "").upper() == "RAID"
-           for d in (discos if isinstance(discos, list) else [discos])):
+    discos = [d for d in (discos if isinstance(discos, list) else [discos]) if isinstance(d, dict)]
+    if any((d.get("barramento") or "").upper() == "RAID" or volume_lsi(d) for d in discos):
         try:
             from src.application import controladora_raid
             raid = controladora_raid.ler()
         except Exception as e:
             logging.warning(f"Falha ao ler a controladora RAID: {e}")
-    return montar(bruto, raid)
+    if raid is None and any(volume_lsi(d) for d in discos):
+        try:
+            from src.application import smartctl_discos
+            por_smartctl = smartctl_discos.ler()
+        except Exception as e:
+            logging.warning(f"Falha ao ler os discos pelo smartctl: {e}")
+    return montar(bruto, raid, por_smartctl)
 
 
 def _rodar():

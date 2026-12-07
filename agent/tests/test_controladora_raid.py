@@ -8,6 +8,7 @@ if str(BASE_DIR) not in sys.path:
 
 from src.application.controladora_raid import parse_megacli, parse_perccli, tamanho_bytes
 from src.application.discos_fisicos import montar
+from src.application.smartctl_discos import converter
 
 # Saídas reduzidas do MegaCli64 numa PERC H700 (R410) com RAID 5 de 3 discos, um deles com falha
 PDLIST = """
@@ -157,6 +158,70 @@ class TestSemUtilitario(unittest.TestCase):
         self.assertEqual(r["motivo"], "Controladora RAID esconde o SMART dos discos")
         self.assertTrue(r["sem_utilitario_raid"])
         self.assertEqual(r["discos"][0]["nivel"], "indisponivel")
+
+
+def _windows_sas6():
+    """Como o R410 com SAS 6/iR informa o volume: barramento SAS e saúde "Healthy"."""
+    return {"id": "0", "modelo": "Dell VIRTUAL DISK", "serial": "", "midia": "Unspecified", "barramento": "SAS",
+            "saude": "Healthy", "tamanho": 1999844147200, "smart_lido": True, "unidades": ["C:", "D:"]}
+
+
+def _json_smartctl(serial, tamanho=2000398934016, realocados=0, passou=True):
+    return {"model_name": "ST2000DM008", "serial_number": serial, "user_capacity": {"bytes": tamanho},
+            "rotation_rate": 7200, "smart_status": {"passed": passou}, "temperature": {"current": 33},
+            "power_on_time": {"hours": 1200},
+            "ata_smart_attributes": {"table": [{"id": 5, "value": 100, "raw": {"value": realocados}}]}}
+
+
+class TestSmartctl(unittest.TestCase):
+    def _montar(self, *jsons):
+        membros = [converter(f"/dev/csmi0,{i}", j) for i, j in enumerate(jsons)]
+        return montar({"discos": [_windows_sas6()], "modelo_maquina": "PowerEdge R410"}, None, membros)
+
+    def test_volume_da_sas6_nao_e_maquina_virtual(self):
+        r = montar({"discos": [_windows_sas6()], "modelo_maquina": "PowerEdge R410"})
+        self.assertFalse(r["maquina_virtual"])
+        self.assertTrue(r["discos"][0]["raid"])
+        self.assertTrue(r["sem_utilitario_raid"])
+
+    def test_espelho_com_um_disco_ruim(self):
+        r = self._montar(_json_smartctl("AAA"), _json_smartctl("BBB", realocados=150))
+        volume, a, b = r["discos"]
+        self.assertEqual((volume["raid_nivel"], volume["raid_membros"], volume["nivel"]), ("RAID 1", 2, "indisponivel"))
+        self.assertEqual((a["nivel"], a["slot"], a["temperatura"], a["horas_ligado"], a["tipo"]),
+                         ("ok", "0", 33, 1200, "HDD"))
+        self.assertEqual((b["nivel"], b["setores_realocados"], b["vd_membro"]), ("err", 150, volume["vd"]))
+        self.assertTrue(r["disponivel"] and r["smartctl"])
+
+    def test_r410_real(self):
+        """Saída do R410 em 07/12/2026: dois ST2000DM001 sem setor ruim, 8 anos ligados; o CSMI não responde ao
+        comando de status e o smartctl decide o PASSED pelos atributos."""
+        def disco(serie, horas, temp):
+            tabela = [(5, 100, 0), (9, 20, horas), (187, 100, 0), (188, 100, 0), (192, 100, 51), (194, 25, 38654705689),
+                      (197, 100, 0), (198, 100, 0), (199, 200, 0)]
+            return {"smartctl": {"exit_status": 4}, "model_name": "ST2000DM001-1ER164", "serial_number": serie,
+                    "user_capacity": {"bytes": 2000398934016}, "rotation_rate": 7200, "smart_status": {"passed": True},
+                    "temperature": {"current": temp}, "power_on_time": {"hours": horas},
+                    "ata_smart_attributes": {"table": [{"id": i, "value": v, "raw": {"value": c}} for i, v, c in tabela]}}
+        volume, a, b = self._montar(disco("Z56046DS", 70775, 25), disco("Z56046C3", 70756, 26))["discos"]
+        self.assertEqual(volume["raid_nivel"], "RAID 1")
+        self.assertEqual((a["nivel"], a["motivos"]), ("warn", ["HD com 8,1 anos ligado (vida útil típica: 5 anos)"]))
+        self.assertEqual((a["temperatura"], a["setores_realocados"], a["setores_pendentes"], a["erros_crc"]),
+                         (25, 0, 0, 0))
+        self.assertEqual((b["serial"], b["temperatura"], b["nivel"]), ("Z56046C3", 26, "warn"))
+
+    def test_falha_prevista_e_disco_mudo(self):
+        _, a, b = self._montar(_json_smartctl("AAA", passou=False), {})["discos"]
+        self.assertEqual(a["nivel"], "err")
+        self.assertEqual((b["nivel"], b["motivos"]), ("warn", ["Disco não respondeu à leitura do SMART"]))
+
+    def test_raid_0_e_espelho_sem_um_disco(self):
+        meio = 1000204886016
+        r = self._montar(_json_smartctl("AAA", meio), _json_smartctl("BBB", meio))
+        self.assertEqual(r["discos"][0]["raid_nivel"], "RAID 0")
+        r = self._montar(_json_smartctl("AAA"))
+        self.assertEqual(r["discos"][0]["nivel"], "err")
+        self.assertIn("Só 1 disco", r["discos"][0]["motivos"][0])
 
 
 class TestPerccli(unittest.TestCase):
