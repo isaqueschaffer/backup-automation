@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
   Eye,
+  LayoutTemplate,
   Pencil,
   Plus,
   Redo2,
@@ -19,8 +20,13 @@ import {
   OpcoesDashboard,
   ALTURA_MAX_GRADE,
   COLUNAS_GRADE,
+  EstiloBox,
+  OrdemMaquinas,
   Periodo,
 } from "./types";
+import { ROTULOS_ORDEM } from "../Overview/ordenacao";
+import { estiloDosBoxes, trocarEstiloBoxes } from "../Overview/modelos";
+import ModalModelos from "../Overview/ModalModelos";
 import { DefinicaoWidget, definicaoDe } from "./widgets/registry";
 import { linhasDoConteudo } from "./medirConteudo";
 import { useDashboardDraft } from "./useDashboardDraft";
@@ -50,6 +56,9 @@ interface Props {
   visaoGeral?: boolean;
   // Avisa quando há um rascunho aberto (edição ou prévia)
   onModo?: (editando: boolean) => void;
+  // Visão Geral: ajusta o layout só para exibir (ordem automática dos boxes), na visualização e na prévia,
+  // com um aviso opcional logo acima da grade
+  exibir?: (layout: DashboardLayout) => { layout: DashboardLayout; aviso?: ReactNode };
 }
 
 function extrairErro(err: unknown, fallback: string): string {
@@ -79,6 +88,7 @@ export default function DashboardWorkspace({
   barraExtra,
   visaoGeral,
   onModo,
+  exibir,
 }: Props) {
   const { toast } = useToast();
   const confirmar = useConfirm();
@@ -87,6 +97,7 @@ export default function DashboardWorkspace({
   const [opcoes, setOpcoes] = useState<OpcoesDashboard | null>(null);
   const [dadosPrevia, setDadosPrevia] = useState<DadosDashboard | null>(null);
   const [modalAdicionar, setModalAdicionar] = useState(false);
+  const [modalModelos, setModalModelos] = useState(false);
   const [widgetEmConfig, setWidgetEmConfig] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
 
@@ -101,6 +112,8 @@ export default function DashboardWorkspace({
     definirWidgets,
     atualizar,
     setPeriodo,
+    setArranjo,
+    aplicarLayout,
     desfazer,
     refazer,
     podeDesfazer,
@@ -288,6 +301,13 @@ export default function DashboardWorkspace({
     [modo, atualizar]
   );
 
+  // Na edição, as posições salvas (as que o usuário arrasta); fora dela, a ordem automática da Visão Geral
+  const base = modo === "ver" ? layout : draft;
+  const naTela = useMemo(
+    () => (modo !== "editar" && exibir ? exibir(base) : { layout: base, aviso: undefined }),
+    [modo, exibir, base]
+  );
+
   return (
     <EdicaoWidgetContext.Provider value={edicao}>
     <div>
@@ -351,6 +371,12 @@ export default function DashboardWorkspace({
               <Plus size={14} style={{ flexShrink: 0 }} /> Adicionar componente
             </button>
 
+            {visaoGeral && (
+              <button type="button" className="btn btn-secondary" onClick={() => setModalModelos(true)}>
+                <LayoutTemplate size={14} style={{ flexShrink: 0 }} /> Modelos
+              </button>
+            )}
+
             <div
               style={{
                 display: "flex",
@@ -376,6 +402,53 @@ export default function DashboardWorkspace({
                 <option value="30d">Últimos 30 dias</option>
               </select>
             </div>
+
+            {visaoGeral && (
+              <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13 }}>
+                <span style={{ color: "var(--text-secondary)" }}>Máquinas:</span>
+                <select
+                  className="form-input"
+                  style={{ width: "auto", padding: "4px 8px", fontSize: 12, height: "auto" }}
+                  value={draft.arranjo?.ordem || "manual"}
+                  onChange={(e) => setArranjo({ ordem: e.target.value as OrdemMaquinas })}
+                  title="Fora da edição, as máquinas trocam de lugar entre os boxes nesta ordem; as posições e tamanhos dos boxes continuam os seus"
+                >
+                  {(Object.keys(ROTULOS_ORDEM) as OrdemMaquinas[]).map((o) => (
+                    <option key={o} value={o}>
+                      {ROTULOS_ORDEM[o]}
+                    </option>
+                  ))}
+                </select>
+                <label style={{ display: "flex", alignItems: "center", gap: 4, cursor: "pointer" }}>
+                  <input
+                    type="checkbox"
+                    checked={!!draft.arranjo?.so_problemas}
+                    onChange={(e) => setArranjo({ so_problemas: e.target.checked })}
+                  />
+                  Só com problema
+                </label>
+                <span style={{ color: "var(--text-secondary)", marginLeft: 6 }}>Box:</span>
+                <select
+                  className="form-input"
+                  style={{ width: "auto", padding: "4px 8px", fontSize: 12, height: "auto" }}
+                  value={estiloDosBoxes(draft)}
+                  onChange={(e) => aplicarLayout((l) => trocarEstiloBoxes(l, e.target.value as EstiloBox))}
+                  title="Tamanho e desenho do box de todas as máquinas"
+                >
+                  <option value="normal">Normal (medidores)</option>
+                  <option value="compacto">Compacto</option>
+                  <option value="linha">Uma por linha</option>
+                </select>
+                <label style={{ display: "flex", alignItems: "center", gap: 4, cursor: "pointer", marginLeft: 6 }}>
+                  <input
+                    type="checkbox"
+                    checked={draft.arranjo?.agrupar === "abas_cliente"}
+                    onChange={(e) => setArranjo({ agrupar: e.target.checked ? "abas_cliente" : "nenhum" })}
+                  />
+                  Abas por cliente
+                </label>
+              </div>
+            )}
 
             <div style={{ display: "flex", gap: 4 }}>
               <button
@@ -498,9 +571,11 @@ export default function DashboardWorkspace({
         </div>
       )}
 
+      {naTela.aviso}
+
       {/* Grade de exibição dos componentes */}
       <DashboardCanvas
-        layout={modo === "ver" ? layout : draft}
+        layout={naTela.layout}
         dados={modo === "ver" ? dadosVivos : (dadosPrevia ?? dadosVivos)}
         editando={modo === "editar"}
         onAlterar={modo === "editar" ? definirWidgets : undefined}
@@ -537,6 +612,17 @@ export default function DashboardWorkspace({
           }
           onEscolher={handleEscolherWidget}
           onClose={() => setModalAdicionar(false)}
+        />
+      )}
+
+      {modalModelos && (
+        <ModalModelos
+          onEscolher={(m) => {
+            aplicarLayout(m.aplicar);
+            setModalModelos(false);
+            toast(`Modelo "${m.nome}" aplicado. Salve para manter ou desfaça com Ctrl+Z.`, "info");
+          }}
+          onClose={() => setModalModelos(false)}
         />
       )}
 

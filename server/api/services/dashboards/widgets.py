@@ -946,6 +946,8 @@ class ConfigVisaoMaquina(BaseModel):
     """Um box por máquina: cada uma é um componente solto na grade."""
     model_config = {"extra": "forbid"}
     maquina: UUID
+    # normal = box com os medidores; compacto = pequeno, para muitos Clientes; linha = uma máquina por linha
+    estilo: Literal["normal", "compacto", "linha"] = "normal"
 
 
 def construir_bloco_da_tela(ctx: ContextoDados, config: BaseModel) -> Dict[str, Any]:
@@ -956,6 +958,7 @@ for _tipo, _rotulo, _descricao, _modelo, _altura in (
     ("visao_numeros", "Números de hoje", "Clientes, máquinas online e backups de hoje", ConfigVisaoSimples, 5),
     ("visao_sem_backup", "Sem backup", "Máquinas sem o backup do último horário agendado", ConfigVisaoSimples, 8),
     ("visao_maquinas", "Lista de máquinas", "Todas as máquinas em tabela, com os problemas primeiro", ConfigVisaoSimples, 12),
+    ("visao_notificacoes", "Notificações abertas", "Alertas ainda não resolvidos, os mais recentes primeiro", ConfigVisaoSimples, 8),
     ("visao_maquina", "Máquina", "O box de uma máquina, com a saúde dela", ConfigVisaoMaquina, 15),
 ):
     registrar(TipoWidget(

@@ -33,6 +33,18 @@ class FiltrosGlobais(BaseModel):
     periodo: Literal["24h", "7d", "30d"] = "7d"
 
 
+class ArranjoMaquinas(BaseModel):
+    """Só na Visão Geral: como os boxes das máquinas aparecem fora da edição. As posições salvas continuam sendo as
+    do usuário; com uma ordem automática, a tela troca as máquinas de lugar entre essas posições (no navegador, que
+    já tem o status de cada máquina)."""
+    model_config = {"extra": "forbid"}
+    # manual = posições arrastadas; gravidade = problemas primeiro; cliente = Clientes com problema primeiro
+    ordem: Literal["manual", "gravidade", "nome", "cliente", "ultimo_backup"] = "manual"
+    so_problemas: bool = False
+    # abas_cliente = uma aba por Cliente acima da grade, com as máquinas só do Cliente escolhido
+    agrupar: Literal["nenhum", "abas_cliente"] = "nenhum"
+
+
 class WidgetInstancia(BaseModel):
     model_config = {"extra": "forbid"}
     id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
@@ -151,6 +163,7 @@ class DashboardLayout(BaseModel):
     widgets: List[WidgetInstancia] = Field(default_factory=list, max_length=MAX_CAIXAS)
     # Só na Visão Geral: máquinas que o usuário tirou (as demais ganham um box sozinhas)
     maquinas_ocultas: List[UUID] = Field(default_factory=list, max_length=2000)
+    arranjo: ArranjoMaquinas = Field(default_factory=ArranjoMaquinas)
 
     @model_validator(mode="before")
     @classmethod
@@ -293,31 +306,35 @@ def completar_com_maquinas(layout: DashboardLayout, maquinas: List[UUID]) -> Das
     y = max((w.y + w.altura for w in widgets), default=0)
     # Se a última fileira de boxes tem espaço, a máquina nova entra ao lado deles
     caixas = [w for w in widgets if w.tipo == TIPO_CAIXA_MAQUINA]
+    # A máquina nova ganha o tamanho e o estilo do último box (o modelo escolhido vale para ela também)
+    largura, altura, estilo = CAIXA_LARGURA, CAIXA_ALTURA, None
     if caixas:
         y = max(w.y for w in caixas)
+        ultima = max(caixas, key=lambda w: (w.y, w.x))
+        largura, altura, estilo = ultima.largura, ultima.altura, ultima.config.get("estilo")
     for w in widgets:
         ocupado.update((lin, col) for lin in range(w.y, w.y + w.altura) for col in range(w.x, w.x + w.largura))
     for maquina in faltam:
         while True:
             x = next(
                 (
-                    x for x in range(0, COLUNAS - CAIXA_LARGURA + 1)
+                    x for x in range(0, COLUNAS - largura + 1)
                     if not any((lin, col) in ocupado
-                               for lin in range(y, y + CAIXA_ALTURA) for col in range(x, x + CAIXA_LARGURA))
+                               for lin in range(y, y + altura) for col in range(x, x + largura))
                 ),
                 None,
             )
             if x is not None:
                 break
             y += 1
-        ocupado.update((lin, col) for lin in range(y, y + CAIXA_ALTURA) for col in range(x, x + CAIXA_LARGURA))
+        ocupado.update((lin, col) for lin in range(y, y + altura) for col in range(x, x + largura))
+        config = {"maquina": str(maquina), **({"estilo": estilo} if estilo else {})}
         widgets.append(WidgetInstancia(
-            id=f"maq-{maquina}", tipo=TIPO_CAIXA_MAQUINA, x=x, y=y,
-            largura=CAIXA_LARGURA, altura=CAIXA_ALTURA, config={"maquina": str(maquina)},
+            id=f"maq-{maquina}", tipo=TIPO_CAIXA_MAQUINA, x=x, y=y, largura=largura, altura=altura, config=config,
         ))
     return DashboardLayout(
         schema_version=SCHEMA_ATUAL, filtros=layout.filtros, widgets=widgets[:MAX_CAIXAS],
-        maquinas_ocultas=layout.maquinas_ocultas,
+        maquinas_ocultas=layout.maquinas_ocultas, arranjo=layout.arranjo,
     )
 
 

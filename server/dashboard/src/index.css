@@ -1164,6 +1164,89 @@ body.dash-arrastando * { cursor: grabbing !important; }
 }
 .link-botao:hover { color: var(--accent-light); text-decoration: underline; }
 .link-botao:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; border-radius: 4px; }
+/* Visão Geral com "só com problema": quantas máquinas OK saíram da tela */
+.aviso-arranjo {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  margin-bottom: 12px; padding: 8px 12px; font-size: 13px;
+  color: var(--text-secondary); background: var(--surface-2);
+  border: 1px solid var(--border); border-radius: var(--radius-md);
+}
+.aviso-arranjo .link-botao { color: var(--accent-light); }
+/* Abas por Cliente da Visão Geral */
+.abas-clientes { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.aba-cliente {
+  display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; font-size: 13px;
+  background: var(--surface-2); color: var(--text-secondary); cursor: pointer;
+  border: 1px solid var(--border); border-radius: 999px;
+}
+.aba-cliente:hover { color: var(--text-primary); }
+.aba-cliente.ativa { color: var(--text-primary); border-color: var(--accent); background: var(--accent-glow, rgba(124,58,237,0.15)); }
+.aba-cliente .aba-total { font-size: 11px; color: var(--text-muted); }
+/* Boxes resumidos da Visão Geral (MaquinaResumida.tsx) */
+.dot.muted { background: var(--text-muted); }
+.texto-cortado { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.maquina-compacta, .maquina-linha { display: flex; flex-direction: column; padding: 0; border-left-width: 3px; }
+/* Na edição a barra de ações não pode tomar a faixa baixa: na linha ela flutua à direita, no compacto fica enxuta */
+.maquina-linha { position: relative; }
+.maquina-linha > .maquina-barra {
+  position: absolute; right: 8px; top: 50%; transform: translateY(-50%); z-index: 1;
+  margin: 0; padding: 2px 0 2px 10px; border: 0; background: var(--bg-surface);
+}
+.maquina-linha.com-barra .maquina-linha-miolo { padding-right: 250px; flex-wrap: nowrap; overflow: hidden; }
+.maquina-linha.com-barra .maquina-linha-equip, .maquina-linha.com-barra .maquina-linha-rede { display: none; }
+.maquina-compacta > .maquina-barra { margin: 4px 8px 0; padding-bottom: 4px; }
+.maquina-compacta.com-barra .maquina-compacta-medidores { display: none; }
+.maquina-compacta.borda-err, .maquina-linha.borda-err { border-left-color: var(--err); }
+.maquina-compacta.borda-warn, .maquina-linha.borda-warn { border-left-color: var(--warn); }
+.maquina-compacta.borda-ok, .maquina-linha.borda-ok { border-left-color: var(--ok); }
+.maquina-compacta-miolo { display: flex; flex-direction: column; gap: 3px; padding: 9px 11px; flex: 1; min-height: 0; }
+.maquina-compacta-situacao { font-weight: 600; }
+.maquina-compacta-situacao.err { color: var(--err); }
+.maquina-compacta-situacao.warn { color: var(--warn); }
+.maquina-compacta-situacao.ok { color: var(--ok); }
+.maquina-compacta-situacao.muted { color: var(--text-muted); }
+.maquina-compacta-medidores { display: flex; flex-direction: column; gap: 3px; margin-top: 4px; }
+.maquina-compacta-rodape { margin-top: auto; padding-top: 4px; }
+.maquina-linha-miolo {
+  display: flex; align-items: center; gap: 6px 18px; flex-wrap: wrap;
+  padding: 4px 14px; flex: 1; min-height: 0;
+}
+.maquina-linha-nome { display: flex; align-items: center; gap: 8px; width: 190px; min-width: 0; line-height: 1.25; }
+.maquina-linha-nome .client-name { font-size: 14px; margin: 0; }
+.maquina-linha-situacao { flex-shrink: 0; }
+.maquina-linha-backup { display: flex; align-items: center; gap: 6px; font-size: 12px; min-width: 210px; white-space: nowrap; }
+.maquina-linha-backup .badge { transform: scale(0.9); }
+.maquina-linha-medidores { display: flex; gap: 14px; flex: 1; min-width: 260px; }
+.maquina-linha-medidores .medidor-mini { flex: 1; min-width: 70px; }
+.maquina-linha-rede { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; color: var(--text-secondary); }
+.maquina-linha-equip { white-space: nowrap; }
+.medidor-mini { display: flex; align-items: center; gap: 6px; font-size: 11px; }
+.medidor-mini-rotulo { min-width: 26px; color: var(--text-muted); white-space: nowrap; }
+.medidor-mini-trilho { flex: 1; height: 5px; border-radius: 3px; background: var(--border); overflow: hidden; min-width: 30px; }
+.medidor-mini-barra { display: block; height: 100%; border-radius: 3px; background: var(--text-muted); }
+.medidor-mini-barra.ok { background: var(--ok); }
+.medidor-mini-barra.warn { background: var(--warn); }
+.medidor-mini-barra.err { background: var(--err); }
+.medidor-mini-valor { width: 32px; text-align: right; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+/* Bloco de notificações abertas */
+.notif-lista { display: flex; flex-direction: column; gap: 6px; }
+.notif-item {
+  display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; text-align: left; width: 100%;
+  background: var(--surface-2); border: 1px solid var(--border); border-left: 3px solid var(--accent);
+  border-radius: var(--radius-md); color: inherit; font: inherit;
+}
+button.notif-item { cursor: pointer; }
+button.notif-item:hover { border-color: var(--accent); }
+.notif-item.err { border-left-color: var(--err); }
+.notif-item.warn { border-left-color: var(--warn); }
+/* Janela de modelos prontos */
+.modelos-grade { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+.modelo-cartao {
+  display: flex; flex-direction: column; gap: 8px; padding: 10px; text-align: left; cursor: pointer;
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-md); color: inherit; font: inherit;
+}
+.modelo-cartao:hover, .modelo-cartao:focus-visible { border-color: var(--accent); outline: none; }
+.modelo-miniatura { width: 100%; height: auto; border-radius: 6px; background: var(--bg-elevated, #0d0d14); display: block; }
 /* ── Menu "Mais ações" (components/MenuAcoes.tsx) ─────────── */
 .menu-acoes { position: relative; display: inline-flex; }
 .menu-acoes-lista {

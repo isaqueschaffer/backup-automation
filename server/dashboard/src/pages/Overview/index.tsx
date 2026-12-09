@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
 import { useNavigate } from "react-router-dom";
-import { Server, Users } from "lucide-react";
+import { Server, ShieldCheck, Users } from "lucide-react";
 import {
   fetchVisaoGeral,
   fetchVisaoGeralData,
@@ -14,8 +14,90 @@ import { useAuth, useRotulos } from "../../contexts/AuthContext";
 import { apiErrorMessage } from "../../utils/errors";
 import DashboardWorkspace from "../Dashboards/DashboardWorkspace";
 import { DadosDashboard, DashboardLayout } from "../Dashboards/types";
-import { DadosVisaoGeralProvider } from "./dados";
+import { DadosVisaoGeralProvider, useMaquinasVisaoGeral } from "./dados";
 import { comArranjoAntigo } from "./arranjo";
+import { abasDosClientes, arranjarMaquinas } from "./ordenacao";
+
+type PropsGrade = Omit<ComponentProps<typeof DashboardWorkspace>, "exibir">;
+
+// A grade com a ordem automática dos boxes (fica dentro do provedor para ter o status das máquinas)
+function GradeVisaoGeral(props: PropsGrade) {
+  const { machines, semBackup } = useMaquinasVisaoGeral();
+  // "Mostrar todas" vale só até sair da tela: o que fica salvo é a escolha feita em Personalizar
+  const [mostrarTodas, setMostrarTodas] = useState(false);
+
+  // Aba aberta quando a Visão Geral está em abas por Cliente (null = todos); também só nesta sessão
+  const [aba, setAba] = useState<string | null>(null);
+  const { singularMin, plural } = useRotulos();
+
+  const exibir = useCallback(
+    (layout: DashboardLayout) => {
+      const emAbas = layout.arranjo?.agrupar === "abas_cliente" && machines.length > 0;
+      const abas = emAbas ? abasDosClientes(layout, machines, semBackup, `Sem ${singularMin}`) : [];
+      // A aba escolhida pode ter sumido (Cliente sem máquina na tela): volta para "Todos"
+      const abaValida = aba !== null && abas.some((a) => a.id === aba) ? aba : null;
+      const { layout: arrumado, ocultasOk } = arranjarMaquinas(layout, machines, semBackup, mostrarTodas, abaValida);
+      const barraAbas = emAbas ? (
+        <div className="abas-clientes" role="tablist" aria-label={plural}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={abaValida === null}
+            className={`aba-cliente${abaValida === null ? " ativa" : ""}`}
+            onClick={() => setAba(null)}
+          >
+            Todos <span className="aba-total">{abas.reduce((s, a) => s + a.total, 0)}</span>
+          </button>
+          {abas.map((a) => (
+            <button
+              key={a.id}
+              type="button"
+              role="tab"
+              aria-selected={abaValida === a.id}
+              className={`aba-cliente${abaValida === a.id ? " ativa" : ""}`}
+              onClick={() => setAba(a.id)}
+              title={a.problemas ? `${a.problemas} com problema` : "Todas OK"}
+            >
+              {a.problemas > 0 && <span className="dot err" />}
+              {a.nome} <span className="aba-total">{a.total}</span>
+            </button>
+          ))}
+        </div>
+      ) : null;
+      const soProblemas = !!layout.arranjo?.so_problemas;
+      if (!soProblemas || machines.length === 0) return { layout: arrumado, aviso: barraAbas };
+      const avisoFiltro = (
+        <div className="aviso-arranjo">
+          <ShieldCheck size={15} style={{ flexShrink: 0 }} />
+          <span>
+            {mostrarTodas
+              ? "Mostrando todas as máquinas."
+              : ocultasOk === 0
+                ? "Mostrando só as máquinas com problema."
+                : `Mostrando só as máquinas com problema · ${ocultasOk} ${ocultasOk === 1 ? "máquina OK oculta" : "máquinas OK ocultas"}.`}
+          </span>
+          {(mostrarTodas || ocultasOk > 0) && (
+            <button type="button" className="link-botao" onClick={() => setMostrarTodas((v) => !v)}>
+              {mostrarTodas ? "Só as com problema" : "Mostrar todas"}
+            </button>
+          )}
+        </div>
+      );
+      return {
+        layout: arrumado,
+        aviso: (
+          <>
+            {barraAbas}
+            {avisoFiltro}
+          </>
+        ),
+      };
+    },
+    [machines, semBackup, mostrarTodas, aba, singularMin, plural]
+  );
+
+  return <DashboardWorkspace {...props} exibir={exibir} />;
+}
 
 interface Salva {
   layout: DashboardLayout;
@@ -117,7 +199,7 @@ export default function Overview() {
         </div>
       ) : (
         <DadosVisaoGeralProvider key={contaSelecionadaId ?? ""}>
-          <DashboardWorkspace
+          <GradeVisaoGeral
             visaoGeral
             layout={salva.layout}
             version={salva.version}

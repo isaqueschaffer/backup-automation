@@ -3,6 +3,7 @@ import type { LucideIcon } from "lucide-react";
 import {
   Activity,
   BarChart3,
+  Bell,
   Clock,
   HardDrive,
   LayoutGrid,
@@ -46,6 +47,7 @@ import NumerosHoje from "../../Overview/blocos/NumerosHoje";
 import SemBackup from "../../Overview/blocos/SemBackup";
 import ListaMaquinas from "../../Overview/blocos/ListaMaquinas";
 import MaquinaBox from "../../Overview/blocos/MaquinaBox";
+import NotificacoesAbertas from "../../Overview/blocos/NotificacoesAbertas";
 import ResumoWidget from "./ResumoWidget";
 import SaudeServidorWidget from "./SaudeServidorWidget";
 import StatusBackupsWidget from "./StatusBackupsWidget";
@@ -169,6 +171,16 @@ export const DEFINICOES: Record<string, DefinicaoWidget> = {
     configPadrao: {},
     renderizar: (_dados, widget) => <ListaMaquinas widget={widget} />,
   },
+  visao_notificacoes: {
+    ...BLOCO_DA_VISAO_GERAL,
+    tipo: "visao_notificacoes",
+    rotulo: "Notificações abertas",
+    descricao: "Alertas ainda não resolvidos, os mais recentes primeiro",
+    icone: Bell,
+    alturaPadrao: 8,
+    configPadrao: {},
+    renderizar: (_dados, widget) => <NotificacoesAbertas widget={widget} />,
+  },
   visao_maquina: {
     tipo: "visao_maquina",
     rotulo: "Máquina",
@@ -180,8 +192,9 @@ export const DEFINICOES: Record<string, DefinicaoWidget> = {
     foraDoCatalogo: true,
     larguraPadrao: 6,
     alturaPadrao: 15,
+    // Os boxes "compacto" (4 × 6) e "linha" (24 × 2) dos modelos prontos são menores que o normal
     larguraMin: 4,
-    alturaMin: 5,
+    alturaMin: 2,
     configPadrao: {},
     campos: [],
     renderizar: (_dados, widget, acoes) => <MaquinaBox widget={widget} acoes={acoes} />,
