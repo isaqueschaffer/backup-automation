@@ -34,6 +34,57 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-07] — Agente 1.1.91: "login recusado pela OLT" intermitente (UNM2000 por Telnet)
+
+- **Relato**: na máquina "GTR SERVER OLT" (Gramado Termas Resort, OLT AN6000-7 192.168.99.7, ~556 ONUs) aparecia direto "login recusado pela OLT (usuario ou senha)", com leituras boas entre uma falha e outra (às vezes "timed out").
+- **Causa**: a senha não mudava; o erro era demora tratada como recusa. O login esperava 8 s pelo pedido de usuário e de senha e **enviava assim mesmo** quando o pedido não vinha: com a OLT ocupada (leitura a cada 30 s desde a 1.1.82 + rodízio óptico), a senha chegava no lugar do usuário e qualquer resposta sem `Admin#`/`User>` em 8 s virava "login recusado". Além disso a sessão era fechada sem sair do CLI, o que pode deixar a vaga presa na OLT (limite baixo de sessões Telnet).
+- **Correção** (`agent/src/olt/unm_telnet.py`): cada passo do login espera até 20 s e só envia usuário/senha depois de ver o pedido; o resultado é separado em senha recusada, OLT sem vaga ("limite de sessões") e OLT que não respondeu, com o trecho do que a OLT disse no log; uma nova tentativa 5 s depois quando o login falha (menos senha enable recusada); ao terminar, `exit`/`quit`/`logout` antes de fechar o socket. Testes em `agent/tests/test_unm_telnet.py`.
+
+### [2026-12-07] — Roteiro e scripts para montar o ambiente num computador novo
+
+- **Pedido**: o usuário vai trocar de computador e quer que o Claude da máquina nova instale e configure tudo sozinho.
+- **O que foi feito**: inventário da máquina atual (winget, pip, npm, Claude Code, MCP, SSH, Docker, Inno Setup) em `docs/SETUP_NOVO_COMPUTADOR.md`; `tools/setup/exportar_config_local.ps1` (máquina antiga: memória/`settings.json` do Claude Code, MCP, chaves SSH e listas de referência em `.credenciais/migracao/`, fora do git) e `tools/setup/instalar_ambiente.ps1` (máquina nova: winget, WSL, Claude Code, pip/npm globais, restauro, venv do agente, `npm ci` do painel e conferência). Referência no `CLAUDE.md`.
+
+### [2026-12-07] — Painel: contagem e tamanho dos discos de um RAID
+
+- **Relato**: no GTR (R410, RAID 1 de dois discos de 2 TB) o painel mostra 2 TB no volume e 2 TB em cada disco, e o usuário quis confirmar. Os tamanhos estão certos (cada Seagate tem 2.000.398.934.016 bytes, o volume espelhado tem 2 TB úteis, e C: 975 GB + D: 885 GB = o volume em GB do Windows). Mas dois pontos confundiam: o título "Discos (1 físico)" contava o volume da controladora como o único disco físico, e a consulta de hardware do MCP listava volume e discos lado a lado (somados dariam 6 TB).
+- **Correção**: o título conta os discos que formam o RAID (`contarFisicos`, "Discos (2 físicos)"); o tamanho do volume aparece como "2 TB úteis"; no inventário (`services/hardware.discos_da_maquina`) o volume vem com `volume_raid` e os discos dele com `no_raid`, e a descrição de `consultar_hardware` diz para não somar.
+- Só servidor e painel; agente continua 1.1.90.
+
+---
+
+### [2026-12-07] — Agente 1.1.90: discos atrás da SAS 6/iR pelo smartmontools
+
+- **Problema**: o R410 do Gramado Termas Resort ("GTR SERVER OLT") tem controladora **SAS 6/iR** (LSI 1068E), que o MegaCli não atende (`Controller Count: 0`). E a correção da 1.1.89 não valeu para ele (corrige a entrada abaixo): o Windows informa o volume "Dell VIRTUAL DISK" com barramento **SAS**, não RAID, e o servidor continuava saindo como "Máquina virtual".
+- **Correção**: o volume de controladora LSI passa a ser reconhecido pelo nome. `agent/src/application/smartctl_discos.py` lê, só leitura, os discos de verdade pela interface CSMI (`smartctl --scan` -> `/dev/csmi0,N`), quando o Windows mostra um volume desses e o perccli/MegaCli não achou controladora. Usa o smartmontools instalado em Arquivos de Programas (ou `smartctl.exe` na pasta `ferramentas`); o agente não o traz.
+- **O que mostra**: SMART de cada disco (mesmas regras dos discos comuns, com o alerta `DISCO_SERVIDOR`). A controladora **não informa o estado do RAID** por esse caminho: o nível (RAID 1 ou 0) é deduzido pelo tamanho dos discos, o painel avisa "Estado do RAID não lido", e só se alerta perda de redundância quando sobra um disco respondendo num espelho (ainda não visto acontecer de verdade).
+- **Conferido no servidor**: dois Seagate ST2000DM001-1ER164 de 2 TB (RAID 1), sem setor ruim, ~8 anos ligados (entram em atenção pela idade).
+- **Arquivos**: `agent/src/application/smartctl_discos.py` (novo), `discos_fisicos.py`, `agent/build.ps1`, `server/api/services/dashboards/telemetria.py`, `server/dashboard/src/pages/Machines/MachineDetail/telemetry.ts` e `components/PhysicalDisks.tsx`, `agent/tests/test_controladora_raid.py`.
+- **Versão**: 1.1.90.
+
+---
+
+### [2026-12-07] — Agente 1.1.89: estado do RAID das controladoras Dell PERC (perccli/MegaCli)
+
+- **Pedido**: ver os discos e o RAID de servidores com controladora PERC (caso: Dell PowerEdge R410 do Gramado Termas Resort, "GTR SERVER OLT"), em que o Windows só mostra o volume "Dell VIRTUAL DISK" e o painel dizia "Sem SMART (RAID)".
+- **Como ficou**: `agent/src/application/controladora_raid.py` roda o utilitário da controladora, só leitura, junto com a leitura do SMART (a cada 30 min): `perccli64.exe`/`storcli64.exe` (saída JSON, PERC H330 em diante) ou `MegaCli64.exe` (PERC 6/i e H700). O agente **não traz** o utilitário (programa da Dell/Broadcom): o técnico copia para `C:\Program Files\Trilan NVR Backup Agent\ferramentas` (pasta criada pelo instalador a partir desta versão; nas máquinas antigas, criar à mão). Só procura em pastas que exigem administrador (a pasta do agente e as da Dell/Broadcom em Arquivos de Programas), nunca no PATH nem na raiz do C:, porque o serviço roda como SYSTEM.
+- **O que mostra**: o disco virtual ganha nível e estado do RAID e vira crítico se degradado/offline; os discos de verdade aparecem dentro dele no painel (slot, modelo, estado, temperatura, erros de mídia) e viram crítico com falha, offline ou falha prevista pela controladora/SMART, atenção quando reconstruindo; bateria do cache ruim = atenção. Cada um abre a notificação `DISCO_SERVIDOR` que já existia (um alerta por disco). Rodapé dos discos mostra a controladora e a bateria; sem o utilitário, explica onde copiar.
+- **Correção junto**: o volume "Dell VIRTUAL DISK" era tomado por disco de máquina virtual (a palavra VIRTUAL no modelo) e o servidor físico saía como "Máquina virtual".
+- **Não testado em controladora real**: os leitores foram escritos a partir do formato conhecido da saída do perccli e do MegaCli e testados com saídas de exemplo (`agent/tests/test_controladora_raid.py`). Conferir no R410 depois de copiar o MegaCli64.
+- **Arquivos**: `agent/src/application/controladora_raid.py` (novo), `discos_fisicos.py`, `agent/build.ps1`, `agent/installer.iss`, `server/api/services/dashboards/telemetria.py` (campos novos no filtro público, sem nº de série), `server/dashboard/src/pages/Machines/MachineDetail/telemetry.ts` e `components/PhysicalDisks.tsx`, testes novos no agente e na API.
+- **Versão**: 1.1.89.
+
+---
+
+### [2026-12-07] — Merge do ramo `helena` em `isaque` e agente 1.1.88
+
+- **Entrou** (commits `5c0ecb0` e `afe165f`): a tarefa de vigia `TrilanAgentVigia` do agente (religa o serviço quando a partida falha) e o fechamento dos alertas cujo alvo deixou de ser monitorado, com o horário de Brasília na mensagem de agente offline. Detalhes nas duas entradas abaixo.
+- **Auditoria**: sem data com fuso (REGRA-001), sem segredos, sem mudança em compose, nginx, `models.py`, migrações ou `requirements*.txt`; as rotas alteradas de `routers/notificacoes.py` continuam filtrando pela conta do contexto (REGRA-010). Nada bloqueado.
+- **Testes**: agente 520 OK (1 pulado); API 341 OK (2 pulados).
+- **Versão**: 1.1.88 (updater.py, installer.iss, package.json). A vigia ainda não foi vista funcionando numa máquina instalada: conferir em uma depois da atualização (tarefa `TrilanAgentVigia` no Agendador e `C:\ProgramData\Trilan NVR Backup Agent\logs\vigia.log`).
+
+---
+
 ### [2026-12-07] — Notificações presas: alerta de alvo que deixou de ser monitorado agora fecha
 
 - **Relato**: câmera desmarcada continuava na lista de notificações (caso real: 'PERIMETRO 21', aberta e sem atualizar desde 16/11).

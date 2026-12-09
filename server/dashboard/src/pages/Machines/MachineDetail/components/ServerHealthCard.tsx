@@ -17,6 +17,7 @@ import {
   fmtGb,
   fmtMbps,
   fmtPct,
+  contarFisicos,
   groupDisks,
   LEVEL_COLOR,
   LEVEL_LABEL,
@@ -369,7 +370,7 @@ export default function ServerHealthCard({
             {grupos && (
               <div>
                 <SectionTitle icon={<HardDrive size={11} />}>
-                  {`Discos (${grupos.filter((g) => g.fisico).length} ${grupos.filter((g) => g.fisico).length === 1 ? "físico" : "físicos"})`}
+                  {`Discos (${contarFisicos(grupos)} ${contarFisicos(grupos) === 1 ? "físico" : "físicos"})`}
                 </SectionTitle>
                 <DiskGroups
                   groups={grupos}

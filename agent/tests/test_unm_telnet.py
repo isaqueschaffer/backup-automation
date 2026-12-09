@@ -363,5 +363,101 @@ class TestNomesDasOnus(unittest.TestCase):
         self.assertEqual(r[0]["olts"][0]["onus"][0]["nome"], "SALA 1")
 
 
+
+class _SockFalso:
+    """Socket que responde a cada linha enviada com o proximo texto do roteiro (o primeiro vem ao conectar)."""
+
+    def __init__(self, roteiro):
+        self.pendente = [roteiro[0].encode()]
+        self.resto = [r.encode() for r in roteiro[1:]]
+        self.enviados = []
+
+    def settimeout(self, _):
+        pass
+
+    def recv(self, _):
+        if self.pendente:
+            return self.pendente.pop(0)
+        raise u.socket.timeout()
+
+    def sendall(self, dados):
+        self.enviados.append(dados.decode().strip())
+        if self.resto:
+            self.pendente.append(self.resto.pop(0))
+
+    def close(self):
+        pass
+
+
+def _sessao(roteiro):
+    s = u.SessaoOlt.__new__(u.SessaoOlt)
+    s.sock, s.versao, s.modelo, s.pons_opticos = _SockFalso(roteiro), {}, None, {}
+    return s
+
+
+class TestLoginTelnet(unittest.TestCase):
+    def setUp(self):
+        self._timeout = u.TIMEOUT_LOGIN_S
+        u.TIMEOUT_LOGIN_S = 0.3
+
+    def tearDown(self):
+        u.TIMEOUT_LOGIN_S = self._timeout
+
+    def test_nao_envia_usuario_sem_o_pedido_de_login(self):
+        s = _sessao(["Bem-vindo\r\n"])
+        with self.assertRaises(u.OltNaoRespondeu):
+            s.entrar("admin", "senha", "senha")
+        self.assertEqual(s.sock.enviados, [])  # a senha nunca vai no lugar do usuario
+
+    def test_senha_errada_e_recusa(self):
+        s = _sessao(["Login: ", "admin\r\nPassword: ", "\r\nLogin failed!\r\nLogin: "])
+        with self.assertRaises(PermissionError) as e:
+            s.entrar("admin", "x", "x")
+        self.assertIn("login recusado", str(e.exception))
+        self.assertNotIsInstance(e.exception, u.OltNaoRespondeu)
+
+    def test_limite_de_sessoes(self):
+        s = _sessao(["The number of users exceeds the limit!\r\n"])
+        with self.assertRaises(u.OltSemVaga):
+            s.entrar("admin", "x", "x")
+
+    def test_demora_depois_da_senha_nao_e_recusa(self):
+        s = _sessao(["Login: ", "admin\r\nPassword: ", "\r\n"])
+        with self.assertRaises(u.OltNaoRespondeu):
+            s.entrar("admin", "x", "x")
+
+    def test_banner_last_login_nao_encerra_a_espera(self):
+        s = _sessao(["Login: ", "admin\r\nPassword: ", "\r\nLast Login: ontem\r\nUser> ", "Password: ", "Admin# "])
+        s.comando = lambda *a, **k: ""
+        s.entrar("admin", "x", "y")
+        self.assertEqual(s.sock.enviados[:4], ["admin", "x", "enable", "y"])
+
+    def test_nova_tentativa_depois_de_demora(self):
+        sessoes, esperas = [], []
+
+        class Falsa:
+            def __init__(self, ip, porta):
+                sessoes.append(self)
+                self.fechada = False
+
+            def entrar(self, *a):
+                if len(sessoes) == 1:
+                    raise u.OltNaoRespondeu("demora")
+                return "config"
+
+            def fechar(self):
+                self.fechada = True
+
+        original = u.SessaoOlt
+        u.SessaoOlt = Falsa
+        try:
+            sessao, familia = u._abrir_sessao("1.2.3.4", "a", "b", "b", 23, espera=esperas.append)
+        finally:
+            u.SessaoOlt = original
+        self.assertEqual(familia, "config")
+        self.assertTrue(sessoes[0].fechada)
+        self.assertEqual(esperas, [u.ESPERA_NOVA_TENTATIVA_S])
+
+
 if __name__ == "__main__":
     unittest.main()

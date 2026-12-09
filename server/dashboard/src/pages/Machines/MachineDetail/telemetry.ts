@@ -55,6 +55,23 @@ export interface PhysicalDisk {
   raid: boolean;
   virtual: boolean;
   unidades: string[]; // letras das partições neste disco ("C:", "D:"), agente >= 1.1.77
+  // Controladora RAID lida pelo perccli/MegaCli (agente >= 1.1.89)
+  naControladora: boolean; // disco de verdade atrás da controladora
+  estado: string | null; // "Online", "Com falha", "Reconstruindo"...
+  slot: string | null; // "32:1"
+  vd: string | null; // disco virtual do Windows casado com a controladora ("c0/v0")
+  vdMembro: string | null; // disco virtual de que este disco faz parte
+  raidNivel: string | null; // "RAID 5"
+  raidEstado: string | null; // "Ótimo", "Degradado"
+  raidMembros: number | null;
+  errosMidia: number | null;
+  outrosErros: number | null;
+}
+
+export interface RaidController {
+  modelo: string;
+  ferramenta: string | null;
+  bateria: { estado: string; ok: boolean } | null;
 }
 
 export interface PhysicalDisks {
@@ -62,6 +79,9 @@ export interface PhysicalDisks {
   motivo: string | null;
   lidoHaMin: number | null;
   discos: PhysicalDisk[];
+  controladoras: RaidController[];
+  semUtilitarioRaid: boolean; // há RAID, mas o agente não achou como ler os discos
+  peloSmartctl: boolean; // discos lidos pelo smartmontools (agente >= 1.1.90): sem o estado do RAID
 }
 
 export interface Telemetry {
@@ -132,13 +152,38 @@ export function parsePhysicalDisks(raw: unknown): PhysicalDisks | null {
         : [],
       errosLeitura: num(d.erros_leitura),
       errosEscrita: num(d.erros_escrita),
+      naControladora: d.na_controladora === true,
+      estado: str(d.estado),
+      slot: str(d.slot),
+      vd: str(d.vd),
+      vdMembro: str(d.vd_membro),
+      raidNivel: str(d.raid_nivel),
+      raidEstado: str(d.raid_estado),
+      raidMembros: num(d.raid_membros),
+      errosMidia: num(d.erros_midia),
+      outrosErros: num(d.outros_erros),
     });
+  }
+  const controladoras: RaidController[] = [];
+  if (Array.isArray(r.controladoras)) {
+    for (const c of r.controladoras) {
+      if (!c || typeof c !== "object") continue;
+      const b = c.bateria && typeof c.bateria === "object" ? c.bateria : null;
+      controladoras.push({
+        modelo: str(c.modelo) ?? "Controladora RAID",
+        ferramenta: str(c.ferramenta),
+        bateria: b ? { estado: str(b.estado) ?? "—", ok: b.ok === true } : null,
+      });
+    }
   }
   return {
     disponivel: r.disponivel === true,
     motivo: str(r.motivo),
     lidoHaMin: num(r.lido_ha_min),
     discos,
+    controladoras,
+    semUtilitarioRaid: r.sem_utilitario_raid === true,
+    peloSmartctl: r.smartctl === true,
   };
 }
 
@@ -168,6 +213,7 @@ export function setoresRuins(d: PhysicalDisk): number | null {
 export interface DiskGroup {
   fisico: PhysicalDisk | null; // null = partições que não casaram com nenhum disco físico
   particoes: TelemetryDisk[];
+  membros: PhysicalDisk[]; // discos de verdade do RAID, quando `fisico` é o disco virtual da controladora
 }
 
 // Junta cada partição (C:, D:) ao disco físico onde ela está. null quando o agente não informa as unidades
@@ -177,17 +223,27 @@ export function groupDisks(t: Telemetry): DiskGroup[] | null {
   if (!p || !p.discos.some((d) => d.unidades.length > 0)) return null;
   const letra = (dev: string) => dev.trim().toUpperCase().slice(0, 2);
   const usadas = new Set<number>();
-  const grupos: DiskGroup[] = p.discos.map((d) => {
-    const particoes = t.disks.filter((part, i) => {
-      if (usadas.has(i) || !d.unidades.includes(letra(part.device))) return false;
-      usadas.add(i);
-      return true;
+  // Discos de um RAID ficam dentro do grupo do disco virtual, não como grupo próprio
+  const vds = new Set(p.discos.map((d) => d.vd).filter(Boolean));
+  const grupos: DiskGroup[] = p.discos
+    .filter((d) => !(d.vdMembro && vds.has(d.vdMembro)))
+    .map((d) => {
+      const particoes = t.disks.filter((part, i) => {
+        if (usadas.has(i) || !d.unidades.includes(letra(part.device))) return false;
+        usadas.add(i);
+        return true;
+      });
+      const membros = d.vd ? p.discos.filter((m) => m.vdMembro === d.vd) : [];
+      return { fisico: d, particoes, membros };
     });
-    return { fisico: d, particoes };
-  });
   const soltas = t.disks.filter((_, i) => !usadas.has(i));
-  if (soltas.length) grupos.push({ fisico: null, particoes: soltas });
+  if (soltas.length) grupos.push({ fisico: null, particoes: soltas, membros: [] });
   return grupos;
+}
+
+// Discos de verdade: o disco virtual de um RAID conta pelos discos que o formam, não como um a mais
+export function contarFisicos(grupos: DiskGroup[]): number {
+  return grupos.reduce((n, g) => n + (!g.fisico ? 0 : g.membros.length > 0 ? g.membros.length : 1), 0);
 }
 
 export function fmtHoras(h: number | null): string {
