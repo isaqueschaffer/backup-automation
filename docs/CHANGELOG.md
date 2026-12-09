@@ -9,6 +9,48 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-09] — Agente 1.1.92: merge do ramo helena (Defense IA e filtros de Máquinas)
+
+- **Incorporado** (auditoria sem data com fuso, sem segredo e sem rota nova no servidor): backup nativo do Defense (`disparar_backup`), porta da API e do painel de alarmes do Defense achadas sozinhas (`defense_porta.py`), senhas das câmeras lidas do próprio Defense só em memória (`defense_senhas.py`) e filtros por status/último backup na tela de Máquinas. Detalhes nas três entradas abaixo.
+- **Ajustado no merge**: `disparar_backup` recusa `pasta_origem` em pasta de rede (`\servidor\...`). O script `.bat` é achado a partir dessa pasta e rodaria como SYSTEM; com caminho de rede, quem edita o cadastro poderia apontar para um `.bat` de outra máquina. Teste em `agent/tests/test_defense_backup_nativo.py`.
+- **Bloqueado**: nada.
+
+---
+
+### [2026-12-09] — Agente: Defense IA dispara o backup nativo (`disparar_backup`), sem esperar o horário do Defense
+
+- Antes o modo 1 do Defense só copiava o arquivo mais recente de `pasta_origem` (o Defense gera às 09:30 por agendador interno; não há rota na API nem tarefa do Windows). Agora, com `disparar_backup: true` no `config_extra`, o agente (na mesma máquina do Defense) roda o script oficial `<instalação>\bin\db_backup_basic_data_job.bat <banco>` e copia o `.zip.enc` gerado.
+- Campos: `disparar_backup` (liga), `banco_backup` (padrão `oseadb`; só letras, números e `_`), `timeout_backup_s` (padrão 1800). O script é achado a partir da `pasta_origem` (`...\bak\db_backup` -> `...\bin`); não existe comando livre no cadastro, para não executar programas por edição do painel. Sem argumento o script procura o banco `dss` e falha.
+- Só vale arquivo modificado depois do pedido; script com erro, timeout ou sem arquivo novo não reaproveita o velho (ERRO / SEM_ARQUIVOS). Não usa o `db_backup_business_job.bat` (faz também "archive" de tabelas). Não vale para o modo por túnel (agente em outra máquina).
+- Validado à mão no servidor Defense da rede de testes (exit 0, `.zip.enc` novo). Arquivos: `agent/src/vms/defense.py`, `agent/tests/test_defense_backup_nativo.py`. Sem versão nova ainda (falta build e release).
+
+---
+
+### [2026-12-07] — Painel: filtros por status e por último backup na tela de Máquinas
+
+- Na lista de Máquinas, além do Cliente, filtro por status (Online, Offline, Desativada) e pelo resultado do último backup (OK, Parcial, Erro). Os filtros combinam, ficam no endereço da página e valem para o "Exportar inventário"; o subtítulo mostra quantas máquinas estão no filtro.
+
+---
+
+### [2026-12-07] — Agente: porta da API do Defense encontrada sozinha quando muda
+
+- **Problema** (Agerip): a porta de entrada do Defense mudou de 4433 e o agente ficou sem ler o servidor.
+- **Mudança**: `src/vms/defense_porta.py`. Se a porta cadastrada não responder como a API, o agente testa as portas em escuta pelo nginx da própria máquina (só o primeiro passo do login, sem senha) e usa a que responder; vale para leitura de câmeras, backup e "Testar conexão", que também avisa quando a porta aceita conexão mas não é a da API. Servidor em outra máquina não é varrido. O cadastro no painel não é alterado.
+- **Painel de alarmes**: a mesma busca vale para a porta do middleware (`porta_alarme`), entre as portas de `node`/Docker da máquina; a porta é reconhecida por um login sem token CSRF (403, nenhuma credencial é avaliada). Comando de armar/desarmar usa a porta já descoberta e nunca é reenviado.
+- **Testes**: `agent/tests/test_defense_porta.py`.
+- **Pendente**: não testado no servidor da Agerip.
+
+---
+
+### [2026-12-07] — Agente: senhas das câmeras do Defense lidas do próprio Defense
+
+- **Problema** (Trilan): sem planilha importada, os testes de imagem usavam a senha padrão e os gravadores `192.168.75.6` e `10.0.40.41` recusavam (401), com nova tentativa a cada 30 min na captura da noite.
+- **Mudança**: o login no Defense passa a enviar a chave pública; com a chave devolvida, `src/vms/defense_senhas.py` decifra usuário e senha de cada dispositivo da árvore e guarda por IP, **só em memória** (nada em disco, log ou servidor). O teste de imagem do painel e a captura da noite das câmeras da Galeria usam essa senha; sem ela, ou se a câmera a recusar (uma tentativa só), vale a da Galeria. IP com acessos diferentes na árvore fica de fora. Dependência nova: nenhuma (`pycryptodome` já existe).
+- **Testes**: `agent/tests/test_defense_senhas.py`; suíte do agente 527 OK (2 pulados). Teste real no Defense da Trilan: 17 IPs com senha e imagem capturada nos dois gravadores e na câmera TELHADO.
+- **Pendente**: logo após o agente iniciar, vale a senha da Galeria até a primeira leitura do Defense. Versão não subida (fica para o merge).
+
+---
+
 ### [2026-12-07] — Agente 1.1.91: "login recusado pela OLT" intermitente (UNM2000 por Telnet)
 
 - **Relato**: na máquina "GTR SERVER OLT" (Gramado Termas Resort, OLT AN6000-7 192.168.99.7, ~556 ONUs) aparecia direto "login recusado pela OLT (usuario ou senha)", com leituras boas entre uma falha e outra (às vezes "timed out").

@@ -9,6 +9,8 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Dict, Any
 
+from src.vms.defense_senhas import testar_com_senha_do_defense
+
 def _mascarar(txt: str) -> str:
     """Oculta credenciais de URLs (rtsp://user:senha@host) antes de logar/enviar stderr do ffmpeg."""
     return re.sub(r'//[^@/\s]*@', '//***@', txt or "")
@@ -882,7 +884,7 @@ def executar_tarefa_rtsp(task: Dict[str, Any]) -> Dict[str, Any]:
 
     if task.get("direct_camera"):
         # Câmera direta da galeria de DIGIFORT/DEFENSE: sem playback de NVR, captura sempre ao vivo
-        vivo = test_rtsp_camera(task)
+        vivo = testar_com_senha_do_defense(task, test_rtsp_camera)
         if vivo.get("success"):
             return {**vivo, "origem": "ao_vivo", "horario": _agora_utc_iso()}
         return vivo
@@ -960,7 +962,7 @@ def capturar_imagens_noite_vms(equipamento_nome: str, cameras_lista: list, conf:
             cam["imagem_noite"] = {"status": "FALHA", "motivo": "IP compartilhado por várias câmeras: informe o canal da câmera no equipamento, na Galeria", "horario": None}
             continue
 
-        res = test_rtsp_camera({
+        res = testar_com_senha_do_defense({
             "ip": ip,
             "username": cam.get("username") or "admin",
             "password": cam.get("password") or "navarro@123",
@@ -969,7 +971,7 @@ def capturar_imagens_noite_vms(equipamento_nome: str, cameras_lista: list, conf:
             "canal": cam.get("canal_rtsp"),
             "stream_principal": True,
             "gravador": bool(cam.get("canal_rtsp")),
-        })
+        }, test_rtsp_camera)
 
         if res.get("success") and res.get("image_base64"):
             horario_iso = _agora_utc_iso()
