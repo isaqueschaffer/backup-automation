@@ -51,15 +51,15 @@ avise o Isaque antes do merge.
 
 ## 4. O deploy automático
 
-O merge é um push em `producao`. Ele roda o CI de novo e, com o CI verde, o workflow **Deploy producao** faz o deploy
+O merge é um push em `producao`. Ele roda o CI de novo e, com os 4 checks verdes, o último job do CI (**Deploy no Dokploy**) faz o deploy
 do Backend e depois o do Frontend no Dokploy, em uns 10 a 15 minutos ao todo. Para acompanhar:
 
 ```bash
-gh run list -R isaqueschaffer/backup-automation -w "Deploy producao" -L 3
+gh run list -R isaqueschaffer/backup-automation -b producao -L 3
 gh run watch <id>
 ```
 
-Se o deploy falhar, o log do workflow mostra em qual etapa. Avise o Isaque: o log do build fica na VM.
+Se o deploy falhar, o log do job mostra em qual etapa. Avise o Isaque: o log do build fica na VM.
 
 ## 5. Versão nova do agente
 

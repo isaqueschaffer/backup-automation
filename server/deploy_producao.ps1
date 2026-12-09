@@ -1,7 +1,7 @@
 # Leva o ramo `isaque` para a producao.
 #
 # Desde 09/12/2026 o deploy e automatico: um push em `producao` (do Isaque por este script, ou da Helena pelo merge de
-# um pull request) roda o CI no GitHub e, com o CI verde, o workflow `.github/workflows/deploy.yml` faz o deploy do
+# um pull request) roda o CI no GitHub e, com o CI verde, o ultimo job do CI (`.github/workflows/ci.yml`, "Deploy no Dokploy") faz o deploy do
 # Backend e depois o do Frontend no Dokploy. Este script empurra `isaque` -> `producao` e ESPERA esse deploy terminar
 # (acompanha pelo painel do Dokploy). Antes do push confere que tudo o que a Helena ja pos em `producao` esta no
 # `isaque`, para um push nao apagar o trabalho dela (o push sem fast-forward e bloqueado pelo ruleset de qualquer jeito).
@@ -84,7 +84,7 @@ foreach ($nome in $alvos) {
     } else {
         # O deploy vem do GitHub Actions (CI ~3 min + Backend antes do Frontend): so vale deploy criado depois do push
         $antes = $inicio.ToString("yyyy-MM-ddTHH:mm:ss")
-        Write-Host "Esperando o deploy automatico de $nome (CI + workflow Deploy producao; acompanhe em 'gh run list')..."
+        Write-Host "Esperando o deploy automatico de $nome (CI e job Deploy no Dokploy; acompanhe com 'gh run list -R isaqueschaffer/backup-automation -b producao')..."
     }
     if ($SemEsperar) { continue }
     # Um de cada vez: o build do Railpack pesa na VM e dois juntos ja travaram a fila (24/11/2026)
