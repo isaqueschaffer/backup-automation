@@ -9,6 +9,24 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-09] — Visão Geral: modelos prontos, abas por cliente, boxes compacto e em linha, bloco de notificações
+
+- Em Personalizar, o botão "Modelos" abre miniaturas esquemáticas de quatro modelos: Padrão; Clientes em abas (boxes compactos, críticos primeiro, uma aba por Cliente); Plantão de backup (notificações abertas no topo, sem backup e uma máquina por linha, críticos primeiro); Uma máquina por linha (por cliente). Aplicar troca os componentes e a arrumação no rascunho (mantém máquinas, ocultas e período); Ctrl+Z desfaz e Descartar cancela.
+- Os modelos só combinam ajustes que também ficam soltos na barra: "Box" (Normal, Compacto 4 × 6, Uma por linha 24 × 2, que rearruma os boxes onde estavam) e "Abas por cliente". As abas ficam acima da grade, com o total e um ponto vermelho no Cliente com problema (Clientes com problema primeiro); a aba aberta vale só na sessão e combina com a ordem e com "só com problema".
+- Bloco novo `visao_notificacoes` (Notificações abertas): as mesmas de `GET /notificacoes?apenas_abertas=true` (respeita conta e máquinas permitidas), 8 mais recentes, atualiza a cada 30 s, clique abre a máquina; com Clientes escolhidos no componente, só as das máquinas deles.
+- Backend: `arranjo.agrupar` (`nenhum` | `abas_cliente`), `config.estilo` do `visao_maquina` (`normal` | `compacto` | `linha`) e a máquina nova herda tamanho e estilo do último box (`completar_com_maquinas`). Front: `Overview/modelos.ts`, `ModalModelos.tsx`, `MaquinaResumida.tsx`, `blocos/NotificacoesAbertas.tsx`, abas em `ordenacao.ts` e `index.tsx`.
+
+---
+
+### [2026-12-09] — Visão Geral: ordem automática dos boxes das máquinas e filtro "só com problema"
+
+- Em Personalizar, a Visão Geral ganhou "Máquinas:" com cinco ordens: Como eu arrumei (manual, o comportamento de antes), Críticos primeiro, Por cliente (Clientes com problema primeiro), Nome da máquina e Backup mais antigo primeiro. Ganhou também "Só com problema", que tira da tela as máquinas OK e as desativadas.
+- As posições e tamanhos dos boxes continuam sendo os do usuário: fora da edição, as máquinas só trocam de lugar entre eles, em ordem de leitura. Na edição aparecem as posições salvas. A gravidade é a mesma da tabela de máquinas (`Overview/gravidade.ts`: offline, sem backup no horário, erro, parcial, saúde crítica, OK, desativada) e é recalculada a cada atualização (10 s).
+- Com "Só com problema", um aviso acima da grade diz quantas máquinas OK saíram e tem "Mostrar todas", que vale só enquanto a tela estiver aberta.
+- Backend: campo `arranjo` (`ordem`, `so_problemas`) no layout (`services/dashboards/layout.py`, `ArranjoMaquinas`), preservado por `completar_com_maquinas`. Layout salvo sem o campo = manual. Front: `Overview/ordenacao.ts` (função pura), `DashboardWorkspace` (`exibir`, controles), `useDashboardDraft` (`setArranjo`) e contexto `useMaquinasVisaoGeral` sem o relógio de 1 s, para a grade não redesenhar a cada segundo.
+
+---
+
 ### [2026-12-09] — Regras novas: a Helena publica na produção (PR com CI) e o deploy fica automático
 
 - **Pedido**: o usuário quer que a Helena consiga mandar para a produção sozinha, inclusive versões do agente, mantendo uma auditoria automática.

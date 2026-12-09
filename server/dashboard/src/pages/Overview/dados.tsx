@@ -19,6 +19,18 @@ export function useDadosVisaoGeral(): DadosVisaoGeral {
   return v;
 }
 
+// Só máquinas e atrasos, sem o relógio: quem usa este não redesenha a cada segundo (a ordem dos boxes)
+interface MaquinasVisaoGeral {
+  machines: Machine[];
+  semBackup: Map<string, MaquinaSemBackup>;
+}
+
+const ContextoMaquinas = createContext<MaquinasVisaoGeral>({ machines: [], semBackup: new Map() });
+
+export function useMaquinasVisaoGeral(): MaquinasVisaoGeral {
+  return useContext(ContextoMaquinas);
+}
+
 // Números e máquinas dos blocos próprios da Visão Geral (a cada 10 s; o relógio, a cada segundo).
 // Fica num provedor à parte para o relógio não redesenhar a grade inteira.
 export function DadosVisaoGeralProvider({ children }: { children: ReactNode }) {
@@ -78,9 +90,11 @@ export function DadosVisaoGeralProvider({ children }: { children: ReactNode }) {
     [stats]
   );
 
+  const maquinas = useMemo(() => ({ machines, semBackup }), [machines, semBackup]);
+
   return (
     <Contexto.Provider value={{ stats, machines, semBackup, loadError, nowMs: now + serverSkewMs }}>
-      {children}
+      <ContextoMaquinas.Provider value={maquinas}>{children}</ContextoMaquinas.Provider>
     </Contexto.Provider>
   );
 }

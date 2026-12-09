@@ -414,7 +414,7 @@ A tabela nasce por `Base.metadata.create_all` (`main.py`), sem migração inline
 
 #### `visao_geral_dashboards` (Visão Geral de cada usuário, desde 02/12/2026)
 
-`id`, `chave` (único, `<usuario ou legado>:<conta>`), `usuario_id` e `conta_id` (FK com cascade, anuláveis), `layout` (JSON, mesmo schema do dashboard do Cliente, com `clientes` por widget, os blocos `visao_*`, um `visao_maquina` por máquina e `maquinas_ocultas`; a API completa os boxes que faltam ao ler), `version`, `created_at`, `updated_at`. Sem linha = layout padrão. O somente leitura grava a própria.
+`id`, `chave` (único, `<usuario ou legado>:<conta>`), `usuario_id` e `conta_id` (FK com cascade, anuláveis), `layout` (JSON, mesmo schema do dashboard do Cliente, com `clientes` por widget, os blocos `visao_*`, um `visao_maquina` por máquina, `maquinas_ocultas` e `arranjo` (`ordem`: manual, gravidade, nome, cliente ou ultimo_backup; `so_problemas`; `agrupar`: nenhum ou abas_cliente), aplicado só na tela, fora da edição, trocando as máquinas de lugar entre os boxes; cada `visao_maquina` tem `config.estilo` (normal, compacto ou linha) e a máquina nova herda tamanho e estilo do último box; bloco `visao_notificacoes` (notificações abertas, desenhado pela tela); a API completa os boxes que faltam ao ler), `version`, `created_at`, `updated_at`. Sem linha = layout padrão. O somente leitura grava a própria.
 
 #### `customer_dashboards` (um dashboard por Cliente, `client_groups`)
 

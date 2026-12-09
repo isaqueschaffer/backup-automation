@@ -121,3 +121,48 @@ def test_boxes_nao_contam_no_limite_de_componentes():
     textos = [{"id": f"t{i}", "tipo": "texto", "config": {}} for i in range(41)]
     with pytest.raises(ValueError):
         DashboardLayout.model_validate({"widgets": textos})
+
+
+def test_arranjo_das_maquinas_e_salvo_e_sobrevive_ao_completar(db):
+    conta, _ = _conta(db, "Um", [("Alfa", "PC")])
+    resposta = SimpleNamespace(headers={})
+    assert rotas.get_visao_geral_dashboard(resposta, db, _ctx(conta)).layout.arranjo.ordem == "manual"
+    dados = _layout().model_dump(mode="json")
+    dados["arranjo"] = {"ordem": "gravidade", "so_problemas": True}
+    rotas.save_visao_geral_dashboard(SalvarLayoutEntrada(layout=dados, version=1), db, _ctx(conta))
+    arranjo = rotas.get_visao_geral_dashboard(resposta, db, _ctx(conta)).layout.arranjo
+    assert (arranjo.ordem, arranjo.so_problemas) == ("gravidade", True)
+
+
+def test_arranjo_recusa_ordem_desconhecida():
+    with pytest.raises(ValueError):
+        DashboardLayout.model_validate({"widgets": [], "arranjo": {"ordem": "aleatoria"}})
+
+
+def test_maquina_nova_herda_tamanho_e_estilo_do_modelo(db):
+    conta, (a,) = _conta(db, "Um", [("Alfa", "PC")])
+    resposta = SimpleNamespace(headers={})
+    inicial = rotas.get_visao_geral_dashboard(resposta, db, _ctx(conta)).layout.model_dump(mode="json")
+    for w in inicial["widgets"]:
+        if w["tipo"] == "visao_maquina":
+            w.update(x=0, largura=24, altura=3, config={**w["config"], "estilo": "linha"})
+    inicial["arranjo"] = {"ordem": "cliente", "so_problemas": False, "agrupar": "abas_cliente"}
+    rotas.save_visao_geral_dashboard(SalvarLayoutEntrada(layout=inicial, version=1), db, _ctx(conta))
+    nova = Machine(id=uuid4(), name="Nova", customer_id=a.customer_id, conta_id=conta.id,
+                   api_key_hash=str(uuid4()), api_key_prefix="x", active=True)
+    db.add(nova)
+    db.commit()
+    layout = rotas.get_visao_geral_dashboard(resposta, db, _ctx(conta)).layout
+    box = next(w for w in layout.widgets if w.config.get("maquina") == str(nova.id))
+    assert (box.largura, box.altura, box.config.get("estilo")) == (24, 3, "linha")
+    assert layout.arranjo.agrupar == "abas_cliente"
+
+
+def test_estilo_de_box_desconhecido_e_bloco_de_notificacoes():
+    maquina = str(uuid4())
+    with pytest.raises(ValueError):
+        DashboardLayout.model_validate({"widgets": [
+            {"id": "m", "tipo": "visao_maquina", "config": {"maquina": maquina, "estilo": "gigante"}}]})
+    layout = DashboardLayout.model_validate({"widgets": [{"id": "n", "tipo": "visao_notificacoes", "config": {}}]})
+    assert layout.widgets[0].tipo == "visao_notificacoes"
+    assert not any(c["tipo"] == "visao_notificacoes" for c in catalogo())

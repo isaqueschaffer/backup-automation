@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { DashboardLayout, Periodo, WidgetInstancia } from "./types";
+import { ArranjoMaquinas, DashboardLayout, Periodo, WidgetInstancia } from "./types";
 import { DefinicaoWidget, definicaoDe } from "./widgets/registry";
 import { compactar, posicionar, primeiroLugarLivre } from "./gradeLayout";
 
@@ -170,6 +170,24 @@ export function useDashboardDraft(salvo: DashboardLayout) {
     [aplicar]
   );
 
+  const setArranjo = useCallback(
+    (patch: Partial<ArranjoMaquinas>) => {
+      aplicar((prev) => ({
+        ...prev,
+        arranjo: { ordem: "manual", so_problemas: false, agrupar: "nenhum", ...prev.arranjo, ...patch },
+      }));
+    },
+    [aplicar]
+  );
+
+  // Troca o layout inteiro (modelo pronto) mantendo o histórico: Ctrl+Z volta ao anterior
+  const aplicarLayout = useCallback(
+    (fn: (l: DashboardLayout) => DashboardLayout) => {
+      aplicar(fn);
+    },
+    [aplicar]
+  );
+
   const desfazer = useCallback(() => {
     setHist((prev) => {
       if (prev.passado.length === 0) return prev;
@@ -209,6 +227,8 @@ export function useDashboardDraft(salvo: DashboardLayout) {
     definirWidgets,
     atualizar,
     setPeriodo,
+    setArranjo,
+    aplicarLayout,
     desfazer,
     refazer,
     podeDesfazer: hist.passado.length > 0,

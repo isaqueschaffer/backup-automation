@@ -5,6 +5,7 @@ import { useEdicaoWidget } from "../../Dashboards/edicaoWidget";
 import { WidgetInstancia } from "../../Dashboards/types";
 import { useDadosVisaoGeral } from "../dados";
 import MachineHealthCard from "../MachineHealthCard";
+import MaquinaResumida from "../MaquinaResumida";
 
 // Box de uma máquina na grade da Visão Geral
 export default function MaquinaBox({ widget, acoes }: { widget: WidgetInstancia; acoes?: ReactNode }) {
@@ -27,12 +28,17 @@ export default function MaquinaBox({ widget, acoes }: { widget: WidgetInstancia;
     );
   }
 
+  const estilo = widget.config.estilo;
   return (
     <div
       style={{ height: "100%" }}
       {...(editando || acoes ? {} : propsClicavel(() => navigate(`/maquinas/${maquina.id}`), "link"))}
     >
-      <MachineHealthCard machine={maquina} nowMs={nowMs} semBackup={semBackup.get(maquina.id)} barra={barra} />
+      {estilo === "compacto" || estilo === "linha" ? (
+        <MaquinaResumida machine={maquina} semBackup={semBackup.get(maquina.id)} estilo={estilo} barra={barra} />
+      ) : (
+        <MachineHealthCard machine={maquina} nowMs={nowMs} semBackup={semBackup.get(maquina.id)} barra={barra} />
+      )}
     </div>
   );
 }

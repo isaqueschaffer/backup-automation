@@ -50,7 +50,28 @@ export interface DashboardLayout {
   widgets: WidgetInstancia[];
   // Só na Visão Geral: máquinas que o usuário tirou da tela
   maquinas_ocultas?: string[];
+  // Só na Visão Geral: ordem dos boxes das máquinas fora da edição
+  arranjo?: ArranjoMaquinas;
 }
+
+export type OrdemMaquinas = "manual" | "gravidade" | "nome" | "cliente" | "ultimo_backup";
+
+export interface ArranjoMaquinas {
+  ordem: OrdemMaquinas;
+  so_problemas: boolean;
+  // abas_cliente = uma aba por Cliente acima da grade
+  agrupar?: "nenhum" | "abas_cliente";
+}
+
+// Estilo do box de cada máquina (config.estilo do visao_maquina)
+export type EstiloBox = "normal" | "compacto" | "linha";
+
+// Tamanho de cada estilo na grade (24 colunas, linhas de 31 px)
+export const TAMANHO_BOX: Record<EstiloBox, { largura: number; altura: number }> = {
+  normal: { largura: 6, altura: 15 },
+  compacto: { largura: 4, altura: 6 },
+  linha: { largura: 24, altura: 2 },
+};
 
 export interface DadosWidget {
   ok: boolean;
