@@ -85,19 +85,21 @@ Para o container no Mikrotik, veja `agent/README_MIKROTIK.md`. Detalhes de funci
 | Ramo | Repositório | Uso |
 |---|---|---|
 | `isaque` | privado | Ramo de trabalho do dono e portão de merge |
-| `producao` | `isaqueschaffer/backup-automation` | O que está no ar. Protegido: só o dono atualiza |
+| `producao` | `isaqueschaffer/backup-automation` | O que está no ar (deploy automático após o CI). O dono atualiza pelo script; a Helena, por PR com CI verde |
 | `helena`, `integracao-equipamentos` | `isaqueschaffer/backup-automation` | Colaboradores e testadores |
 
 O código de colaboradores só chega à produção por merge auditado na `isaque` (checklist no `CLAUDE.md`).
 
 A produção roda no Dokploy (Backend e Frontend como Applications, build Railpack, Postgres do Dokploy) e **não usa**
-o `server/docker-compose.yml`. Não há deploy automático: com a `isaque` já enviada, o dono roda
+o `server/docker-compose.yml`. Todo push no ramo `producao` roda o CI e, verde, faz o deploy sozinho (GitHub Actions,
+desde 09/12/2026). Com a `isaque` já enviada, o dono roda
 
 ```powershell
 ./server/deploy_producao.ps1
 ```
 
-que atualiza o ramo `producao` e dispara o deploy do Backend e depois do Frontend.
+que atualiza o ramo `producao` e espera o deploy do Backend e depois do Frontend. A Helena publica por pull request
+(`docs/PUBLICAR_NA_PRODUCAO.md`).
 
 Versões do agente: tag `X.Y.Z` e release no repositório público com `TrilanAgentService.exe`, `TrilanAgentTray.exe`,
 `TrilanAgentSetup.exe` e `TrilanAgentLinux.tar.gz`; o passo a passo está no `CLAUDE.md`.

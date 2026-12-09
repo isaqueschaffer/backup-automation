@@ -9,10 +9,23 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-09] — Regras novas: a Helena publica na produção (PR com CI) e o deploy fica automático
+
+- **Pedido**: o usuário quer que a Helena consiga mandar para a produção sozinha, inclusive versões do agente, mantendo uma auditoria automática.
+- **Ruleset** do ramo `producao` no repositório público: `producao-somente-admin` virou `producao-pr-com-ci` (mesmo id 28082248). Quem não é admin só atualiza por pull request, com os 4 checks do CI verdes (`Regras da auditoria de merge`, `API (pytest)`, `Agente (unittest, Windows)`, `Painel (tipos + build)`) e o ramo em dia com a `producao`, e só com merge comum. Ninguém apaga nem reescreve o ramo; o dono passa direto. Por limitação do GitHub (repositório de conta pessoal não aceita pessoa como exceção), a regra vale para todo colaborador com escrita, ou seja, também para `projetoswmfa`.
+- **Deploy automático**: `.github/workflows/deploy.yml` ("Deploy producao") roda quando o CI termina verde num push em `producao` e faz pela API do Dokploy o deploy do Backend e depois o do Frontend, um de cada vez. Usa o segredo `DOKPLOY_API_KEY` e as variáveis `DOKPLOY_BACKEND_ID`/`DOKPLOY_FRONTEND_ID`. Escolhemos o workflow, e não o webhook do Dokploy, porque o webhook dispararia os dois builds juntos (já travaram a VM) e não esperaria o CI.
+- **`server/deploy_producao.ps1`**: empurra `isaque` -> `producao` e espera o deploy automático. Antes, recusa o push se a `producao` tiver commits que não estão no `isaque` (o que a Helena publicou). `-DeployDireto` mantém o disparo pela API daqui.
+- **Versões do agente pela Helena**: `PUBLISH_TOKEN` ativado no Backend. O token dela fica em `.credenciais/publish-token-helena.md`, fora do git, e só cadastra versão. O reinício de todos os agentes continua com o dono (senha do painel).
+- **Pendente (feito pelo dono)**: a chave de API do Dokploy para o workflow (segredo `DOKPLOY_API_KEY` e variáveis `DOKPLOY_BACKEND_ID`/`DOKPLOY_FRONTEND_ID` no repositório público) e o `PUBLISH_TOKEN` na aba Environment do Backend (valor em `.credenciais/publish-token-helena.md`). O Claude não teve permissão para criar credenciais. Enquanto o segredo não existe, o workflow de deploy falha logo no início, sem pôr nada no ar, e o deploy continua com `./server/deploy_producao.ps1 -DeployDireto`.
+- **Documentos**: `docs/PUBLICAR_NA_PRODUCAO.md` (passo a passo da Helena), `CLAUDE.md`, `PROJECT_SPEC.md`, `README.md`, `.agents/rules/git-deploy.md`, `.agents/skills/gerenciar-containers/SKILL.md` e o comentário do `ci.yml`.
+- **Ocorrência no mesmo dia**: o deploy da 1.1.92 (build do Frontend) esgotou a memória da VM (5 GB). O kernel encerrou o Dokploy, o Postgres e os containers do sistema (exit 137), e a produção ficou fora por cerca de 20 minutos, até os serviços voltarem sozinhos.
+
+---
+
 ### [2026-12-09] — Agente 1.1.92: merge do ramo helena (Defense IA e filtros de Máquinas)
 
 - **Incorporado** (auditoria sem data com fuso, sem segredo e sem rota nova no servidor): backup nativo do Defense (`disparar_backup`), porta da API e do painel de alarmes do Defense achadas sozinhas (`defense_porta.py`), senhas das câmeras lidas do próprio Defense só em memória (`defense_senhas.py`) e filtros por status/último backup na tela de Máquinas. Detalhes nas três entradas abaixo.
-- **Ajustado no merge**: `disparar_backup` recusa `pasta_origem` em pasta de rede (`\servidor\...`). O script `.bat` é achado a partir dessa pasta e rodaria como SYSTEM; com caminho de rede, quem edita o cadastro poderia apontar para um `.bat` de outra máquina. Teste em `agent/tests/test_defense_backup_nativo.py`.
+- **Ajustado no merge**: `disparar_backup` recusa `pasta_origem` em pasta de rede (`\\servidor\...`). O script `.bat` é achado a partir dessa pasta e rodaria como SYSTEM; com caminho de rede, quem edita o cadastro poderia apontar para um `.bat` de outra máquina. Teste em `agent/tests/test_defense_backup_nativo.py`.
 - **Bloqueado**: nada.
 
 ---

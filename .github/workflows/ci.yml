@@ -1,6 +1,7 @@
 # CI (DOC-02, auditoria de 25/11/2026): testes do agente e da API, checagem de tipos + build do painel e as
-# verificações da auditoria de merge do CLAUDE.md. Roda em push e PR; não faz deploy (o deploy continua pelo
-# server/deploy_producao.ps1). Um job vermelho num ramo de colaborador = não fazer o merge na isaque.
+# verificações da auditoria de merge do CLAUDE.md. Roda em push e PR. Desde 09/12/2026 os 4 jobs são obrigatórios
+# para um PR entrar em `producao` (ruleset producao-pr-com-ci) e, num push em `producao`, o CI verde dispara o
+# workflow deploy.yml. Não renomear os jobs sem atualizar o ruleset (os nomes são os checks exigidos).
 name: CI
 
 on:
