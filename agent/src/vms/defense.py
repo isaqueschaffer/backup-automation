@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -751,6 +752,49 @@ def _montar_status_cameras_defense(equipamento: dict, conf: dict = None) -> list
     return status_cameras
 
 
+SCRIPT_BACKUP_NATIVO = "db_backup_basic_data_job.bat"
+BANCO_BACKUP_PADRAO = "oseadb"
+TIMEOUT_BACKUP_NATIVO_S = 30 * 60
+EXTENSOES_BACKUP_DEFENSE = {".enc", ".zip", ".dbk", ".bak"}
+
+
+def _disparar_backup_nativo(config_extra: dict, pasta_origem: Path) -> tuple:
+    """Pede ao Defense um backup novo (roda o script oficial dele, na mesma máquina do agente).
+
+    Ligado por `disparar_backup` no config_extra. Só roda o script do Defense, achado a partir da `pasta_origem`
+    (`<instalação>\\bak\\db_backup` -> `<instalação>\\bin\\db_backup_basic_data_job.bat`): o cadastro não aceita comando
+    livre, para quem edita o painel não executar programas na máquina. O argumento do script é o nome do banco
+    (`banco_backup`, padrão oseadb). Devolve (ok, mensagem, inicio) com `inicio` em time.time(): só vale um arquivo
+    modificado a partir dele. O Defense grava o resultado na `pasta_origem` e não devolve nada pela saída."""
+    banco = str(config_extra.get("banco_backup") or BANCO_BACKUP_PADRAO).strip()
+    if not re.fullmatch(r"[A-Za-z0-9_]+", banco):
+        return False, f"nome de banco inválido em banco_backup: {banco!r}", 0.0
+    script = pasta_origem.parent.parent / "bin" / SCRIPT_BACKUP_NATIVO
+    if not script.is_file():
+        return False, f"script de backup do Defense não encontrado: {script}", 0.0
+    try:
+        limite = float(config_extra.get("timeout_backup_s") or TIMEOUT_BACKUP_NATIVO_S)
+    except (TypeError, ValueError):
+        limite = TIMEOUT_BACKUP_NATIVO_S
+
+    # Folga de 2 s: o relógio de modificação do arquivo pode ficar um pouco atrás do time.time()
+    inicio = time.time() - 2
+    logging.info(f"  [DEFENSE] Disparando o backup do Defense: {script.name} {banco}")
+    try:
+        resultado = subprocess.run(
+            [str(script), banco], cwd=str(script.parent), capture_output=True, text=True,
+            errors="replace", timeout=limite, stdin=subprocess.DEVNULL,
+        )
+    except subprocess.TimeoutExpired:
+        return False, f"o backup do Defense passou de {int(limite // 60)} min", inicio
+    except OSError as e:
+        return False, f"não foi possível rodar o script do Defense: {e}", inicio
+    if resultado.returncode != 0:
+        ultima = ((resultado.stderr or resultado.stdout or "").strip().splitlines() or [""])[-1]
+        return False, f"o script do Defense terminou com código {resultado.returncode}: {ultima[:200]}", inicio
+    return True, "ok", inicio
+
+
 def realizar_backup_defense(equipamento: dict, pasta_destino: Path, conf: dict = None) -> dict:
     """
     Realiza o backup do Intelbras Defense IA.
@@ -779,9 +823,21 @@ def realizar_backup_defense(equipamento: dict, pasta_destino: Path, conf: dict =
                 logging.error(f"  [DEFENSE] Pasta de origem não encontrada: {pasta_origem}")
                 return {"nome": nome, "status": "ERRO", "cameras": status_cameras}
 
+            # Com `disparar_backup`, pede um backup novo ao Defense e só aceita arquivo gerado depois do pedido:
+            # se o script falhar, o arquivo velho da pasta não pode virar "backup de hoje"
+            gerado_desde = None
+            if str(config_extra.get("disparar_backup", "")).strip().lower() in ("true", "1", "sim", "yes"):
+                ok, motivo, gerado_desde = _disparar_backup_nativo(config_extra, pasta_origem)
+                if not ok:
+                    logging.error(f"  [DEFENSE] Backup do Defense não foi gerado: {motivo}")
+                    return {"nome": nome, "status": "ERRO", "cameras": status_cameras}
+
             # Busca apenas os arquivos de backup (.enc, .zip, .dbk) ignorando .cfg e temporários
-            extensoes_validas = {".enc", ".zip", ".dbk", ".bak"}
-            arquivos = [f for f in pasta_origem.iterdir() if f.is_file() and f.suffix.lower() in extensoes_validas]
+            arquivos = [
+                f for f in pasta_origem.iterdir()
+                if f.is_file() and f.suffix.lower() in EXTENSOES_BACKUP_DEFENSE
+                and (gerado_desde is None or f.stat().st_mtime >= gerado_desde)
+            ]
 
             if not arquivos:
                 logging.warning(f"  [DEFENSE] Nenhum arquivo encontrado na pasta: {pasta_origem}")

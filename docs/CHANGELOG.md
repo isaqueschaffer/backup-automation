@@ -9,6 +9,15 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-09] — Agente: Defense IA dispara o backup nativo (`disparar_backup`), sem esperar o horário do Defense
+
+- Antes o modo 1 do Defense só copiava o arquivo mais recente de `pasta_origem` (o Defense gera às 09:30 por agendador interno; não há rota na API nem tarefa do Windows). Agora, com `disparar_backup: true` no `config_extra`, o agente (na mesma máquina do Defense) roda o script oficial `<instalação>\bin\db_backup_basic_data_job.bat <banco>` e copia o `.zip.enc` gerado.
+- Campos: `disparar_backup` (liga), `banco_backup` (padrão `oseadb`; só letras, números e `_`), `timeout_backup_s` (padrão 1800). O script é achado a partir da `pasta_origem` (`...\bak\db_backup` -> `...\bin`); não existe comando livre no cadastro, para não executar programas por edição do painel. Sem argumento o script procura o banco `dss` e falha.
+- Só vale arquivo modificado depois do pedido; script com erro, timeout ou sem arquivo novo não reaproveita o velho (ERRO / SEM_ARQUIVOS). Não usa o `db_backup_business_job.bat` (faz também "archive" de tabelas). Não vale para o modo por túnel (agente em outra máquina).
+- Validado à mão no servidor Defense da rede de testes (exit 0, `.zip.enc` novo). Arquivos: `agent/src/vms/defense.py`, `agent/tests/test_defense_backup_nativo.py`. Sem versão nova ainda (falta build e release).
+
+---
+
 ### [2026-12-07] — Painel: filtros por status e por último backup na tela de Máquinas
 
 - Na lista de Máquinas, além do Cliente, filtro por status (Online, Offline, Desativada) e pelo resultado do último backup (OK, Parcial, Erro). Os filtros combinam, ficam no endereço da página e valem para o "Exportar inventário"; o subtítulo mostra quantas máquinas estão no filtro.
