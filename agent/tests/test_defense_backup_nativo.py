@@ -84,6 +84,13 @@ class TestBackupNativoDefense(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("inválido", msg)
 
+    def test_pasta_de_rede_e_recusada(self):
+        with patch("subprocess.run") as run:
+            ok, msg, _ = _disparar_backup_nativo({}, Path(r"\\servidor\share\bak\db_backup"))
+        self.assertFalse(ok)
+        self.assertIn("pasta de rede", msg)
+        run.assert_not_called()
+
     def test_script_inexistente(self):
         self.script.unlink()
         ok, msg, _ = _disparar_backup_nativo({}, self.origem)

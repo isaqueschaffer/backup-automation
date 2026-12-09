@@ -769,6 +769,9 @@ def _disparar_backup_nativo(config_extra: dict, pasta_origem: Path) -> tuple:
     banco = str(config_extra.get("banco_backup") or BANCO_BACKUP_PADRAO).strip()
     if not re.fullmatch(r"[A-Za-z0-9_]+", banco):
         return False, f"nome de banco inválido em banco_backup: {banco!r}", 0.0
+    if str(pasta_origem).replace("/", "\\").startswith("\\\\"):
+        # Pasta de rede (\\servidor\...): o .bat viria de outra máquina e rodaria como SYSTEM aqui. Só pasta local.
+        return False, "disparar_backup só vale com a pasta_origem num disco local (não em pasta de rede)", 0.0
     script = pasta_origem.parent.parent / "bin" / SCRIPT_BACKUP_NATIVO
     if not script.is_file():
         return False, f"script de backup do Defense não encontrado: {script}", 0.0

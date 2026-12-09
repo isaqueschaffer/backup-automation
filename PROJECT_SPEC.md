@@ -946,11 +946,11 @@ A produção **não** usa `server/docker-compose.yml`. No Dokploy, o projeto "Si
 
 | Serviço | Tipo no Dokploy | Origem | Build | Observações |
 |---|---|---|---|---|
-| Backend | Application | Git `https://github.com/isaqueschaffer/backup-automation.git`, ramo `producao`, caminho `/server/api` (desde 25/11/2026; antes GitHub App em `projetoswmfa/trilan-backup-automation`, ramo `isaque`) | Railpack | Sem auto-deploy (deploy pelo `server/deploy_producao.ps1`). Variáveis na aba Environment do Application (`DATABASE_URL`, `SECRET_KEY`, `FERNET_KEY`, `ADMIN_PASSWORD`, `RAILPACK_PYTHON_VERSION`...). Bind mount `/opt/trilan/backups` -> `/data/backups` |
+| Backend | Application | Git `https://github.com/isaqueschaffer/backup-automation.git`, ramo `producao`, caminho `/server/api` (desde 25/11/2026; antes GitHub App em `projetoswmfa/trilan-backup-automation`, ramo `isaque`) | Railpack | Deploy automático pelo GitHub Actions (job "Deploy no Dokploy" do `.github/workflows/ci.yml`) depois do CI verde num push em `producao` (desde 09/12/2026). Variáveis na aba Environment do Application (`DATABASE_URL`, `SECRET_KEY`, `FERNET_KEY`, `ADMIN_PASSWORD`, `RAILPACK_PYTHON_VERSION`...). Bind mount `/opt/trilan/backups` -> `/data/backups` |
 | Frontend | Application | mesma origem e ramo, caminho `/server/dashboard` | Railpack | Sem auto-deploy. Variável `VITE_API_URL` |
 | Banco | Postgres do Dokploy | — | — | O `DATABASE_URL` do Backend aponta para ele pelo nome interno (`appName` do serviço) |
 
-- **Deploy:** `./server/deploy_producao.ps1` (na raiz, ramo `isaque` já enviado): empurra `isaque` -> `producao` e dispara pela API do Dokploy o deploy do Backend e depois o do Frontend, esperando cada um. Não há webhook. O ramo `producao` tem o ruleset `producao-somente-admin` (só o administrador do repositório cria/atualiza/apaga).
+- **Deploy (desde 09/12/2026):** todo push em `producao` roda o CI e, verde, o job "Deploy no Dokploy" faz pela API do Dokploy o deploy do Backend e depois o do Frontend (segredo `DOKPLOY_API_KEY` no ambiente `producao` do GitHub, variáveis `DOKPLOY_BACKEND_ID`/`DOKPLOY_FRONTEND_ID`). O dono usa `./server/deploy_producao.ps1` (push `isaque` -> `producao` e espera o deploy; `-DeployDireto` dispara pela API). O ruleset `producao-pr-com-ci` exige, de quem não é admin, PR com os 4 checks do CI verdes e ramo em dia; a Helena publica assim (`docs/PUBLICAR_NA_PRODUCAO.md`).
 - **Serviço novo:** precisa ser criado no Dokploy como Application (variáveis, volume e endereço interno configurados lá); alterar o compose não tem efeito em produção. O nome interno de um serviço, usado por outro, é o `appName` dele.
 - **WhatsApp:** retirado em 10/11/2026 (solução arquivada em `archive/whatsapp/README.md`). O Application "WhatsApp" do Dokploy e as variáveis `WHATSAPP_*` do Backend foram removidos (ver o changelog de 10/11/2026).
 
@@ -959,9 +959,9 @@ A produção **não** usa `server/docker-compose.yml`. No Dokploy, o projeto "Si
 | Branch | Repositorio | Proposito |
 |---|---|---|
 | `isaque` | `projetoswmfa/trilan-backup-automation` (privado) | Ramo de trabalho do dono e portao de merge; so o dono faz merge aqui (nao dispara deploy desde 25/11/2026) |
-| `producao` | `isaqueschaffer/backup-automation` (publico) | **Producao**: copia de `isaque` que o Dokploy poe no ar; protegido (so o dono atualiza, pelo `server/deploy_producao.ps1`) |
+| `producao` | `isaqueschaffer/backup-automation` (publico) | **Producao**: o que o Dokploy poe no ar (deploy automatico apos o CI); o dono atualiza pelo `server/deploy_producao.ps1`, a Helena por PR com CI verde |
 | `integracao-equipamentos` | `isaqueschaffer/backup-automation` (publico) | Colaboradores e testadores; sem acesso direto a `isaque`; recebe o espelho do push duplo |
-| `helena` | `isaqueschaffer/backup-automation` (publico) | Colaboradora; sem acesso direto a `isaque`; o codigo so chega a producao por merge auditado feito pelo dono |
+| `helena` | `isaqueschaffer/backup-automation` (publico) | Colaboradora; sem acesso a `isaque`; publica na producao por PR `helena` -> `producao` com CI verde (desde 09/12/2026) |
 
 ### Regra de Push Duplo
 
@@ -973,11 +973,11 @@ git push https://github.com/isaqueschaffer/backup-automation.git isaque:integrac
 
 **Excecao:** Branches de features externas (ex: `helena`) NAO devem ir para `integracao-equipamentos` sem auditoria de merge.
 
-Para ir ao ar (servidor/painel), depois do push duplo: `./server/deploy_producao.ps1` (faz o terceiro push, `isaque:producao`, e o deploy). Mudanca so no agente: `git push isaque_repo isaque:producao` basta, para manter `producao` igual a `isaque`.
+Para ir ao ar, depois do push duplo: `./server/deploy_producao.ps1` (faz o terceiro push, `isaque:producao`, e espera o deploy automatico; recusa se a `producao` tiver commits da Helena fora do `isaque`: `git merge isaque_repo/producao` antes).
 
 ### Auditoria de merge de ramos de colaboradores
 
-O merge de `helena` ou `integracao-equipamentos` em `isaque` e o unico portao da producao. Antes de concluir:
+O merge de `helena` ou `integracao-equipamentos` em `isaque` (e o de `producao` de volta em `isaque`, quando a Helena publicou) passa por esta auditoria; o PR da Helena em `producao` passa pela auditoria automatica do CI. Antes de concluir:
 1. Ver o que entra (`git log isaque..<ramo>`, `git diff --stat isaque...<ramo>`).
 2. Revisar os arquivos sensiveis: `server/docker-compose*.yml` (nao regem a producao, mas manter coerentes; local em `7001:7001`), `server/nginx/nginx.conf`, `server/api/models.py`, migracoes do `server/api/main.py`, `requirements*.txt`, `agent/build.ps1`, `agent/installer.iss`, `.env*`, arquivos novos na raiz e binarios.
 3. Procurar data com fuso nas linhas adicionadas (REGRA-001): `git diff isaque...<ramo> | grep -nE '^\+.*(datetime\.now|timezone)'`.

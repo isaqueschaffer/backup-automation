@@ -6,11 +6,13 @@ description: Instruções obrigatórias sobre como realizar push de código, car
 # Características do Ambiente
 
 1. **Sem acesso ao Dokploy (Produção)**: Você (Gemini) NÃO tem acesso ao painel do Dokploy. A única forma de levar código à produção é pelo Git.
-2. **Deploy NÃO é automático (desde 25/11/2026)**: o Dokploy põe no ar o ramo `producao` do repositório público `isaqueschaffer/backup-automation`, que só o dono pode atualizar. Você envia o código para a `isaque` (push duplo abaixo) e **não** empurra para `producao` nem dispara deploy: quem leva à produção é o dono (ou o Claude, pelo `server/deploy_producao.ps1`). No relatório, diga se a mudança precisa ir ao ar (servidor/painel) para o dono fazer o deploy.
+2. **Deploy automático a partir do ramo `producao` (desde 09/12/2026)**: o Dokploy põe no ar o ramo `producao` do repositório público `isaqueschaffer/backup-automation`. Todo push nele roda o CI e, com o CI verde, o último job do CI ("Deploy no Dokploy") faz o deploy. Quem não é o dono só chega à `producao` por pull request com os 4 checks do CI verdes.
+   - **Trabalhando para o dono (ramo `isaque`)**: envie para a `isaque` (push duplo abaixo) e **não** empurre para `producao` nem rode `server/deploy_producao.ps1`: quem leva ao ar é o dono (ou o Claude). No relatório, diga se a mudança precisa ir ao ar.
+   - **Trabalhando para a Helena (ramo `helena`)**: siga `docs/PUBLICAR_NA_PRODUCAO.md` (merge de `origin/producao` no `helena`, push, PR `helena` -> `producao`, CI verde, merge; versão do agente com o token de publicação dela, que você nunca grava em arquivo). As regras de push duplo abaixo não valem no ramo `helena`.
 3. **A produção não usa `server/docker-compose.yml`**: no Dokploy ela são Applications separados (Backend = `/server/api`, Frontend = `/server/dashboard`, build Railpack) mais um Postgres do próprio Dokploy. Mexer no compose não muda a produção; variáveis de ambiente, serviço novo e volumes são configurados pelo dono no Dokploy. Se a tarefa exigir isso, escreva no relatório exatamente o que precisa ser configurado lá.
 4. **Colega de Equipe**: Existe um repositório secundário (`isaqueschaffer/backup-automation`) onde um colega trabalha exclusivamente na branch `integracao-equipamentos`.
 
-# Regra Obrigatória para Commits e Pushes
+# Regra Obrigatória para Commits e Pushes (ramo `isaque`)
 
 Sempre que a IA finalizar uma implementação e for fazer o push das alterações, é **OBRIGATÓRIO** enviar o código para os dois repositórios simultaneamente (Push Duplo).
 
