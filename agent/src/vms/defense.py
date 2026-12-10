@@ -756,6 +756,24 @@ SCRIPT_BACKUP_NATIVO = "db_backup_basic_data_job.bat"
 BANCO_BACKUP_PADRAO = "oseadb"
 TIMEOUT_BACKUP_NATIVO_S = 30 * 60
 EXTENSOES_BACKUP_DEFENSE = {".enc", ".zip", ".dbk", ".bak"}
+# Arquivo na pasta com até esta idade vale como "o backup de hoje"; mais velho, o agente pede um novo ao Defense.
+# 26 h: o backup diário do Defense e o do agente podem cair em horários diferentes do dia.
+IDADE_MAXIMA_BACKUP_S = 26 * 3600
+# O backup automático do Defense às vezes deixa o arquivo em bak\db_backup_tmp em vez de bak\db_backup
+PASTA_TMP_DEFENSE = "db_backup_tmp"
+
+
+def _arquivos_backup(pastas: list, desde: float) -> list:
+    """Arquivos de backup do Defense (.enc, .zip...) modificados a partir de `desde`, nas pastas que existirem."""
+    achados = []
+    for pasta in pastas:
+        if not pasta.is_dir():
+            continue
+        achados.extend(
+            f for f in pasta.iterdir()
+            if f.is_file() and f.suffix.lower() in EXTENSOES_BACKUP_DEFENSE and f.stat().st_mtime >= desde
+        )
+    return achados
 
 
 def _disparar_backup_nativo(config_extra: dict, pasta_origem: Path) -> tuple:
@@ -801,8 +819,9 @@ def _disparar_backup_nativo(config_extra: dict, pasta_origem: Path) -> tuple:
 def realizar_backup_defense(equipamento: dict, pasta_destino: Path, conf: dict = None) -> dict:
     """
     Realiza o backup do Intelbras Defense IA.
-    Modo 1: Coleta o arquivo de backup (.dbk, .zip, etc) gerado automaticamente pelo Defense
-            (requer 'pasta_origem' no config_extra).
+    Modo 1: Coleta o arquivo de backup (.dbk, .zip, etc) gerado pelo Defense (requer 'pasta_origem' no
+            config_extra). Sem arquivo recente na pasta, pede um backup novo ao Defense (script oficial dele);
+            se não conseguir, devolve ERRO com o motivo. `disparar_backup` força sempre um backup novo.
     Modo 2: Fallback para extrair um dump direto do banco de dados MySQL nativo.
     """
     nome = equipamento.get("name", "Defense")
@@ -823,34 +842,40 @@ def realizar_backup_defense(equipamento: dict, pasta_destino: Path, conf: dict =
         # Pasta em rede/sem permissão pode falhar no exists/iterdir/stat: vira ERRO com as câmeras já montadas
         try:
             if not pasta_origem.exists() or not pasta_origem.is_dir():
-                logging.error(f"  [DEFENSE] Pasta de origem não encontrada: {pasta_origem}")
-                return {"nome": nome, "status": "ERRO", "cameras": status_cameras}
+                motivo = f"Pasta de origem do Defense não encontrada: {pasta_origem}"
+                logging.error(f"  [DEFENSE] {motivo}")
+                return {"nome": nome, "status": "ERRO", "cameras": status_cameras, "motivo": motivo}
 
-            # Com `disparar_backup`, pede um backup novo ao Defense e só aceita arquivo gerado depois do pedido:
-            # se o script falhar, o arquivo velho da pasta não pode virar "backup de hoje"
-            gerado_desde = None
-            if str(config_extra.get("disparar_backup", "")).strip().lower() in ("true", "1", "sim", "yes"):
+            # 1) Backup recente (até IDADE_MAXIMA_BACKUP_S) já na pasta: usa ele. Só arquivos de backup
+            #    (.enc, .zip, .dbk, .bak), ignorando .cfg e temporários. `disparar_backup` força sempre um novo.
+            forcar = str(config_extra.get("disparar_backup", "")).strip().lower() in ("true", "1", "sim", "yes")
+            arquivos = [] if forcar else _arquivos_backup([pasta_origem], time.time() - IDADE_MAXIMA_BACKUP_S)
+
+            # 2) Não achou: pede um backup novo ao Defense e só aceita arquivo gerado depois do pedido (um arquivo
+            #    velho não pode virar "backup de hoje"). O Defense às vezes grava em db_backup_tmp: olha lá também.
+            if not arquivos:
+                if not forcar:
+                    logging.info(f"  [DEFENSE] Nenhum backup recente em {pasta_origem}; pedindo um novo ao Defense.")
                 ok, motivo, gerado_desde = _disparar_backup_nativo(config_extra, pasta_origem)
                 if not ok:
-                    logging.error(f"  [DEFENSE] Backup do Defense não foi gerado: {motivo}")
-                    return {"nome": nome, "status": "ERRO", "cameras": status_cameras}
-
-            # Busca apenas os arquivos de backup (.enc, .zip, .dbk) ignorando .cfg e temporários
-            arquivos = [
-                f for f in pasta_origem.iterdir()
-                if f.is_file() and f.suffix.lower() in EXTENSOES_BACKUP_DEFENSE
-                and (gerado_desde is None or f.stat().st_mtime >= gerado_desde)
-            ]
-
-            if not arquivos:
-                logging.warning(f"  [DEFENSE] Nenhum arquivo encontrado na pasta: {pasta_origem}")
-                return {"nome": nome, "status": "SEM_ARQUIVOS", "cameras": status_cameras}
+                    antes = "O Defense não gerou o backup pedido" if forcar else \
+                        "Sem backup recente na pasta e o Defense não gerou um novo"
+                    motivo = f"{antes}: {motivo}"
+                    logging.error(f"  [DEFENSE] {motivo}")
+                    return {"nome": nome, "status": "ERRO", "cameras": status_cameras, "motivo": motivo}
+                arquivos = _arquivos_backup([pasta_origem, pasta_origem.parent / PASTA_TMP_DEFENSE], gerado_desde)
+                if not arquivos:
+                    motivo = (f"O script de backup do Defense terminou sem erro, mas nenhum arquivo novo apareceu em "
+                              f"{pasta_origem} nem em {PASTA_TMP_DEFENSE}")
+                    logging.error(f"  [DEFENSE] {motivo}")
+                    return {"nome": nome, "status": "ERRO", "cameras": status_cameras, "motivo": motivo}
 
             # Pega o arquivo mais recente baseado na data de modificação
             arquivo_mais_recente = max(arquivos, key=lambda f: f.stat().st_mtime)
         except Exception as e:
-            logging.error(f"  [DEFENSE] Erro ao ler a pasta de origem {pasta_origem}: {e}")
-            return {"nome": nome, "status": "ERRO", "cameras": status_cameras}
+            motivo = f"Erro ao ler a pasta de origem {pasta_origem}: {e}"
+            logging.error(f"  [DEFENSE] {motivo}")
+            return {"nome": nome, "status": "ERRO", "cameras": status_cameras, "motivo": motivo}
         destino_arquivo = pasta_destino / arquivo_mais_recente.name
 
         try:
@@ -858,8 +883,9 @@ def realizar_backup_defense(equipamento: dict, pasta_destino: Path, conf: dict =
             logging.info(f"  [DEFENSE] Arquivo de backup copiado com sucesso: {arquivo_mais_recente.name}")
             return {"nome": nome, "status": "OK", "cameras": status_cameras}
         except Exception as e:
-            logging.error(f"  [DEFENSE] Erro ao copiar arquivo de backup: {e}")
-            return {"nome": nome, "status": "ERRO", "cameras": status_cameras}
+            motivo = f"Erro ao copiar o arquivo de backup do Defense: {e}"
+            logging.error(f"  [DEFENSE] {motivo}")
+            return {"nome": nome, "status": "ERRO", "cameras": status_cameras, "motivo": motivo}
 
     # ==========================================
     # MODO 2: Dump do Banco de Dados MySQL
