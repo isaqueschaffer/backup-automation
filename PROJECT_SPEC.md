@@ -774,6 +774,7 @@ Todas as rotas de dados abaixo (máquinas, equipamentos, Clientes/Setores, dashb
 | POST | `/api/v1/visao-geral/dashboard/restore-default` | Volta a Visão Geral ao padrão |
 | GET/POST | `/api/v1/visao-geral/dashboard/data`, `/preview` | Dados dos widgets (salvos ou em rascunho), no escopo do usuário |
 | GET | `/api/v1/visao-geral/dashboard/opcoes` | Clientes, máquinas e equipamentos para configurar widgets |
+| GET | `/api/v1/visao-geral/pontos-atencao` | Pontos de atenção de cada equipamento ativo, por máquina do escopo (dados guardados, sem leitura na hora; sem IP nem senha): `destaque` (ex.: "14/16 câmeras online"), último backup, teste de conexão e `problemas` (os mesmos textos de `/consultas/visao-geral`). Usado pelo box "uma por linha" ao expandir |
 | GET | `/api/v1/dashboards/widgets` | Catálogo dos tipos de widget (rótulo, tamanho padrão, schema da config) |
 | GET/PUT | `/api/v1/clients/{id}/dashboard` | Ler (cria o padrão) / salvar o layout `{layout, version}` (409 = versão antiga; 422 = layout ou referência inválida) |
 | POST | `/api/v1/clients/{id}/dashboard/restore-default` · `/preview` | Restaurar o layout padrão / dados de um rascunho sem gravar |

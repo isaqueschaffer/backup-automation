@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { AlertCircle } from "lucide-react";
 import { DadosWidget, WidgetInstancia } from "./types";
-import { definicaoDe, escalaDe } from "./widgets/registry";
+import { alturaAutomaticaDe, definicaoDe, escalaDe } from "./widgets/registry";
 import Escala, { EscalaContext } from "./Escala";
 
 interface Props {
@@ -37,7 +37,7 @@ export default function WidgetFrame({ widget, dados, acoes, children, arrastavel
           touchAction: arrastavel ? "none" : undefined,
         }}
       >
-        <div data-widget-conteudo style={{ height: "100%", minWidth: 0 }}>
+        <div data-widget-conteudo style={{ height: alturaAutomaticaDe(widget) ? "auto" : "100%", minWidth: 0 }}>
           <EscalaContext.Provider value={escala}>
             {def.renderizar(undefined, widget, acoes)}
           </EscalaContext.Provider>
@@ -132,7 +132,7 @@ export default function WidgetFrame({ widget, dados, acoes, children, arrastavel
         <div
           data-widget-conteudo
           className={def?.semMoldura ? "widget-livre" : undefined}
-          style={{ height: def?.alturaAutomatica ? "auto" : "100%", minWidth: 0, display: "flow-root" }}
+          style={{ height: alturaAutomaticaDe(widget) ? "auto" : "100%", minWidth: 0, display: "flow-root" }}
         >
           {!def ? (
             <div

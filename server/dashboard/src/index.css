@@ -1164,6 +1164,12 @@ body.dash-arrastando * { cursor: grabbing !important; }
 }
 .link-botao:hover { color: var(--accent-light); text-decoration: underline; }
 .link-botao:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; border-radius: 4px; }
+.link-botao:disabled { opacity: 0.45; cursor: default; text-decoration: none; color: var(--text-muted); }
+/* "Selecionar todos" / "Limpar" acima das listas de marcar da personalização */
+.selecao-todos { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; font-size: 12px; }
+.selecao-todos > span:first-child { margin-right: auto; }
+.selecao-todos .link-botao { color: var(--accent-light); font-weight: 500; }
+.selecao-todos.compacta { margin-bottom: 0; gap: 8px; font-size: 11px; }
 /* Visão Geral com "só com problema": quantas máquinas OK saíram da tela */
 .aviso-arranjo {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
@@ -1220,6 +1226,50 @@ body.dash-arrastando * { cursor: grabbing !important; }
 .maquina-linha-medidores .medidor-mini { flex: 1; min-width: 70px; }
 .maquina-linha-rede { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; color: var(--text-secondary); }
 .maquina-linha-equip { white-space: nowrap; }
+.maquina-linha-miolo { min-height: 44px; padding-top: 6px; padding-bottom: 6px; }
+.maquina-linha-conexao { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.maquina-linha-conexao.ok { color: var(--ok); }
+.maquina-linha-conexao.err { color: var(--err); }
+.maquina-linha-conexao.muted { color: var(--text-muted); }
+.maquina-linha-pontos { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; white-space: nowrap; cursor: help; }
+.maquina-linha-pontos.ok { color: var(--text-muted); }
+.maquina-linha-pontos.warn { color: var(--warn); font-weight: 600; }
+.maquina-linha-pontos.err { color: var(--err); font-weight: 600; }
+.maquina-linha-expandir {
+  display: inline-flex; align-items: center; gap: 4px; margin-left: auto; padding: 3px 8px;
+  font: inherit; font-size: 12px; color: var(--text-secondary); cursor: pointer; white-space: nowrap;
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: 999px;
+}
+.maquina-linha-expandir:hover { color: var(--text-primary); border-color: var(--accent); }
+.maquina-linha-expandir:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; }
+.maquina-linha-expandir svg { transition: transform 0.15s; }
+.maquina-linha-expandir svg.girado { transform: rotate(180deg); }
+.maquina-linha-detalhe {
+  display: flex; flex-direction: column; gap: 10px; padding: 10px 14px 12px;
+  border-top: 1px solid var(--border); cursor: default;
+}
+.linha-detalhe-titulo {
+  font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.4px;
+  color: var(--text-muted); margin-bottom: 6px;
+}
+.linha-equip-grade { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
+.linha-equip {
+  display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 8px 10px;
+  background: var(--surface-2); border: 1px solid var(--border); border-left: 3px solid var(--ok);
+  border-radius: var(--radius-md);
+}
+.linha-equip.com-problema { border-left-color: var(--warn); }
+.linha-equip-topo { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.linha-equip-nome { font-size: 13px; font-weight: 600; min-width: 0; }
+.linha-equip-tipo {
+  margin-left: auto; flex-shrink: 0; font-size: 10px; font-weight: 600; letter-spacing: 0.3px;
+  padding: 1px 6px; border-radius: 999px; color: var(--text-secondary); border: 1px solid var(--border);
+}
+.linha-equip-ok { display: inline-flex; align-items: center; gap: 4px; color: var(--ok); }
+.linha-pontos { list-style: none; margin: 2px 0 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.linha-pontos li { display: flex; gap: 5px; font-size: 12px; line-height: 1.35; overflow-wrap: anywhere; }
+.linha-pontos li.warn { color: var(--warn); }
+.linha-pontos li.err { color: var(--err); }
 .medidor-mini { display: flex; align-items: center; gap: 6px; font-size: 11px; }
 .medidor-mini-rotulo { min-width: 26px; color: var(--text-muted); white-space: nowrap; }
 .medidor-mini-trilho { flex: 1; height: 5px; border-radius: 3px; background: var(--border); overflow: hidden; min-width: 30px; }

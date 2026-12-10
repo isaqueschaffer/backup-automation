@@ -115,6 +115,21 @@ def test_panorama_agrupa_por_cliente(navarro):
     assert g["cliente"] == "Navarro" and g["cameras"]["offline"] == 1 and g["total_problemas"] >= 3
 
 
+def test_pontos_de_atencao_por_equipamento_ativo(navarro):
+    navarro[0].equipamentos.append(_eq("NVR desligado", "NVR", [_cam(1, "X", online=False)], active=False))
+    r = consultas.pontos_de_atencao(None, None)["maquinas"]
+    assert set(r) == {str(m.id) for m in navarro}
+    cftv1 = r[str(navarro[0].id)]["equipamentos"]
+    assert [e["nome"] for e in cftv1] == ["NVR 0", "NVR 1", "NVR 2"]  # o inativo fica de fora
+    assert cftv1[0]["destaque"] == "2/2 câmeras online" and cftv1[0]["problemas"] == []
+    digifort = r[str(navarro[1].id)]["equipamentos"][0]
+    assert digifort["destaque"] == "2/3 câmeras online · 1 sem gravação"
+    assert any("4 ANDAR" in p for p in digifort["problemas"])
+    assert "ip" not in digifort
+    servidor = r[str(navarro[2].id)]
+    assert servidor["cameras_avulsas"] == 1 and {e["tipo"] for e in servidor["equipamentos"]} == {"DEFENSE", "OLT"}
+
+
 def test_buscar_exige_dois_caracteres():
     with pytest.raises(HTTPException) as e:
         consultas.buscar(None, None, "a")
