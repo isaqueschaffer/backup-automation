@@ -10,7 +10,7 @@ import {
   RESPIRO_GRADE_PX,
   WidgetInstancia,
 } from "./types";
-import { definicaoDe } from "./widgets/registry";
+import { alturaAutomaticaDe, definicaoDe } from "./widgets/registry";
 import { linhasDoConteudo } from "./medirConteudo";
 import { Caixa, compactar, fundoDaGrade, mesmasPosicoes, ordenarPorPosicao, posicionar } from "./gradeLayout";
 import WidgetFrame from "./WidgetFrame";
@@ -99,10 +99,10 @@ export default function DashboardCanvas({
   // Componentes de altura automática: linhas medidas do conteúdo (0 = vazio, não ocupa espaço)
   const [medidas, setMedidas] = useState<Record<string, number>>({});
   const widgets = useMemo(() => {
-    if (!salvos.some((w) => definicaoDe(w.tipo)?.alturaAutomatica)) return salvos;
+    if (!salvos.some((w) => alturaAutomaticaDe(w))) return salvos;
     return compactar(
       salvos.map((w) =>
-        definicaoDe(w.tipo)?.alturaAutomatica && medidas[w.id] !== undefined
+        alturaAutomaticaDe(w) && medidas[w.id] !== undefined
           ? { ...w, altura: medidas[w.id] }
           : w
       )
@@ -133,7 +133,7 @@ export default function DashboardCanvas({
   const linhaPx = ALTURA_LINHA_PX * fator;
 
   const idsAutomaticos = salvos
-    .filter((w) => definicaoDe(w.tipo)?.alturaAutomatica)
+    .filter((w) => alturaAutomaticaDe(w))
     .map((w) => w.id)
     .join(",");
   const temGrade = larguraGrade > 0;
@@ -380,7 +380,7 @@ export default function DashboardCanvas({
       <div className="dash-grid">
         {ordenarPorPosicao(widgets).map((w) => (
           <div
-            className={definicaoDe(w.tipo)?.alturaAutomatica ? "dash-item dash-item-auto" : "dash-item"}
+            className={alturaAutomaticaDe(w) ? "dash-item dash-item-auto" : "dash-item"}
             key={w.id}
             data-widget-id={w.id}
             style={{
@@ -518,7 +518,7 @@ export default function DashboardCanvas({
               )}
 
               {podeEditarGrade &&
-                ALCAS.filter((a) => !definicaoDe(w.tipo)?.alturaAutomatica || a.eixo === "e" || a.eixo === "w").map((a) => (
+                ALCAS.filter((a) => !alturaAutomaticaDe(w) || a.eixo === "e" || a.eixo === "w").map((a) => (
                   <div
                     key={a.eixo}
                     className="dash-resize-handle"

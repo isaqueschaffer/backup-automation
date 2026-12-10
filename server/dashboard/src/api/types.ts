@@ -598,6 +598,22 @@ export interface MaquinaSemBackup {
   equipamentos?: string[]; // equipamentos atrasados (cada um com a sua agenda)
 }
 
+// Pontos de atenção de cada equipamento ativo, por máquina (GET /visao-geral/pontos-atencao; box "uma por linha")
+export interface EquipamentoPontos {
+  id: string;
+  nome: string;
+  tipo: string;
+  destaque: string | null; // ex.: "14/16 câmeras online"
+  ultimo_backup_em: string | null; // UTC sem fuso
+  conexao_ok: boolean | null; // último teste de conexão (null = nunca testado)
+  problemas: string[];
+}
+
+export interface PontosAtencao {
+  maquinas: Record<string, { equipamentos: EquipamentoPontos[]; cameras_avulsas: number }>;
+  consultado_em: string;
+}
+
 // "Hoje" = dia de Brasília (servidor)
 export interface Stats {
   machines_total: number;

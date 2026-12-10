@@ -2,9 +2,11 @@
 Testes do calculo de tempo de gravacao do Digifort a partir dos arquivos de indice (.dix).
 Os indices sao gerados aqui no formato real (cabecalho de 26 bytes + registros de 69 bytes).
 """
+import itertools
 import struct
 import sys
 import tempfile
+import threading
 import unittest
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -113,6 +115,16 @@ class TestIndice(unittest.TestCase):
         escrever_indice(arq, [])
         self.assertEqual(g.intervalos_do_indice(arq), [])
 
+    def test_arquivo_grande_lido_por_mapeamento_da_o_mesmo_resultado(self):
+        arq = self.dir / "20261028_19.dix"
+        instantes = list(segundos(datetime(2026, 10, 28, 9, 0), datetime(2026, 10, 28, 9, 9, 59)))
+        instantes += list(segundos(datetime(2026, 10, 28, 9, 20), datetime(2026, 10, 28, 9, 25)))
+        escrever_indice(arq, instantes)
+        lido_inteiro = g.intervalos_do_indice(arq, passo=50)
+        with mock.patch.object(g, "LIMITE_LEITURA_INTEIRA", 0):
+            self.assertEqual(g.intervalos_do_indice(arq, passo=50), lido_inteiro)
+        self.assertEqual(len(lido_inteiro), 2)
+
 
 class TestPastasECache(unittest.TestCase):
     def setUp(self):
@@ -176,6 +188,55 @@ class TestPastasECache(unittest.TestCase):
         self.indice("cam", "20261029_19.dix", datetime(2026, 10, 29, 9, 0), datetime(2026, 10, 29, 9, 10))
         res = g.calcular_gravacoes(self.raiz, self.hoje, limite_s=-1)
         self.assertIsNone(res["cam"])
+
+    def test_hoje_de_todas_as_cameras_antes_dos_dias_antigos(self):
+        # Caso real (10/12/2026, 32 cameras): a leitura ia camera por camera, do dia mais antigo ao mais novo, e o
+        # limite de 15 min acabava na 1a camera; as outras 31 ficavam NAO_VERIFICADO. Agora le hoje de todas antes.
+        for cam in ("a", "b"):
+            self.indice(cam, "20261029_19.dix", datetime(2026, 10, 29, 9, 0), datetime(2026, 10, 29, 9, 10))
+            self.indice(cam, "20261028_19.dix", datetime(2026, 10, 28, 9, 0), datetime(2026, 10, 28, 9, 5))
+        relogio = itertools.chain([0, 0, 0], itertools.repeat(999))   # inicio + 2 arquivos de hoje; depois esgota
+        with mock.patch.object(g.time, "monotonic", side_effect=lambda: next(relogio)):
+            res = g.calcular_gravacoes(self.raiz, self.hoje, limite_s=10)
+        ontem = self.hoje - timedelta(days=1)
+        for cam in ("a", "b"):
+            self.assertIsInstance(res[cam], g.DiasLidos)
+            self.assertEqual(res[cam].pendentes, {ontem})
+            self.assertAlmostEqual(res[cam][self.hoje], 600, delta=2)
+            r = g.resumir_camera(res[cam], self.hoje, datetime(2026, 10, 29, 10, 0))
+            self.assertEqual(r["status_gravacao"], "COM_GRAVACAO")
+            self.assertEqual(r["mapa"][-2], "·")        # ontem ainda nao lido: sem historico, nunca "nao gravou"
+            self.assertNotEqual(r["mapa"][-1], "░")
+            self.assertEqual((r["total_dias"], r["dias_pendentes"]), (1, 1))
+
+    def test_proxima_execucao_continua_pelo_cache(self):
+        self.indice("cam", "20261029_19.dix", datetime(2026, 10, 29, 9, 0), datetime(2026, 10, 29, 9, 10))
+        self.indice("cam", "20261028_19.dix", datetime(2026, 10, 28, 9, 0), datetime(2026, 10, 28, 9, 5))
+        cache = self.raiz / "cache.json"
+        relogio = itertools.chain([0, 0], itertools.repeat(999))
+        with mock.patch.object(g.time, "monotonic", side_effect=lambda: next(relogio)):
+            self.assertIsInstance(g.calcular_gravacoes(self.raiz, self.hoje, cache=cache, limite_s=10)["cam"], g.DiasLidos)
+        res = g.calcular_gravacoes(self.raiz, self.hoje, cache=cache)
+        self.assertNotIsInstance(res["cam"], g.DiasLidos)
+        self.assertEqual(sorted(res["cam"]), [date(2026, 10, 28), self.hoje])
+        self.assertEqual([p.name for p in self.raiz.iterdir() if p.suffix == ".tmp"], [])  # temporario renomeado
+
+    def test_pasta_que_falha_ao_listar_nao_derruba_as_outras(self):
+        self.indice("boa", "20261029_19.dix", datetime(2026, 10, 29, 9, 0), datetime(2026, 10, 29, 9, 10))
+        res = g.calcular_gravacoes_pastas({"boa": self.raiz / "boa", "sumiu": self.raiz / "sumiu"}, self.hoje)
+        self.assertIsNone(res["sumiu"])
+        self.assertAlmostEqual(res["boa"][self.hoje], 600, delta=2)
+
+    def test_uma_verificacao_de_cada_vez(self):
+        # Backup e leitura do painel liam ao mesmo tempo e um apagava o cache do outro
+        self.indice("cam", "20261029_19.dix", datetime(2026, 10, 29, 9, 0), datetime(2026, 10, 29, 9, 10))
+        feito = threading.Event()
+        with g.TRAVA_CALCULO:
+            t = threading.Thread(target=lambda: (g.calcular_gravacoes(self.raiz, self.hoje), feito.set()))
+            t.start()
+            self.assertFalse(feito.wait(0.3))   # esperando a outra verificacao terminar
+        t.join(5)
+        self.assertTrue(feito.is_set())
 
 
 class TestResumo(unittest.TestCase):

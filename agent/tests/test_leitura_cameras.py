@@ -45,6 +45,33 @@ class Leitura(unittest.TestCase):
             self.assertTrue(self._rodar(task)["ok"])
         self.assertEqual([(c["nome"], c["online"]) for c in self.envios[0]["cameras"]], [("A", False)])
 
+    def test_digifort_com_backup_em_andamento_responde_na_hora(self):
+        estado.backup_em_andamento = True
+        try:
+            with mock.patch("src.backup.file_manager.manager.FileManager._status_cameras_digifort") as ler:
+                r = self._rodar({**TASK, "tipo": "DIGIFORT"})
+            ler.assert_not_called()
+        finally:
+            estado.backup_em_andamento = False
+        self.assertEqual((r["ok"], r["mensagem"]), (True, lc.MSG_DIGIFORT_EM_BACKUP))
+        self.assertIsNone(self.envios[-1]["cameras"])   # nada a gravar: o servidor mantém as câmeras como estão
+
+    def test_digifort_nao_enfileira_um_segundo_pedido(self):
+        # Caso real (10/12/2026): 6 cliques em "Ler câmeras" viraram 6 leituras de 15 min seguidas
+        with lc._TRAVA_GRAVACAO, \
+                mock.patch("src.backup.file_manager.manager.FileManager._status_cameras_digifort") as ler:
+            r = self._rodar({**TASK, "tipo": "DIGIFORT"})
+        ler.assert_not_called()
+        self.assertEqual((r["ok"], r["mensagem"]), (True, lc.MSG_DIGIFORT_EM_ANDAMENTO))
+        self.assertFalse(lc._TRAVA_GRAVACAO.locked())
+
+    def test_digifort_libera_a_trava_depois_de_ler(self):
+        cams = [{"nome": "A", "status_gravacao": "COM_GRAVACAO"}]
+        with mock.patch("src.backup.file_manager.manager.FileManager._status_cameras_digifort", return_value=cams):
+            r = self._rodar({**TASK, "tipo": "DIGIFORT"})
+        self.assertTrue(r["ok"])
+        self.assertFalse(lc._TRAVA_GRAVACAO.locked())
+
     def test_nvr_inacessivel(self):
         with mock.patch("src.nvr.factory.buscar_cameras", return_value=({}, "DESCONHECIDO", None)):
             self.assertFalse(self._rodar()["ok"])

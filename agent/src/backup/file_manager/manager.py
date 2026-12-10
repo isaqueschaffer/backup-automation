@@ -159,11 +159,13 @@ class FileManager:
         
         config_extra = equipamento.get("config_extra", {})
         pasta_origem_str = config_extra.get("pasta_origem", "")
-        
-        logging.info(f"\n{'='*50}\n{nome_original} [{tipo_parser}]\n{'='*50}")
+        # O Digifort usa a rotina de pasta do UNM2000, mas o log mostra o tipo real (antes saía "[UNM2000]")
+        rotulo = "DIGIFORT" if (equipamento.get("tipo") or "").upper() == "DIGIFORT" else tipo_parser
+
+        logging.info(f"\n{'='*50}\n{nome_original} [{rotulo}]\n{'='*50}")
 
         if not pasta_origem_str:
-            logging.error(f"  [{tipo_parser}] config_extra.pasta_origem não informado.")
+            logging.error(f"  [{rotulo}] config_extra.pasta_origem não informado.")
             return {"nome": nome_original, "status": BackupStatus.ERRO.value, "cameras": None}
 
         # Detecção de acesso remoto via SMB
@@ -248,7 +250,7 @@ class FileManager:
 
         parser = self._get_parser(tipo_parser)
         if not parser:
-            logging.error(f"  [{tipo_parser}] Parser não suportado.")
+            logging.error(f"  [{rotulo}] Parser não suportado.")
             return {"nome": nome_original, "status": BackupStatus.ERRO.value, "cameras": None}
 
         # 1. Busca Backups (já ordenados do mais recente para o mais antigo)
@@ -256,7 +258,7 @@ class FileManager:
         grupos = parser.find_backups(origem_busca)
         
         if not grupos:
-            logging.error(f"  [{tipo_parser}] Nenhum backup encontrado em: "
+            logging.error(f"  [{rotulo}] Nenhum backup encontrado em: "
                           f"{getattr(origem_busca, 'unc_path', None) or getattr(origem_busca, 'raiz', None) or origem_busca}")
             return {"nome": nome_original, "status": BackupStatus.NAO_ENCONTRADO.value, "cameras": None}
 

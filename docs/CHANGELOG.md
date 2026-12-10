@@ -9,6 +9,27 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-10] — Agente 1.1.94: verificação de gravações do Digifort mais rápida e sem leituras repetidas
+
+- **Problema** (conta "Cliente Teste", 3 servidores Digifort com 32 câmeras): toda leitura de câmeras levava os 15 min do limite e devolvia 31 de 32 câmeras como `NAO_VERIFICADO`. A leitura ia câmera por câmera, do dia mais antigo ao de hoje, então o tempo acabava na primeira câmera. Cada clique em "Ler câmeras" entrava numa fila (6 cliques = 6 leituras de 15 min seguidas), a leitura corria ao mesmo tempo que o backup (que também lê os índices) e os dois gravavam o mesmo temporário do cache.
+- **Correção** (`agent/src/vms/digifort_gravacoes.py`): lê primeiro o dia de hoje de todas as câmeras e depois os dias anteriores, do mais novo para o mais antigo. Se o tempo acabar, a câmera sai com o que já foi lido; os dias que faltam aparecem como "·" (sem histórico, nunca "não gravou") e entram no campo novo `dias_pendentes`. O cache guarda o que foi lido e a próxima execução continua de onde parou. Câmera sem o dia de hoje lido continua `NAO_VERIFICADO`. O índice (`.dix`) é lido inteiro de uma vez, e não por saltos no arquivo (acima de 64 MB, por mapeamento em memória). Uma verificação de cada vez na máquina (`TRAVA_CALCULO`), com temporário do cache único por processo/thread.
+- **Ler câmeras** (`agent/src/application/leitura_cameras.py`): no Digifort, com backup em andamento, responde na hora que a verificação sai junto com o backup. Com outra verificação rodando, responde na hora em vez de entrar na fila. Nos dois casos não manda lista de câmeras (o painel mantém as que já tinha).
+- **Log**: o backup do Digifort aparece como `[DIGIFORT]`, e não `[OLT] Tipo=...` (`application/backup_job.py`, `backup/file_manager/manager.py`).
+- Testes: `agent/tests/test_digifort_gravacoes.py` (hoje de todas as câmeras antes dos dias antigos, continuação pelo cache, pasta que some, uma verificação de cada vez, leitura por mapeamento igual à leitura inteira) e `agent/tests/test_leitura_cameras.py` (backup em andamento, pedido repetido, trava liberada).
+- Sem breaking change (o servidor ignora `dias_pendentes` se não usar). Ramo: `helena`.
+
+---
+
+### [2026-12-10] — Personalização: "Selecionar todos" nas listas e box "uma por linha" com online, backup e pontos de atenção
+
+- **Selecionar todos**: no "Configurar" dos componentes, as listas de Clientes, máquinas, equipamentos (também por máquina) e tipos e a de discos da telemetria ganharam "Selecionar todos" e "Limpar", com a contagem de marcados (`Dashboards/SelecaoTodos.tsx`). Nenhum marcado continua valendo "todos", inclusive os cadastrados depois; todos marcados fixa a lista de agora.
+- **Uma por linha** (`Overview/MaquinaLinha.tsx`, saiu de `MaquinaResumida.tsx`): mostra Online/Offline/Desativada, a situação e o último backup, e "N pontos de atenção" (agente offline, sem backup no horário, último backup com erro ou parcial, CPU/RAM/disco acima de 75%, SMART, mais os problemas de cada equipamento; a lista vai na dica). "Expandir" abre embaixo os pontos da máquina e um cartão por equipamento ativo (destaque, último backup, teste de conexão e problemas). A máquina aberta continua aberta quando os boxes trocam de lugar; na edição o box não expande.
+- **Grade**: `alturaAutomatica` do registro aceita uma função da config; o `visao_maquina` com estilo `linha` acompanha o conteúdo (cresce ao expandir e empurra os de baixo). Os demais estilos não mudam.
+- **API**: `GET /api/v1/visao-geral/pontos-atencao` (`services/consultas.pontos_de_atencao`, reaproveita `resumo_equipamento`), escopo por conta e máquinas liberadas (REGRA-010); o painel só busca enquanto há box "uma por linha" na tela, a cada 30 s. Testes: `tests/test_consultas.py` e caso novo em `tests/test_isolamento_contas.py`.
+- Sem breaking change. Ramo: `helena`.
+
+---
+
 ### [2026-12-10] — Helena publica na produção em um comando, sem aprovação
 
 - **Pedido**: o usuário quer que a Helena tenha o máximo de autonomia e não precise da aprovação dele para ir à produção; se houver aprovação, que seja automática.

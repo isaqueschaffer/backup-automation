@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from auth import Contexto, get_contexto, get_contexto_preferencia
 from database import get_db
 from models import Customer, Machine, VisaoGeralDashboard
+from services import consultas
 from services.dashboards.dados import listar_opcoes_visao_geral, montar_dados_visao_geral
 from services.dashboards.esquemas import (
     DadosResposta,
@@ -106,3 +107,10 @@ def get_visao_geral_opcoes(response: Response, db: Session = Depends(get_db), ct
     """Clientes, máquinas e equipamentos disponíveis para configurar os componentes."""
     response.headers["Cache-Control"] = "no-store"
     return listar_opcoes_visao_geral(db, ctx)
+
+
+@router.get("/pontos-atencao")
+def get_visao_geral_pontos_atencao(response: Response, db: Session = Depends(get_db), ctx: Contexto = Depends(get_contexto)):
+    """Pontos de atenção de cada equipamento ativo, por máquina do escopo (box "uma por linha", ao expandir)."""
+    response.headers["Cache-Control"] = "no-store"
+    return consultas.pontos_de_atencao(db, ctx)

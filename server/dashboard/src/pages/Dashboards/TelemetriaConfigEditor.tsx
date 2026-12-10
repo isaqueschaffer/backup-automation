@@ -1,5 +1,6 @@
 import type { Dispatch, SetStateAction } from "react";
 import { Check } from "lucide-react";
+import SelecaoTodos from "./SelecaoTodos";
 import { OpcoesDashboard } from "./types";
 
 interface Props {
@@ -89,6 +90,10 @@ export default function TelemetriaConfigEditor({ config, setConfig, opcoes }: Pr
       proximo[eqId] = novosNomes;
     }
     setConfig((prev) => ({ ...prev, discos: proximo }));
+  };
+
+  const marcarTodosDiscos = (eqId: string, nomes: string[]) => {
+    setConfig((prev) => ({ ...prev, discos: { ...discosConfig, [eqId]: [...nomes] } }));
   };
 
   const limparDiscos = (eqId: string) => {
@@ -259,16 +264,13 @@ export default function TelemetriaConfigEditor({ config, setConfig, opcoes }: Pr
                           {" · "}{eq.maquina}
                         </span>
                       </div>
-                      {temMarcados && (
-                        <button
-                          type="button"
-                          className="btn btn-secondary"
-                          style={{ padding: "2px 6px", fontSize: 11 }}
-                          onClick={() => limparDiscos(eq.id)}
-                        >
-                          Limpar
-                        </button>
-                      )}
+                      <SelecaoTodos
+                        compacta
+                        total={discosLista.length}
+                        marcados={discosLista.filter((d) => marcados.includes(d)).length}
+                        onTodos={() => marcarTodosDiscos(eq.id, discosLista)}
+                        onLimpar={() => limparDiscos(eq.id)}
+                      />
                     </div>
 
                     <div

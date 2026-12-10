@@ -15,9 +15,11 @@ um salto maior e uma interrupcao da gravacao.
 import hashlib
 import json
 import logging
+import mmap
 import os
 import re
 import struct
+import threading
 import time
 import unicodedata
 from datetime import date, datetime, timedelta
@@ -41,6 +43,13 @@ LIMIAR_PARCIAL = 0.0    # cobertura ACIMA disto = parcial; 0 (nenhum registro no
 MINIMO_TRECHO_S = 1.0   # trecho de um registro so (inicio == fim) conta 1 s, senao somaria 0 e o dia viraria vermelho
 LIMITE_TOTAL_S = 900    # tempo maximo de leitura por execucao; o que sobrar fica no cache para a proxima
 VERSAO_CACHE = 1
+# Ate este tamanho o .dix e lido de uma vez (uma leitura sequencial, sem dezenas de seeks no disco que esta gravando
+# as cameras); acima, o arquivo e mapeado na memoria e o sistema le so as paginas das amostras
+LIMITE_LEITURA_INTEIRA = 64 * 1024 * 1024
+
+# Uma verificacao de cada vez nesta maquina (backup e leitura pedida pelo painel disputavam o mesmo disco e
+# gravavam o mesmo cache; o ultimo apagava o progresso do outro). Quem chega depois espera e aproveita o cache.
+TRAVA_CALCULO = threading.Lock()
 
 MAPA_GRAVOU = "█"
 MAPA_PARCIAL = "▒"
@@ -48,6 +57,7 @@ MAPA_SEM_GRAVACAO = "░"
 MAPA_SEM_HISTORICO = "·"   # dia anterior a primeira gravacao encontrada (retencao ou camera nova)
 
 _REGISTRO = struct.Struct("<5x2d48x")   # 69 bytes: pula o marcador, le data e hora, pula o resto
+_DATA_HORA = struct.Struct("<dd")
 _NOME_INDICE = re.compile(r"^(\d{8})_(\d{1,2})\.dix$", re.IGNORECASE)
 _EPOCA_DELPHI = date(1899, 12, 30)
 
@@ -56,13 +66,21 @@ class IndiceInvalido(Exception):
     """Arquivo .dix de formato desconhecido ou corrompido."""
 
 
-def _tempo(f, i):
+class DiasLidos(dict):
+    """Segundos por dia de uma camera cuja leitura parou no limite de tempo: `pendentes` sao os dias que ficaram
+    sem ler (hoje sempre lido; sem ele a camera volta como None)."""
+
+    def __init__(self, por_dia, pendentes):
+        super().__init__(por_dia)
+        self.pendentes = set(pendentes)
+
+
+def _tempo(buf, i):
     """Horario do registro `i`, em dias desde 30/12/1899 (TDateTime)."""
-    f.seek(TAM_CABECALHO + i * TAM_REGISTRO + 5)
-    dados = f.read(16)
-    if len(dados) < 16:
+    pos = TAM_CABECALHO + i * TAM_REGISTRO + len(MARCADOR)
+    if pos + _DATA_HORA.size > len(buf):
         raise IndiceInvalido("registro truncado")
-    dia, fracao = struct.unpack("<dd", dados)
+    dia, fracao = _DATA_HORA.unpack_from(buf, pos)
     if not 36500 < dia < 80000:  # entre 1999 e 2118: fora disso nao e uma data de gravacao
         raise IndiceInvalido(f"data fora do esperado ({dia})")
     return dia + fracao
@@ -70,40 +88,48 @@ def _tempo(f, i):
 
 def intervalos_do_indice(caminho, tolerancia_s=TOLERANCIA_S, passo=PASSO_AMOSTRA):
     """Trechos gravados de um .dix: [(inicio, fim)] em dias TDateTime.
-    Le 1 registro a cada `passo`; so varre tudo entre duas amostras quando o salto passa da tolerancia
-    (os horarios sao crescentes, entao uma interrupcao sempre aparece como salto entre amostras)."""
-    tol = tolerancia_s / 86400
+    O arquivo e lido de uma vez (ou mapeado, se for muito grande). Usa 1 registro a cada `passo` e so varre tudo
+    entre duas amostras quando o salto passa da tolerancia (os horarios sao crescentes, entao uma interrupcao
+    sempre aparece como salto entre amostras)."""
     with open(caminho, "rb") as f:
-        cabecalho = f.read(TAM_CABECALHO + len(MARCADOR))
-        if cabecalho[:len(ASSINATURA)] != ASSINATURA:
-            raise IndiceInvalido("cabecalho desconhecido")
-        n = (os.fstat(f.fileno()).st_size - TAM_CABECALHO) // TAM_REGISTRO
-        if n <= 0:  # arquivo recem-criado, so com o cabecalho
-            return []
-        if cabecalho[TAM_CABECALHO:] != MARCADOR:
-            raise IndiceInvalido("registros em formato desconhecido")
-        inicio = anterior_t = _tempo(f, 0)
-        anterior_i = 0
-        amostras = list(range(passo, n, passo))
-        if n > 1 and (not amostras or amostras[-1] != n - 1):
-            amostras.append(n - 1)
-        intervalos = []
-        for i in amostras:
-            t = _tempo(f, i)
-            if t - anterior_t <= tol:
-                anterior_t, anterior_i = max(anterior_t, t), i
-                continue
-            f.seek(TAM_CABECALHO + anterior_i * TAM_REGISTRO)
-            bloco = f.read((i - anterior_i + 1) * TAM_REGISTRO)
-            bloco = bloco[:len(bloco) - len(bloco) % TAM_REGISTRO]
-            for dia, fracao in _REGISTRO.iter_unpack(bloco):
-                t_reg = dia + fracao
-                if t_reg - anterior_t > tol:
-                    intervalos.append((inicio, anterior_t))
-                    inicio = t_reg
-                anterior_t = max(anterior_t, t_reg)
-            anterior_i = i
-        intervalos.append((inicio, anterior_t))
+        tamanho = os.fstat(f.fileno()).st_size
+        if tamanho <= LIMITE_LEITURA_INTEIRA:
+            return _intervalos(f.read(), tolerancia_s, passo)
+        with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mapa:
+            return _intervalos(mapa, tolerancia_s, passo)
+
+
+def _intervalos(buf, tolerancia_s, passo):
+    tol = tolerancia_s / 86400
+    if buf[:len(ASSINATURA)] != ASSINATURA:
+        raise IndiceInvalido("cabecalho desconhecido")
+    n = (len(buf) - TAM_CABECALHO) // TAM_REGISTRO
+    if n <= 0:  # arquivo recem-criado, so com o cabecalho
+        return []
+    if buf[TAM_CABECALHO:TAM_CABECALHO + len(MARCADOR)] != MARCADOR:
+        raise IndiceInvalido("registros em formato desconhecido")
+    inicio = anterior_t = _tempo(buf, 0)
+    anterior_i = 0
+    amostras = list(range(passo, n, passo))
+    if n > 1 and (not amostras or amostras[-1] != n - 1):
+        amostras.append(n - 1)
+    intervalos = []
+    for i in amostras:
+        t = _tempo(buf, i)
+        if t - anterior_t <= tol:
+            anterior_t, anterior_i = max(anterior_t, t), i
+            continue
+        de = TAM_CABECALHO + anterior_i * TAM_REGISTRO
+        bloco = buf[de:de + (i - anterior_i + 1) * TAM_REGISTRO]
+        bloco = bloco[:len(bloco) - len(bloco) % TAM_REGISTRO]
+        for dia, fracao in _REGISTRO.iter_unpack(bloco):
+            t_reg = dia + fracao
+            if t_reg - anterior_t > tol:
+                intervalos.append((inicio, anterior_t))
+                inicio = t_reg
+            anterior_t = max(anterior_t, t_reg)
+        anterior_i = i
+    intervalos.append((inicio, anterior_t))
     return intervalos
 
 
@@ -168,7 +194,8 @@ def _salvar_cache(caminho, arquivos):
     if not caminho:
         return
     try:
-        tmp = Path(str(caminho) + ".tmp")
+        # Nome proprio por execucao: duas gravacoes ao mesmo tempo nao escrevem no mesmo temporario
+        tmp = Path(f"{caminho}.{os.getpid()}.{threading.get_ident()}.tmp")
         tmp.write_text(json.dumps({"versao": VERSAO_CACHE, "tolerancia_s": TOLERANCIA_S, "arquivos": arquivos}),
                        encoding="utf-8")
         tmp.replace(caminho)
@@ -203,22 +230,28 @@ def pastas_das_cameras(cameras_servidor):
 
 def calcular_gravacoes(raiz, hoje=None, dias=DIAS_PADRAO, cache=None, limite_s=LIMITE_TOTAL_S):
     """Segundos gravados por dia de cada camera de `raiz`, nos ultimos `dias` dias (ate `hoje`).
-    Retorna {nome da pasta: {dia: segundos}}; None no lugar do dict se a camera ficou incompleta
-    (tempo esgotado: o que ja foi lido fica no cache e a proxima execucao continua)."""
+    Retorna {nome da pasta: {dia: segundos}}. Tempo esgotado: o que ja foi lido fica no cache e a proxima execucao
+    continua; a camera com hoje lido volta como `DiasLidos` (com os dias pendentes) e a sem hoje lido, como None."""
     return calcular_gravacoes_pastas(listar_pastas_cameras(raiz), hoje, dias, cache, limite_s)
 
 
 def calcular_gravacoes_pastas(pastas, hoje=None, dias=DIAS_PADRAO, cache=None, limite_s=LIMITE_TOTAL_S):
     """Igual a `calcular_gravacoes`, mas para as pastas dadas ({chave: Path da pasta da camera, com Indices}).
-    Pasta inexistente ou ilegivel: None na chave dela (a camera fica NAO_VERIFICADO)."""
-    hoje = hoje or date.today()
+    Pasta inexistente ou ilegivel: None na chave dela (a camera fica NAO_VERIFICADO).
+    Le hoje de todas as cameras, depois ontem de todas, e assim por diante: se o tempo acabar, o que falta sao os
+    dias mais antigos, e a situacao de hoje (a que importa) ja sai na primeira execucao."""
+    with TRAVA_CALCULO:
+        return _calcular(pastas, hoje or date.today(), dias, cache, limite_s)
+
+
+def _calcular(pastas, hoje, dias, cache, limite_s):
     primeiro = hoje - timedelta(days=dias - 1)
     arquivos_cache = _carregar_cache(cache)
     novos = {}
     limite = time.monotonic() + limite_s
-    resultado = {}
+    resultado, por_dia, pendentes, fila = {}, {}, {}, []
     for nome, pasta in pastas.items():
-        indices = []
+        da_camera = []
         try:
             for arq in (pasta / "Indices").iterdir():
                 m = _NOME_INDICE.match(arq.name)
@@ -229,34 +262,49 @@ def calcular_gravacoes_pastas(pastas, hoje=None, dias=DIAS_PADRAO, cache=None, l
                 except ValueError:
                     continue
                 if primeiro <= data_arq <= hoje:
-                    indices.append(arq)
+                    da_camera.append((data_arq, nome, arq))
         except OSError as e:
             logging.warning(f"  [DIGIFORT] Nao foi possivel listar {pasta / 'Indices'}: {e}")
             resultado[nome] = None
             continue
+        fila.extend(da_camera)
+        por_dia[nome], pendentes[nome] = {}, set()
 
-        por_dia, completo = {}, True
-        for arq in sorted(indices):
+    # Dia mais recente primeiro; dentro do dia, camera por camera, na ordem dos arquivos
+    fila.sort(key=lambda item: (-item[0].toordinal(), item[1], item[2].name))
+    for data_arq, nome, arq in fila:
+        try:
+            estado = arq.stat()
+        except OSError:
+            continue
+        chave = str(arq)
+        em_cache = arquivos_cache.get(chave)
+        if em_cache and em_cache.get("tamanho") == estado.st_size and em_cache.get("mtime") == estado.st_mtime_ns:
+            intervalos = [tuple(i) for i in em_cache["intervalos"]]
+        elif time.monotonic() > limite:
+            pendentes[nome].add(data_arq)
+            continue
+        else:
             try:
-                estado = arq.stat()
-            except OSError:
+                intervalos = intervalos_do_indice(arq)
+            except (IndiceInvalido, OSError) as e:
+                logging.warning(f"  [DIGIFORT] Indice ignorado ({arq.name}): {e}")
                 continue
-            chave = str(arq)
-            em_cache = arquivos_cache.get(chave)
-            if em_cache and em_cache.get("tamanho") == estado.st_size and em_cache.get("mtime") == estado.st_mtime_ns:
-                intervalos = [tuple(i) for i in em_cache["intervalos"]]
-            elif time.monotonic() > limite:
-                completo = False
-                continue
-            else:
-                try:
-                    intervalos = intervalos_do_indice(arq)
-                except (IndiceInvalido, OSError) as e:
-                    logging.warning(f"  [DIGIFORT] Indice ignorado ({arq.name}): {e}")
-                    continue
-            novos[chave] = {"tamanho": estado.st_size, "mtime": estado.st_mtime_ns, "intervalos": intervalos}
-            segundos_por_dia(intervalos, por_dia)
-        resultado[nome] = por_dia if completo else None
+        novos[chave] = {"tamanho": estado.st_size, "mtime": estado.st_mtime_ns, "intervalos": intervalos}
+        segundos_por_dia(intervalos, por_dia[nome])
+
+    for nome, dias_cam in por_dia.items():
+        falta = pendentes[nome]
+        if not falta:
+            resultado[nome] = dias_cam
+        elif hoje in falta:
+            resultado[nome] = None
+        else:
+            resultado[nome] = DiasLidos(dias_cam, falta)
+    incompletas = sum(1 for nome in por_dia if pendentes[nome])
+    if incompletas:
+        logging.info(f"  [DIGIFORT] Tempo de leitura esgotado: {incompletas} camera(s) com dias ainda sem ler; "
+                     f"a proxima verificacao continua de onde parou.")
     _salvar_cache(cache, novos)
     return resultado
 
@@ -267,6 +315,9 @@ def resumir_camera(por_dia, hoje, agora=None, dias=DIAS_PADRAO, limiar_gravou=LI
     Cobertura do dia (hoje: do tempo ja decorrido): acima de `limiar_gravou` = gravou; acima de `limiar_parcial`
     ate `limiar_gravou` = parcial; ate `limiar_parcial` = nao gravou (nao entra em dias_com_gravacao)."""
     agora = agora or datetime.now()
+    # Dias ainda nao lidos (leitura interrompida pelo limite de tempo): ficam como "sem historico", nunca como
+    # "nao gravou", e nao entram na contagem
+    pendentes = getattr(por_dia, "pendentes", set())
     inicio_hoje = datetime.combine(hoje, datetime.min.time())
     decorrido_hoje = max((agora - inicio_hoje).total_seconds(), 1.0)
     lista = [hoje - timedelta(days=dias - 1 - i) for i in range(dias)]
@@ -274,13 +325,15 @@ def resumir_camera(por_dia, hoje, agora=None, dias=DIAS_PADRAO, limiar_gravou=LI
     def cobertura(d):
         return por_dia.get(d, 0.0) / (decorrido_hoje if d == hoje else 86400.0)
 
-    com_gravacao = [d for d in lista if cobertura(d) > limiar_parcial]
+    com_gravacao = [d for d in lista if d not in pendentes and cobertura(d) > limiar_parcial]
     primeiro_dia = min(com_gravacao) if com_gravacao else None
 
     mapa = []
     for d in lista:
         c = cobertura(d)
-        if c <= limiar_parcial:
+        if d in pendentes:
+            mapa.append(MAPA_SEM_HISTORICO)
+        elif c <= limiar_parcial:
             mapa.append(MAPA_SEM_HISTORICO if primeiro_dia and d < primeiro_dia else MAPA_SEM_GRAVACAO)
         elif c > limiar_gravou:
             mapa.append(MAPA_GRAVOU)
@@ -293,6 +346,7 @@ def resumir_camera(por_dia, hoje, agora=None, dias=DIAS_PADRAO, limiar_gravou=LI
         "status_gravacao": "COM_GRAVACAO" if hoje in com_gravacao else "SEM_GRAVACAO",
         "segundos_hoje": round(por_dia.get(hoje, 0.0)),
         "percentual_hoje": round(min(cobertura(hoje), 1.0) * 100),
+        "dias_pendentes": len([d for d in lista if d in pendentes]),
     }
 
 

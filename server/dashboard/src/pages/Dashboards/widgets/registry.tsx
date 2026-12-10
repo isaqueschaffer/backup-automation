@@ -73,13 +73,24 @@ export type CampoWidget =
   | { chave: string; tipo: "texto"; rotulo: string; max: number }
   | { chave: string; tipo: "telemetria"; rotulo: string };
 
+function ehAuto(def: DefinicaoWidget, config: Record<string, unknown>): boolean {
+  const a = def.alturaAutomatica;
+  return typeof a === "function" ? a(config) : !!a;
+}
+
+// O componente tem a altura medida do conteúdo (e não a guardada no layout)?
+export function alturaAutomaticaDe(w: { tipo: string; config?: Record<string, unknown> }): boolean {
+  const def = definicaoDe(w.tipo);
+  return !!def && ehAuto(def, w.config || {});
+}
+
 // Como o conteúdo de um componente escala e em que tamanho ele aparece em 100%
 export function escalaDe(def: DefinicaoWidget, config: Record<string, unknown>): ConfigEscala {
   const largura = (def.larguraPadrao / COLUNAS_GRADE) * LARGURA_GRADE_BASE_PX;
   const altura = def.alturaPadrao * ALTURA_LINHA_PX;
   const fluida =
     def.tipo === "historico_backups" || (def.tipo === "status_nvr" && config.visual === "agregado");
-  const modo = def.alturaAutomatica ? "auto" : def.larguraCartao ? "ajustar" : fluida ? "fluida" : "caixa";
+  const modo = ehAuto(def, config) ? "auto" : def.larguraCartao ? "ajustar" : fluida ? "fluida" : "caixa";
   return {
     // descontados o respiro da grade e, nos componentes com moldura, o cartão e o cabeçalho
     base: def.cartaoProprio
@@ -118,8 +129,8 @@ export interface DefinicaoWidget {
   semDados?: boolean;
   // Fora da edição aparece sem a moldura de cartão e o cabeçalho
   semMoldura?: boolean;
-  // A altura acompanha o conteúdo (conteúdo vazio = não ocupa espaço)
-  alturaAutomatica?: boolean;
+  // A altura acompanha o conteúdo (conteúdo vazio = não ocupa espaço); a função decide pela config do componente
+  alturaAutomatica?: boolean | ((config: Record<string, unknown>) => boolean);
   // O conteúdo já é um cartão: sem a moldura do dashboard, inclusive na edição (as ações vão dentro dele)
   cartaoProprio?: boolean;
   // Não aparece em "Adicionar componente"
@@ -195,6 +206,8 @@ export const DEFINICOES: Record<string, DefinicaoWidget> = {
     // Os boxes "compacto" (4 × 6) e "linha" (24 × 2) dos modelos prontos são menores que o normal
     larguraMin: 4,
     alturaMin: 2,
+    // "Uma por linha" acompanha o conteúdo: cresce ao expandir os equipamentos e quando a faixa quebra em duas
+    alturaAutomatica: (config) => config.estilo === "linha",
     configPadrao: {},
     campos: [],
     renderizar: (_dados, widget, acoes) => <MaquinaBox widget={widget} acoes={acoes} />,

@@ -206,7 +206,10 @@ def processar_olt(
     if tipo == "digifort":
         fabricante = "unm2000"  # Digifort: mesma rotina de cópia da pasta de backups do UNM2000
 
-    logging.info(f"[OLT] Tipo={tipo} | Fabricante={fabricante}")
+    if tipo == "digifort":
+        logging.info("[DIGIFORT] Copiando o backup mais recente da pasta de origem")
+    else:
+        logging.info(f"[OLT] Tipo={tipo} | Fabricante={fabricante}")
 
     if somente_preparar:
         # Túnel do Mikrotik: nada em disco. VSOL (HTTP) em memória; Huawei por SSH, config em texto; UNM2000/Digifort
