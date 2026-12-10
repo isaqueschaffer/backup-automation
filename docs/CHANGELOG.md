@@ -9,6 +9,17 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-10] — Cadastro da 1.1.93 (Helena) e limpeza dos builders da VM
+
+- **1.1.93**: release feita pela Helena (alvo `66026cc`) e cadastrada pelo Claude a pedido do usuário; ela ainda não tinha o token de publicação. Antes do cadastro:
+  - os `digest` dos quatro arquivos batem com os arquivos baixados;
+  - o `TrilanAgentLinux.tar.gz` é idêntico ao código de `66026cc` (98 arquivos);
+  - os `.exe` usam o mesmo Python 3.14 do nosso build (só a biblioteca `cryptography` está em 51.0.1, contra 50.0.2).
+  Pedido de reinício enviado a 20 máquinas online.
+- **VM**: removidos os 5 builders do Railpack (`buildx_buildkit_railpack-sistema-de-backup-*`) e os volumes de cache deles, o que liberou 7,6 GB de disco (68% -> 55%). Parados, eles usavam só ~55 MB de RAM: o que esgota a memória é o build em si (~2 GB) somado aos outros serviços da VM (~2,9 GB em uso). O primeiro build depois da limpeza sai sem cache, mais lento. Os builders voltam a se acumular a cada deploy, então a limpeza deve ser repetida de tempos em tempos.
+
+---
+
 ### [2026-12-10] — Agente 1.1.93: Defense sem backup recente na pasta gera um novo sozinho
 
 - **Problema**: no "Defense Trilan" (TRILAN SERVER DEFENSE) a pasta `bak\db_backup` amanheceu vazia. O backup automático do Defense das 00:00 foi gravado em `bak\db_backup_tmp`, e às 04:00 a `db_backup` foi esvaziada pelo próprio Defense. O agente só procurava arquivo pronto e deu `SEM_ARQUIVOS`. O disparo do backup (entrada de 09/12) dependia de `disparar_backup` no `config_extra`, que não tem campo no painel e some ao salvar o equipamento por lá.
