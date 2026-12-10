@@ -9,6 +9,15 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-10] — Agente 1.1.93: Defense sem backup recente na pasta gera um novo sozinho
+
+- **Problema**: no "Defense Trilan" (TRILAN SERVER DEFENSE) a pasta `bak\db_backup` amanheceu vazia. O backup automático do Defense das 00:00 foi gravado em `bak\db_backup_tmp`, e às 04:00 a `db_backup` foi esvaziada pelo próprio Defense. O agente só procurava arquivo pronto e deu `SEM_ARQUIVOS`. O disparo do backup (entrada de 09/12) dependia de `disparar_backup` no `config_extra`, que não tem campo no painel e some ao salvar o equipamento por lá.
+- **Correção** (`agent/src/vms/defense.py`, modo 1): usa o arquivo de backup mais recente da `pasta_origem` se ele tiver até 26 h. Se não houver, roda o script do Defense (`db_backup_basic_data_job.bat oseadb`), aceita só arquivo criado depois do pedido, procurando na `pasta_origem` e em `bak\db_backup_tmp`, e copia esse arquivo. Se o script falhar, não existir, passar de 30 min ou não gerar arquivo, o backup fica `ERRO` com o `motivo` enviado ao painel. Com `disparar_backup=true`, gera sempre um novo.
+- **Não muda**: agente do Mikrotik (túnel), que lê a pasta à distância e não consegue rodar o script no servidor do Defense, e o modo 2 (dump do MySQL, sem `pasta_origem`).
+- Testes: `agent/tests/test_defense_backup_nativo.py` (pasta vazia gera, arquivo velho gera um novo, arquivo recente não gera, falha do script e script ausente viram ERRO com motivo, arquivo em `db_backup_tmp` aceito).
+
+---
+
 ### [2026-12-09] — Visão Geral: modelos prontos, abas por cliente, boxes compacto e em linha, bloco de notificações
 
 - Em Personalizar, o botão "Modelos" abre miniaturas esquemáticas de quatro modelos: Padrão; Clientes em abas (boxes compactos, críticos primeiro, uma aba por Cliente); Plantão de backup (notificações abertas no topo, sem backup e uma máquina por linha, críticos primeiro); Uma máquina por linha (por cliente). Aplicar troca os componentes e a arrumação no rascunho (mantém máquinas, ocultas e período); Ctrl+Z desfaz e Descartar cancela.
