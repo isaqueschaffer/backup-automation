@@ -1,0 +1,753 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useParams, useNavigate, useSearchParams } from "react-router-dom";
+import {
+  fetchCustomer, fetchMachine, fetchMachineLogs, fetchEquipamentos, createEquipamento, updateEquipamento,
+  deleteEquipamento, updateMachine, rotateMachineKey, fetchBackups, restartMachineAgent, triggerMachineBackup,
+  triggerEquipamentoBackup, marcarDiscoVazio,
+} from "../../../api/client";
+import { AgentLog, Backup, Machine, EqForm, NVR, NVRTelemetry, TipoEquipamento } from "../../../api/types";
+import { useToast } from "../../../components/Toast";
+import { useConfirm } from "../../../components/ConfirmDialog";
+import { apiErrorMessage } from "../../../utils/errors";
+import { agendaDosCampos, camposDaAgenda, normalizarAgenda } from "../../../utils/agenda";
+import { ChevronDown, ChevronRight, Plus, Server } from "lucide-react";
+import {
+  AGENT_PING_INTERVAL_MS, OVERDUE_FAST_POLL_MS, serverUtcMs,
+  buildEqPayload, emptyEqForm, eqToForm, parseEmails
+} from "./utils";
+import { useCameraImport } from "./hooks/useCameraImport";
+import { enviarPlanilhaVms, mensagemDeErro } from "./planilhaVms";
+import { useRtspTest } from "./hooks/useRtspTest";
+import MachineHeader from "./components/MachineHeader";
+import MachineInfoCards from "./components/MachineInfoCards";
+import HardwareCard from "./components/HardwareCard";
+import EqCard from "./components/EqCard";
+import { EQ_TIPO_ORDEM, eqCor, eqIcone, eqRotulo } from "./components/eqTipos";
+import BackupHistory from "./components/BackupHistory";
+import CamerasSection from "./components/CamerasSection";
+import AgentLogs, { FiltrosLogsState } from "./components/AgentLogs";
+import EquipamentoFormModal from "./components/EquipamentoFormModal";
+import EditMachineModal, { EditMachineForm } from "./components/EditMachineModal";
+import RotatedKeyModal from "./components/RotatedKeyModal";
+import RecordingModal from "./components/RecordingModal";
+import NVRCamerasGalleryModal from "./components/NVRCamerasGalleryModal";
+import NVRTelemetryModal from "./components/NVRTelemetryModal";
+import OltStatusModal from "./components/OltStatusModal";
+import ConexaoTesteModal from "./components/ConexaoTesteModal";
+import AlarmesModal from "./components/AlarmesModal";
+import AntenasModal from "./components/AntenasModal";
+import HikCentralModal from "./components/HikCentralModal";
+import PabxModal from "./components/PabxModal";
+import HistoricoAba from "./historico/HistoricoAba";
+import ImportCamerasModal from "./components/ImportCamerasModal";
+import { usePodeTestar, useSomenteLeitura } from "../../../contexts/AuthContext";
+
+// Teto do "Ver mais" dos Eventos do Agente (mesmo limite do GET /machines/{id}/logs)
+const LIMITE_MAX_LOGS = 1000;
+
+export default function MachineDetail() {
+  const somenteLeitura = useSomenteLeitura();
+  const podeTestar = usePodeTestar();
+  const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
+  // Aba na URL (?aba=historico): dá para recarregar a página ou mandar o link direto para o histórico
+  const [busca, setBusca] = useSearchParams();
+  const abaHistorico = busca.get("aba") === "historico";
+  const { toast } = useToast();
+  const confirmar = useConfirm();
+
+  const [machine, setMachine] = useState<Machine | null>(null);
+  const [equipamentos, setEquipamentos] = useState<NVR[]>([]);
+  const [backups, setBackups] = useState<Backup[]>([]);
+  const [logs, setLogs] = useState<AgentLog[]>([]);
+  const [loading, setLoading] = useState(true);
+  // Equipamentos e seus grupos abertos por padrão e logo abaixo do cabeçalho: é o que se vem ver na máquina
+  // (antes ficavam recolhidos abaixo dos IDs técnicos). Guarda os grupos que o usuário fechou.
+  const [gruposFechados, setGruposFechados] = useState<Set<string>>(new Set());
+  const [equipamentosAberto, setEquipamentosAberto] = useState(true);
+
+  // Filtros de logs com refs espelho para o polling contínuo
+  const [filtrosLogs, setFiltrosLogs] = useState<FiltrosLogsState>({
+    mostrarPings: false,
+    mostrarDetalhe: true,
+    nivel: "todos",
+    busca: "",
+    equipamentoLog: "",
+  });
+  const filtrosLogsRef = useRef<FiltrosLogsState>({
+    mostrarPings: false,
+    mostrarDetalhe: true,
+    nivel: "todos",
+    busca: "",
+    equipamentoLog: "",
+  });
+
+  const [limiteLogs, setLimiteLogs] = useState(100);
+  const limiteLogsRef = useRef(100);
+
+  const [showEqModal, setShowEqModal] = useState(false);
+  const [showEditModal, setShowEditModal] = useState(false);
+  const [showRecordingModal, setShowRecordingModal] = useState<string | null>(null); // id do equipamento
+  const [showNVRCamerasModal, setShowNVRCamerasModal] = useState<{ show: boolean, nvrId: string, nvrName: string, eqTipo: TipoEquipamento }>({ show: false, nvrId: "", nvrName: "", eqTipo: "NVR" });
+  const [showTelemetryModal, setShowTelemetryModal] = useState<{ show: boolean, nvrId: string, nvrName: string, telemetry: NVRTelemetry | null | undefined }>({ show: false, nvrId: "", nvrName: "", telemetry: null });
+  const [showOltModal, setShowOltModal] = useState<{ nvrId: string, nvrName: string } | null>(null);
+  const [showAlarmesModal, setShowAlarmesModal] = useState<{ nvrId: string, nvrName: string } | null>(null);
+  const [showAntenasModal, setShowAntenasModal] = useState<string | null>(null); // id do equipamento ANTENA
+  const [showHikCentralModal, setShowHikCentralModal] = useState<{ nvrId: string, nvrName: string } | null>(null);
+  const [showPabxModal, setShowPabxModal] = useState<{ nvrId: string, nvrName: string } | null>(null);
+  const [rotatedKey, setRotatedKey] = useState<string | null>(null);
+  const [eqForm, setEqForm] = useState<EqForm>(emptyEqForm());
+  // "Testar conexão" aberto (depois de salvar o equipamento ou pelo botão do card)
+  // `formDigitado`: o que foi digitado no cadastro, para "Corrigir cadastro" reabrir como estava (só em memória)
+  const [testeConexao, setTesteConexao] = useState<{ eqId: string; eqNome: string; eqTipo: string; origem: "salvar" | "card"; formDigitado?: EqForm } | null>(null);
+  const [editingEqId, setEditingEqId] = useState<string | null>(null);
+  const [editForm, setEditForm] = useState<EditMachineForm>({
+    name: "", agenda: normalizarAgenda({ hora: 2, minuto: 0 }), email_to: "", zip_password: "", agente_tipo: "WINDOWS",
+  });
+  const [saving, setSaving] = useState(false);
+  // E-mails efetivos quando vêm do cliente (null = ainda não carregados ou máquina sem cliente)
+  const [customerEmails, setCustomerEmails] = useState<string[] | null>(null);
+  // Diferença entre relógio do servidor e do navegador, para a contagem do próximo ping andar a cada segundo
+  const [serverSkewMs, setServerSkewMs] = useState(0);
+
+  // Id atualmente exibido: respostas de requisições de outro id (ou após desmontar) são descartadas
+  const activeIdRef = useRef<string | undefined>(undefined);
+
+  const load = useCallback(async (silent = false) => {
+    if (!id) return;
+    const reqId = id;
+    const isCurrent = () => activeIdRef.current === reqId;
+    if (!silent) setLoading(true);
+    try {
+      const f = filtrosLogsRef.current;
+      const apiNivel =
+        f.nivel === "erro"
+          ? "ERROR"
+          : f.nivel === "aviso"
+          ? "WARNING,ERROR"
+          : undefined;
+
+      const [m, eqs, b, lg] = await Promise.all([
+        fetchMachine(reqId),
+        fetchEquipamentos(reqId),
+        fetchBackups({ machine_id: reqId, size: 10 }),
+        fetchMachineLogs(reqId, {
+          incluirPings: f.mostrarPings,
+          incluirDetalhe: f.mostrarDetalhe,
+          nivel: apiNivel,
+          q: f.busca || undefined,
+          equipamento: f.equipamentoLog || undefined,
+          limit: limiteLogsRef.current,
+        }),
+      ]);
+      if (!isCurrent()) return;
+      setMachine(m); setEquipamentos(eqs); setBackups(b.items); setLogs(lg);
+      if (m.current_server_time) setServerSkewMs(new Date(m.current_server_time).getTime() - Date.now());
+    } catch (e) {
+      // Polling (silent) falha em silêncio; carga explícita avisa o usuário
+      if (!silent && isCurrent()) {
+        console.error(e);
+        toast("Erro ao carregar dados da máquina.", "error");
+      }
+    } finally {
+      if (!silent && isCurrent()) setLoading(false);
+    }
+  }, [id, toast]);
+
+  // O ref é atualizado antes do load: o updater do setState pode rodar só no próximo render
+  const handleFiltrosLogsChange = useCallback((novos: Partial<FiltrosLogsState>) => {
+    const prox = { ...filtrosLogsRef.current, ...novos };
+    filtrosLogsRef.current = prox;
+    setFiltrosLogs(prox);
+    load(true);
+  }, [load]);
+
+  const handleVerMaisLogs = useCallback(() => {
+    const prox = Math.min(limiteLogsRef.current + 200, LIMITE_MAX_LOGS);
+    limiteLogsRef.current = prox;
+    setLimiteLogs(prox);
+    load(true);
+  }, [load]);
+
+  useEffect(() => {
+    activeIdRef.current = id;
+    load();
+    return () => { activeIdRef.current = undefined; };
+  }, [id, load]);
+
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t1 = setInterval(() => setNow(Date.now()), 1000);
+    const t2 = setInterval(() => { if (id) load(true); }, 10000);
+    return () => { clearInterval(t1); clearInterval(t2); };
+  }, [id, load]);
+
+  // Busca os e-mails do cliente só quando muda o vínculo (não a cada polling)
+  const emailCustomerId = machine?.email_from_customer ? machine.customer_id ?? null : null;
+  useEffect(() => {
+    setCustomerEmails(null);
+    if (!emailCustomerId) return;
+    let cancelled = false;
+    fetchCustomer(emailCustomerId)
+      .then(c => { if (!cancelled) setCustomerEmails(c.email_to || []); })
+      .catch(() => { /* mantém null: o card mostra os e-mails da máquina */ });
+    return () => { cancelled = true; };
+  }, [emailCustomerId]);
+
+  const nextPingMs = machine?.last_seen && machine.active && machine.is_online
+    ? serverUtcMs(machine.last_seen) + AGENT_PING_INTERVAL_MS
+    : null;
+  const overdueMs = nextPingMs === null ? -1 : now + serverSkewMs - nextPingMs;
+  const fastPoll = overdueMs >= 0 && overdueMs < OVERDUE_FAST_POLL_MS;
+  useEffect(() => {
+    if (!fastPoll || !id) return;
+    let cancelled = false;
+    const t = setInterval(async () => {
+      try {
+        const c = await fetchMachine(id);
+        if (cancelled) return;
+        setMachine(c);
+        if (c.current_server_time) setServerSkewMs(new Date(c.current_server_time).getTime() - Date.now());
+      } catch { /* próxima tentativa em 1s */ }
+    }, 1000);
+    return () => { cancelled = true; clearInterval(t); };
+  }, [fastPoll, id]);
+
+  const cameras = equipamentos.filter(e => e.tipo === "CAMERA");
+  const otherEquipamentos = equipamentos.filter(e => e.tipo !== "CAMERA");
+
+  const nomesEquipamentos = useMemo(() => {
+    const nomes = new Set<string>();
+    for (const eq of equipamentos) {
+      if (eq.name && eq.name.trim()) nomes.add(eq.name.trim());
+    }
+    return Array.from(nomes).sort((a, b) => a.localeCompare(b, "pt-BR", { sensitivity: "base" }));
+  }, [equipamentos]);
+
+  const podeVerMaisLogs = logs.length >= limiteLogs && limiteLogs < LIMITE_MAX_LOGS;
+
+  const gruposEquipamentos = (() => {
+    const porTipo = new Map<string, NVR[]>();
+    for (const eq of otherEquipamentos) {
+      const lista = porTipo.get(eq.tipo) ?? [];
+      lista.push(eq);
+      porTipo.set(eq.tipo, lista);
+    }
+    const posicao = (t: string) => { const i = EQ_TIPO_ORDEM.indexOf(t); return i === -1 ? EQ_TIPO_ORDEM.length : i; };
+    return [...porTipo.entries()]
+      .sort((a, b) => posicao(a[0]) - posicao(b[0]) || a[0].localeCompare(b[0]))
+      .map(([tipo, itens]) => ({ tipo, itens: [...itens].sort((a, b) => a.name.localeCompare(b.name, "pt-BR", { numeric: true })) }));
+  })();
+
+  const alternarGrupo = (tipo: string) => setGruposFechados(prev => {
+    const prox = new Set(prev);
+    if (prox.has(tipo)) prox.delete(tipo); else prox.add(tipo);
+    return prox;
+  });
+
+  const {
+    fileInputRef, importFile, deleteAll,
+    modalImport, mudarOpcaoNome, cancelarImportacao, confirmarImportacao,
+  } = useCameraImport({
+    machineId: id, cameras, setBusy: setLoading, reload: load, toast,
+  });
+  const { isTesting, testResults, hasImages, testAll, downloadImages } = useRtspTest({
+    machineId: id, equipamentos, machineName: machine?.name, toast,
+  });
+
+  const openEqModal = (form: EqForm, eqId: string | null) => {
+    setEditingEqId(eqId);
+    setEqForm(form);
+    setShowEqModal(true);
+  };
+
+  const handleSaveEquipamento = async () => {
+    const { error, payload } = buildEqPayload(eqForm, editingEqId, machine?.agente_tipo);
+    if (error || !payload) { toast(error || "Dados inválidos.", "error"); return; }
+
+    setSaving(true);
+    let salvo: NVR | undefined;
+    try {
+      if (editingEqId) {
+        salvo = await updateEquipamento(id!, editingEqId, { ...payload });
+        toast("Equipamento atualizado!", "success");
+      } else {
+        salvo = await createEquipamento(id!, { ...payload });
+        toast("Equipamento adicionado!", "success");
+      }
+      let planilhaPendente = eqForm.planilhaNova;
+      // Digifort: a planilha lida no formulário vai para a Galeria do equipamento já salvo
+      if (eqForm.tipo === "DIGIFORT" && eqForm.planilhaNova) {
+        const nvrId = editingEqId || salvo?.id;
+        try {
+          if (!nvrId) throw new Error("equipamento sem id");
+          await enviarPlanilhaVms(id!, nvrId, eqForm.planilhaNova);
+          planilhaPendente = null;
+          toast(`Planilha importada: ${eqForm.planilhaNova.cams.length} câmera(s).`, "success");
+        } catch (err) {
+          toast(`Equipamento salvo, mas a planilha não foi importada (${mensagemDeErro(err, "erro ao importar")}). Importe pela Galeria.`, "error");
+        }
+      }
+      setShowEqModal(false);
+      setEqForm(emptyEqForm());
+      setEditingEqId(null);
+      load(true);
+      // Logo depois de salvar, o agente confere IP e login (feedback do cadastro)
+      const eqSalvoId = editingEqId || salvo?.id;
+      if (eqSalvoId) {
+        setTesteConexao({
+          eqId: eqSalvoId, eqNome: eqForm.name, eqTipo: eqForm.tipo, origem: "salvar",
+          formDigitado: { ...eqForm, planilhaNova: planilhaPendente },
+        });
+      }
+    } catch { toast("Erro ao salvar equipamento.", "error"); }
+    finally { setSaving(false); }
+  };
+
+  const handleToggleEquipamento = async (eq: NVR) => {
+    try {
+      const isCurrentlyActive = eq.active !== false; // true if true or undefined
+      await updateEquipamento(id!, eq.id, { active: !isCurrentlyActive });
+      toast(isCurrentlyActive ? "Equipamento pausado." : "Equipamento retomado.", "success");
+      load(true);
+    } catch { toast("Erro ao alterar estado.", "error"); }
+  };
+
+  const handleDeleteEquipamento = async (eqId: string, name: string) => {
+    if (!(await confirmar({
+      title: "Remover equipamento",
+      message: `Remover equipamento "${name}"?`,
+      confirmLabel: "Remover",
+      variant: "danger",
+    }))) return;
+    try {
+      await deleteEquipamento(id!, eqId);
+      toast("Equipamento removido.", "success");
+      load(true);
+    } catch { toast("Erro ao remover equipamento.", "error"); }
+  };
+
+  const handleMarcarDiscoVazio = async (eqId: string, posicao: string) => {
+    if (!(await confirmar({
+      title: "Marcar posição como vazia",
+      message: `O HD da posição "${posicao}" foi retirado de propósito? Ela deixa de contar como problema.`,
+      confirmLabel: "Marcar como vazia",
+      variant: "warning",
+    }))) return;
+    try {
+      const eq = await marcarDiscoVazio(id!, eqId, posicao);
+      setShowTelemetryModal((atual) => (atual.nvrId === eqId ? { ...atual, telemetry: eq.last_telemetry_status } : atual));
+      toast("Posição marcada como vazia.", "success");
+      load(true);
+    } catch (e) { toast(apiErrorMessage(e, "Erro ao marcar a posição."), "error"); }
+  };
+
+  const openEditMachine = () => {
+    if (!machine) return;
+    setEditForm({
+      name: machine.name,
+      agenda: agendaDosCampos(machine),
+      email_to: ((machine.email_from_customer && customerEmails) || machine.email_to || []).join(", "),
+      zip_password: "",
+      agente_tipo: machine.agente_tipo || "WINDOWS",
+    });
+    setShowEditModal(true);
+  };
+
+  const handleEditSave = async () => {
+    setSaving(true);
+    try {
+      // Só os campos editáveis. Cliente e posição na fila mudam na tela do Cliente;
+      // com cliente, o horário vem dele e não é enviado.
+      // Idem para os e-mails: com cliente, vêm dele e não são enviados.
+      const payload: Record<string, unknown> = {
+        name: editForm.name,
+        zip_password: editForm.zip_password || undefined,
+        agente_tipo: editForm.agente_tipo,
+      };
+      if (!machine?.email_from_customer) payload.email_to = parseEmails(editForm.email_to);
+      if (!machine?.schedule_from_customer) Object.assign(payload, camposDaAgenda(editForm.agenda));
+      await updateMachine(id!, payload);
+      toast("Máquina atualizada!", "success");
+      setShowEditModal(false);
+      load(true);
+    } catch (e) { toast(apiErrorMessage(e, "Erro ao salvar a máquina."), "error"); }
+    finally { setSaving(false); }
+  };
+
+  const handleRotateKey = async () => {
+    if (!(await confirmar({
+      title: "Gerar nova chave do agente",
+      message: "A chave atual deixa de valer na hora: o agente desta máquina para de se comunicar até a nova chave ser colocada no agent.conf. Continuar?",
+      confirmLabel: "Gerar nova chave",
+      variant: "danger",
+    }))) return;
+    try {
+      const data = await rotateMachineKey(id!);
+      setRotatedKey(data.api_key || null);
+      load(true);
+    } catch { toast("Erro ao gerar a nova chave do agente.", "error"); }
+  };
+
+  const handleRestartAgent = async () => {
+    if (!(await confirmar({
+      title: "Reiniciar agente",
+      message: "Solicitar reinício do agente? Ele reinicia no próximo contato com o servidor (em poucos segundos, se estiver online).",
+      confirmLabel: "Reiniciar",
+      variant: "warning",
+    }))) return;
+    try {
+      await restartMachineAgent(id!);
+      toast("Reinício pedido! O agente reinicia no próximo contato com o servidor.", "success");
+    } catch { toast("Erro ao solicitar reinício.", "error"); }
+  };
+
+  const handleTriggerBackup = async () => {
+    if (!(await confirmar({
+      title: "Executar backup agora",
+      message: "Fazer o backup desta máquina agora? Ele começa no próximo contato do agente com o servidor (em poucos segundos, se estiver online).",
+      confirmLabel: "Iniciar backup",
+      variant: "info",
+    }))) return;
+    try {
+      await triggerMachineBackup(id!);
+      toast("Backup pedido! Começa no próximo contato do agente com o servidor.", "success");
+    } catch { toast("Erro ao solicitar backup.", "error"); }
+  };
+
+  const handleBackupEquipamento = async (eq: NVR) => {
+    if (!(await confirmar({
+      title: "Backup só deste equipamento",
+      message: `Fazer agora o backup só de "${eq.name}", fora da agenda dele? Começa no próximo contato do agente com o servidor. (Agentes anteriores à 1.1.75 fazem a máquina inteira.)`,
+      confirmLabel: "Iniciar backup",
+      variant: "info",
+    }))) return;
+    try {
+      await triggerEquipamentoBackup(id!, eq.id);
+      toast(`Backup de ${eq.name} pedido! Começa no próximo contato do agente com o servidor.`, "success");
+    } catch (e) { toast(apiErrorMessage(e, "Erro ao solicitar o backup do equipamento."), "error"); }
+  };
+
+  // is_online calculado no servidor — elimina bugs de fuso horário no navegador
+  const isAgentOnline = !!(machine && machine.active && machine.is_online);
+
+  const copyText = (t: string) => {
+    navigator.clipboard.writeText(t).then(
+      () => toast("Copiado!", "success"),
+      () => toast("Não foi possível copiar.", "error"),
+    );
+  };
+
+  if (loading) return <div className="loading-state"><div className="spinner" /></div>;
+  if (!machine) return <div className="empty-state">Máquina não encontrada.</div>;
+
+  let nextPingStr = "—";
+  if (nextPingMs !== null) {
+    if (overdueMs >= 0) {
+      nextPingStr = "aguardando…";
+    } else {
+      const secs = Math.ceil(-overdueMs / 1000);
+      nextPingStr = `${String(Math.floor(secs / 60)).padStart(2, "0")}:${String(secs % 60).padStart(2, "0")}`;
+    }
+  }
+
+  return (
+    <>
+      <MachineHeader
+        machine={machine} isAgentOnline={isAgentOnline} nextPingStr={nextPingStr}
+        onBack={() => navigate(machine.customer_id ? `/clientes/${machine.customer_id}` : "/maquinas")} onEdit={openEditMachine} onRotateKey={handleRotateKey}
+        onTriggerBackup={handleTriggerBackup} onRestartAgent={handleRestartAgent}
+      />
+
+      <div className="segmentado" role="tablist" aria-label="Visão da máquina" style={{ marginBottom: 16 }}>
+        <button type="button" role="tab" aria-selected={!abaHistorico} className={abaHistorico ? "" : "ativo"}
+          onClick={() => setBusca({}, { replace: true })}>Agora</button>
+        <button type="button" role="tab" aria-selected={abaHistorico} className={abaHistorico ? "ativo" : ""}
+          onClick={() => setBusca({ aba: "historico" }, { replace: true })}>Histórico</button>
+      </div>
+
+      {abaHistorico ? <HistoricoAba key={id} machineId={id!} /> : (<>
+      {/* ── Configuração, status do agente e saúde do servidor (primeiro, a pedido do usuário) ── */}
+      <MachineInfoCards machine={machine} customerEmails={customerEmails} isAgentOnline={isAgentOnline} nextPingStr={nextPingStr} onCopy={copyText} nowMs={now + serverSkewMs} />
+      <HardwareCard machine={machine} />
+
+      {/* ── Equipamentos ── */}
+      <div style={{ marginBottom: 24 }}>
+        <div className={`flex items-center justify-between ${equipamentosAberto ? "mb-3" : ""}`}>
+          <button
+            type="button"
+            aria-expanded={equipamentosAberto}
+            onClick={() => setEquipamentosAberto((v) => !v)}
+            className="section-title mb-0"
+            style={{ background: "none", border: "none", padding: 0, margin: 0, cursor: "pointer", color: "inherit", font: "inherit", textAlign: "left" }}
+          >
+            {equipamentosAberto ? (
+              <ChevronDown size={15} style={{ flexShrink: 0, color: "var(--text-muted)" }} />
+            ) : (
+              <ChevronRight size={15} style={{ flexShrink: 0, color: "var(--text-muted)" }} />
+            )}
+            <Server size={15} /> Equipamentos
+            <span style={{ marginLeft: 8, fontSize: 12, fontWeight: 600, padding: "2px 8px", borderRadius: 999, background: "rgba(255,255,255,0.06)", color: "var(--text-muted)" }}>
+              {otherEquipamentos.length}
+            </span>
+          </button>
+          {!somenteLeitura && (
+            <button className="btn btn-secondary" onClick={() => openEqModal(emptyEqForm(), null)}>
+              <Plus size={14} /> Adicionar
+            </button>
+          )}
+        </div>
+
+        {!equipamentosAberto ? null : otherEquipamentos.length === 0 ? (
+          <div className="empty-state" style={{ padding: "32px" }}>
+            <div className="empty-icon">🖥️</div>
+            <div>Nenhum equipamento cadastrado.</div>
+          </div>
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+            {gruposEquipamentos.map(g => {
+              const aberto = !gruposFechados.has(g.tipo);
+              return (
+                <div key={g.tipo}>
+                  <button
+                    type="button"
+                    onClick={() => alternarGrupo(g.tipo)}
+                    aria-expanded={aberto}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 8,
+                      marginBottom: aberto ? 8 : 0,
+                      color: eqCor(g.tipo),
+                      fontSize: 12,
+                      fontWeight: 700,
+                      letterSpacing: "0.04em",
+                      textTransform: "uppercase",
+                      background: "none",
+                      border: "none",
+                      padding: "4px 0",
+                      cursor: "pointer",
+                      width: "100%",
+                      textAlign: "left",
+                    }}
+                  >
+                    {aberto ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                    {eqIcone(g.tipo, 14)} {eqRotulo(g.tipo)}
+                    <span style={{ fontSize: 11, fontWeight: 600, padding: "1px 7px", borderRadius: 999, background: "rgba(255,255,255,0.06)", color: "var(--text-muted)" }}>{g.itens.length}</span>
+                  </button>
+                  {aberto && (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                      {g.itens.map(eq => (
+                        <EqCard key={eq.id} eq={eq}
+                          agendaMaquina={machine ? agendaDosCampos(machine) : undefined}
+                          onBackupAgora={() => handleBackupEquipamento(eq)}
+                          somenteLeitura={somenteLeitura}
+                          podeTestar={podeTestar}
+                          onDelete={() => handleDeleteEquipamento(eq.id, eq.name)}
+                          onViewRecording={() => setShowRecordingModal(eq.id)}
+                          onViewCameras={() => setShowNVRCamerasModal({ show: true, nvrId: eq.id, nvrName: eq.name, eqTipo: eq.tipo })}
+                          onViewTelemetry={() => setShowTelemetryModal({ show: true, nvrId: eq.id, nvrName: eq.name, telemetry: eq.last_telemetry_status })}
+                          onViewOlt={() => setShowOltModal({ nvrId: eq.id, nvrName: eq.name })}
+                          onTestConexao={() => setTesteConexao({ eqId: eq.id, eqNome: eq.name, eqTipo: eq.tipo, origem: "card" })}
+                          onViewAlarmes={() => setShowAlarmesModal({ nvrId: eq.id, nvrName: eq.name })}
+                          onViewAntenas={() => setShowAntenasModal(eq.id)}
+                          onViewHikCentral={() => setShowHikCentralModal({ nvrId: eq.id, nvrName: eq.name })}
+                          onViewPabx={() => setShowPabxModal({ nvrId: eq.id, nvrName: eq.name })}
+                          onEdit={() => openEqModal(eqToForm(eq), eq.id)}
+                          onToggleActive={() => handleToggleEquipamento(eq)}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* ── Histórico de Backups ── */}
+      <BackupHistory backups={backups} />
+
+      {/* ── Câmeras (Teste RTSP) ── */}
+      <CamerasSection
+        cameras={cameras}
+        testResults={testResults}
+        isTesting={isTesting}
+        loading={loading}
+        hasImages={hasImages}
+        fileInputRef={fileInputRef}
+        onImportFile={importFile}
+        onImportClick={() => fileInputRef.current?.click()}
+        onDeleteAll={deleteAll}
+        onAdd={() => openEqModal(emptyEqForm({ tipo: "CAMERA", username: "admin", password: "navarro@123", modelo: "Hikvision" }), null)}
+        onEdit={cam => openEqModal(emptyEqForm({
+          tipo: "CAMERA", name: cam.name, ip: cam.ip, username: cam.username, password: "",
+          modelo: cam.config_extra?.modelo || "Hikvision",
+        }), cam.id)}
+        onRemove={cam => handleDeleteEquipamento(cam.id, cam.name)}
+        onDownloadImages={downloadImages}
+        onTestAll={testAll}
+      />
+
+      {/* ── Histórico de Eventos do Agente ── */}
+      <AgentLogs
+        logs={logs}
+        filtros={filtrosLogs}
+        onFiltrosChange={handleFiltrosLogsChange}
+        nomesEquipamentos={nomesEquipamentos}
+        podeVerMais={podeVerMaisLogs}
+        onVerMais={handleVerMaisLogs}
+        lastSeen={machine?.last_seen ?? null}
+        online={machine?.is_online}
+      />
+      </>)}
+
+      {/* ── Modal: Adicionar/Editar Equipamento ── */}
+      {showEqModal && (
+        <EquipamentoFormModal
+          machineId={id!} agenteTipo={machine?.agente_tipo} eqForm={eqForm} setEqForm={setEqForm} editingEqId={editingEqId}
+          saving={saving} onSave={handleSaveEquipamento} onClose={() => setShowEqModal(false)}
+          onErro={mensagem => toast(mensagem, "error")}
+        />
+      )}
+
+      {/* ── Modal: Editar Máquina ── */}
+      {showEditModal && (
+        <EditMachineModal
+          form={editForm} setForm={setEditForm}
+          agenteTipoAtual={machine.agente_tipo || "WINDOWS"}
+          customerName={machine.schedule_from_customer ? (machine.customer_name || "vinculado") : null}
+          emailCustomerName={machine.email_from_customer ? (machine.customer_name || "vinculado") : null}
+          saving={saving} onSave={handleEditSave} onClose={() => setShowEditModal(false)}
+        />
+      )}
+
+      {/* ── Modal: nova chave do agente ── */}
+      {rotatedKey && (
+        <RotatedKeyModal apiKey={rotatedKey} onCopy={copyText} onClose={() => setRotatedKey(null)} />
+      )}
+
+      {/* ── Modal: Status de Gravação ── */}
+      {showRecordingModal && equipamentos.find(e => e.id === showRecordingModal) && (
+        <RecordingModal
+          key={showRecordingModal}
+          machineId={id!}
+          eq={equipamentos.find(e => e.id === showRecordingModal)!}
+          lastBackupAt={machine.last_backup_at}
+          podeLer={podeTestar}
+          onDados={() => load(true)}
+          onClose={() => setShowRecordingModal(null)}
+        />
+      )}
+
+      {/* ── NVR Cameras Gallery Modal ── */}
+      {showNVRCamerasModal.show && (
+        <NVRCamerasGalleryModal
+          machineId={id!}
+          nvrId={showNVRCamerasModal.nvrId}
+          nvrName={showNVRCamerasModal.nvrName}
+          eqTipo={showNVRCamerasModal.eqTipo}
+          onDados={() => load(true)}
+          onClose={() => setShowNVRCamerasModal({ show: false, nvrId: "", nvrName: "", eqTipo: "NVR" })}
+        />
+      )}
+
+      {testeConexao && (
+        <ConexaoTesteModal
+          key={testeConexao.eqId}
+          machineId={id!}
+          eqId={testeConexao.eqId}
+          eqNome={testeConexao.eqNome}
+          eqTipo={testeConexao.eqTipo}
+          origem={testeConexao.origem}
+          onConcluido={() => load(true)}
+          onVerOnus={() => {
+            setShowOltModal({ nvrId: testeConexao.eqId, nvrName: testeConexao.eqNome });
+            setTesteConexao(null);
+          }}
+          onCorrigir={somenteLeitura ? undefined : () => {
+            const salvo = equipamentos.find(e => e.id === testeConexao.eqId);
+            const form = testeConexao.formDigitado ?? (salvo ? eqToForm(salvo) : undefined);
+            if (!form) return;
+            setTesteConexao(null);
+            openEqModal(form, testeConexao.eqId);
+          }}
+          onClose={() => setTesteConexao(null)}
+        />
+      )}
+
+      {showOltModal && (
+        <OltStatusModal
+          machineId={id!}
+          nvrId={showOltModal.nvrId}
+          nvrName={showOltModal.nvrName}
+          onClose={() => setShowOltModal(null)}
+        />
+      )}
+
+      {showAntenasModal && equipamentos.find(e => e.id === showAntenasModal) && (
+        <AntenasModal
+          machineId={id!}
+          eq={equipamentos.find(e => e.id === showAntenasModal)!}
+          onAlterado={() => load(true)}
+          onClose={() => setShowAntenasModal(null)}
+        />
+      )}
+
+      {showHikCentralModal && (
+        <HikCentralModal
+          machineId={id!}
+          nvrId={showHikCentralModal.nvrId}
+          nvrName={showHikCentralModal.nvrName}
+          onClose={() => setShowHikCentralModal(null)}
+        />
+      )}
+
+      {showPabxModal && (
+        <PabxModal
+          machineId={id!}
+          nvrId={showPabxModal.nvrId}
+          nvrName={showPabxModal.nvrName}
+          onAlterado={() => load(true)}
+          onClose={() => setShowPabxModal(null)}
+        />
+      )}
+
+      {showAlarmesModal && (
+        <AlarmesModal
+          machineId={id!}
+          nvrId={showAlarmesModal.nvrId}
+          nvrName={showAlarmesModal.nvrName}
+          onClose={() => setShowAlarmesModal(null)}
+        />
+      )}
+
+      {/* ── NVR Telemetry Modal ── */}
+      {showTelemetryModal.show && (
+        <NVRTelemetryModal
+          nvrName={showTelemetryModal.nvrName}
+          telemetry={showTelemetryModal.telemetry}
+          onClose={() => setShowTelemetryModal({ show: false, nvrId: "", nvrName: "", telemetry: null })}
+          onMarcarVazio={somenteLeitura ? undefined : (posicao) => handleMarcarDiscoVazio(showTelemetryModal.nvrId, posicao)}
+        />
+      )}
+
+      {/* ── Modal: Importar Câmeras da Planilha (Teste RTSP) ── */}
+      {modalImport && (
+        <ImportCamerasModal
+          fileName={modalImport.fileName}
+          cameras={modalImport.cameras}
+          totalLinhas={modalImport.rows.length}
+          temOpcaoNomeDescricao={modalImport.temOpcaoNomeDescricao}
+          opcaoNome={modalImport.opcaoNome}
+          onMudarOpcaoNome={mudarOpcaoNome}
+          exemploNome={modalImport.exemploNome}
+          exemploDescricao={modalImport.exemploDescricao}
+          onConfirmar={confirmarImportacao}
+          onClose={cancelarImportacao}
+        />
+      )}
+    </>
+  );
+}

@@ -1,0 +1,152 @@
+# CI (DOC-02, auditoria de 25/11/2026): testes do agente e da API, checagem de tipos + build do painel e as
+# verificações da auditoria de merge do CLAUDE.md. Roda em push e PR. Desde 09/12/2026 os 4 jobs são obrigatórios
+# para um PR entrar em `producao` (ruleset producao-pr-com-ci) e, num push em `producao` (ou execução manual nele),
+# o job "Deploy no Dokploy" roda depois dos 4 verdes. Não renomear os jobs sem atualizar o ruleset (os nomes são os
+# checks exigidos). O deploy fica aqui (e não num workflow_run) porque assim vale o arquivo do próprio `producao`,
+# protegido pelo ruleset, e não o do ramo padrão do repositório.
+name: CI
+
+on:
+  push:
+    branches: [isaque, producao, integracao-equipamentos, helena]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # Em `producao` nunca cancela: cancelar no meio deixaria o deploy pela metade
+  cancel-in-progress: ${{ github.ref != 'refs/heads/producao' }}
+
+permissions:
+  contents: read
+
+jobs:
+  regras:
+    name: Regras da auditoria de merge
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Verificar linhas adicionadas
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE="${{ github.event.pull_request.base.sha }}"
+          else
+            BASE="${{ github.event.before }}"
+          fi
+          # Ramo novo (before = 000...) ou execução manual: compara só com o commit anterior
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BASE" 2>/dev/null; then
+            BASE="HEAD~1"
+          fi
+          python tools/verificar_regras.py "$BASE" HEAD
+
+  api:
+    name: API (pytest)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server/api
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"   # a mesma da produção (Railpack)
+          cache: pip
+          cache-dependency-path: server/api/requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest tests -q -p no:cacheprovider -rs
+
+  agente:
+    name: Agente (unittest, Windows)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"   # a mesma do build.ps1
+          cache: pip
+          cache-dependency-path: agent/requirements.txt
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -s tests
+
+  painel:
+    name: Painel (tipos + build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server/dashboard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: server/dashboard/package-lock.json
+      - run: npm ci
+      - run: npm run build   # tsc --noEmit && vite build
+
+  # Deploy da producao (desde 09/12/2026): Backend e depois Frontend pela API do Dokploy, um de cada vez (dois builds
+  # juntos ja travaram a VM), esperando cada um. Segredo DOKPLOY_API_KEY no ambiente `producao` do repositorio (so o
+  # ramo producao o enxerga); variaveis DOKPLOY_BACKEND_ID e DOKPLOY_FRONTEND_ID (applicationId de cada um).
+  deploy:
+    name: Deploy no Dokploy
+    needs: [regras, api, agente, painel]
+    if: github.ref == 'refs/heads/producao' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment: producao
+    timeout-minutes: 75
+    concurrency:
+      group: deploy-producao
+      cancel-in-progress: false
+    steps:
+      - name: Backend e Frontend, um de cada vez
+        shell: bash
+        env:
+          CHAVE: ${{ secrets.DOKPLOY_API_KEY }}
+          BACKEND: ${{ vars.DOKPLOY_BACKEND_ID }}
+          FRONTEND: ${{ vars.DOKPLOY_FRONTEND_ID }}
+          APENAS: Ambos
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          API=https://dokploy.suportetrilan.com.br/api
+          [ -n "$CHAVE" ] && [ -n "$BACKEND" ] && [ -n "$FRONTEND" ] || { echo "::error::Faltam DOKPLOY_API_KEY ou os ids dos Applications"; exit 1; }
+          ultimo() {  # "createdAt status" do ultimo deploy; tenta de novo com o painel ocupado pelo build
+            for t in 1 2 3 4 5 6; do
+              if r=$(curl -fsS -m 60 -H "x-api-key: $CHAVE" "$API/application.one?applicationId=$1"); then
+                echo "$r" | jq -r '[.deployments[]?] | sort_by(.createdAt) | last | "\(.createdAt) \(.status)"'
+                return 0
+              fi
+              sleep 20
+            done
+            return 1
+          }
+          alvos="Backend Frontend"
+          [ "$APENAS" = "Backend" ] && alvos="Backend"
+          [ "$APENAS" = "Frontend" ] && alvos="Frontend"
+          echo "Commit: $COMMIT"
+          for nome in $alvos; do
+            id=$BACKEND; [ "$nome" = "Frontend" ] && id=$FRONTEND
+            antes=$(ultimo "$id" | cut -d' ' -f1)
+            curl -fsS -m 60 -X POST -H "x-api-key: $CHAVE" -H "Content-Type: application/json" \
+              -d "{\"applicationId\":\"$id\"}" "$API/application.deploy" > /dev/null
+            echo "Deploy de $nome disparado."
+            fim=$(( $(date +%s) + 30*60 ))
+            while :; do
+              sleep 30
+              read -r quando status <<< "$(ultimo "$id")"
+              if [ "$quando" != "$antes" ] && [ "$status" != "running" ]; then break; fi
+              [ "$(date +%s)" -lt "$fim" ] || { echo "::error::$nome passou de 30 min"; exit 1; }
+            done
+            echo "  $nome -> $status"
+            [ "$status" = "done" ] || { echo "::error::Deploy de $nome terminou como '$status' (log na VM: /etc/dokploy/logs/<appName>/)"; exit 1; }
+          done
+          echo "Producao atualizada com $COMMIT."
