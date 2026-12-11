@@ -74,8 +74,10 @@ if ($SemEsperar) { return }
 $fim = (Get-Date).AddMinutes($LimiteMin)
 do {
     Start-Sleep -Seconds 30
-    $estado = gh pr view $pr -R $Repo --json state,mergeCommit --jq '"\(.state) \(.mergeCommit.oid)"'
-    $falhou = gh pr checks $pr -R $Repo --json bucket --jq '[.[] | select(.bucket=="fail")] | length' 2>$null
+    # Sem --jq com aspas: o PowerShell 5.1 tira as aspas internas dos argumentos de programas externos (falhou em 10/12/2026)
+    $info = gh pr view $pr -R $Repo --json state,mergeCommit | ConvertFrom-Json
+    $estado = "$($info.state) $($info.mergeCommit.oid)"
+    $falhou = @(gh pr checks $pr -R $Repo --json bucket 2>$null | ConvertFrom-Json | Where-Object { $_.bucket -eq "fail" }).Count
     if ($falhou -and [int]$falhou -gt 0 -and $estado -notlike "MERGED*") {
         throw "O CI do PR #$pr falhou: nada foi ao ar. Veja com 'gh pr checks $pr -R $Repo', corrija e rode de novo."
     }

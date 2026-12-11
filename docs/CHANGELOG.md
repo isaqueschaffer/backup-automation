@@ -9,6 +9,30 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-11] — Agente 1.1.95: build separado do Windows 7, download pela API quando o GitHub está bloqueado e volta à versão anterior
+
+- **Problemas** (conta Cliente Teste, 10/12/2026):
+  - O CFTV 1 (Windows 7) rodava um build de teste e recebeu a 1.1.94 comum pela atualização automática. O executável comum não abre no Windows 7, e o agente ficou offline sem volta.
+  - O CFTV 3 não alcança o GitHub e nunca atualiza.
+- **Windows 7 separado**:
+  - O agente informa `plataforma=windows7` no Windows 7 / Server 2008 R2 (`updater.plataforma()`).
+  - O servidor oferece a essa plataforma só versões cadastradas com o build próprio (`agent_versions.url_service_win7`, `sha256_service_win7`, `url_tray_win7`, `sha256_tray_win7`, migração inline) e manda as URLs dele.
+  - Build: `agent/build.ps1 -Win7` usa o mesmo script e a mesma lista de módulos do build comum. Ele baixa o Python 3.14 do PythonVista (versão e SHA-256 fixos), cria o `venv-win7`, fixa `cryptography==42.0.8` e `bcrypt==4.1.2` (as versões em Rust usam funções do Windows 8), roda os testes e confere os binários com `agent/checar_win7.py` (para se algum importar função exclusiva do Windows 8).
+  - O instalador ganhou a variante `ISCC.exe /DWin7 installer.iss` (`TrilanAgentSetup-win7.exe`). O `publish_version.ps1` ganhou `-UrlServiceWin7`/`-UrlTrayWin7`.
+  - Guia: `agent/README_WIN7.md`, com as atualizações KB2533623/KB3063858 e KB2999226 exigidas.
+- **Download pela API** (`GET /api/v1/agent/ota/{versao}/{arquivo}`):
+  - Na primeira vez, a API baixa o executável da URL cadastrada e confere o SHA-256. Depois serve a cópia guardada na pasta temporária do container (não em `/data/backups`, que vai para o OneDrive).
+  - O endereço é assinado (HMAC do `SECRET_KEY`), gerado no `update-check`, que manda `url_service_espelho`/`url_tray_espelho` em toda oferta Windows. O agente >= 1.1.95 tenta o GitHub e, se falhar, a cópia; o SHA-256 é conferido nas duas.
+  - Agentes antigos só conhecem a `url_service`: a partir da 2ª oferta da mesma versão à mesma máquina (a 1ª não pegou), a `url_service` já sai com a cópia. Assim o CFTV 3 atualiza sozinho em até 2 h.
+- **Volta à versão anterior**: o `apply_update.bat` guarda os executáveis atuais antes da troca. Se o serviço novo não subir, ou subir e cair nos 15 s seguintes, ele restaura os anteriores e inicia de novo (registrado em `logs\atualizacao.log`).
+- **Script de publicação**: o `tools/publicar_producao.ps1` parava ao acompanhar o PR porque o PowerShell 5.1 tira as aspas internas do `--jq`. Agora usa `ConvertFrom-Json`. O `docs/PUBLICAR_NA_PRODUCAO.md` traz os passos do Windows 7 e a conferência dos hashes sem `--jq`.
+- **Diagnóstico registrado** (a corrigir à parte): os ZIPs do CFTV 2 (2,2 GB), CFTV 4 (8,3 GB) e CFTV 1 (6,7 GB) não chegam ao servidor. O resultado foi `413 Payload Too Large`, porque o limite é de 1 GB, ou conexão cortada. O agente copia a pasta inteira do dia gerada pelo Digifort, que nesses servidores leva muito mais que a configuração.
+- Testes: `server/api/tests/test_ota_windows7_espelho.py` e `agent/tests/test_ota_windows.py`.
+- **Atenção na publicação**: o build de teste do Windows 7 que está no CFTV 1 (1.1.94) se apresenta como `windows` e receberia o executável comum. Ele precisa ser trocado à mão pela 1.1.95 do Windows 7 antes do cadastro.
+- Sem breaking change: agentes antigos continuam recebendo os mesmos campos. Ramo: `helena`.
+
+---
+
 ### [2026-12-10] — Agente 1.1.94: verificação de gravações do Digifort mais rápida e sem leituras repetidas
 
 - **Problema** (conta "Cliente Teste", 3 servidores Digifort com 32 câmeras): toda leitura de câmeras levava os 15 min do limite e devolvia 31 de 32 câmeras como `NAO_VERIFICADO`. A leitura ia câmera por câmera, do dia mais antigo ao de hoje, então o tempo acabava na primeira câmera. Cada clique em "Ler câmeras" entrava numa fila (6 cliques = 6 leituras de 15 min seguidas), a leitura corria ao mesmo tempo que o backup (que também lê os índices) e os dois gravavam o mesmo temporário do cache.

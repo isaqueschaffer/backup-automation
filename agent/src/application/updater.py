@@ -2,10 +2,13 @@
 Módulo de Auto-Atualização OTA (Over The Air) do Agente Trilan.
 
 Fluxo (serviço do Windows; o agente Linux usa updater_linux.py, que lê CURRENT_VERSION daqui):
-1. A cada resposta de ping processada, no máximo uma vez por hora, pergunta ao servidor se há versão nova.
-2. Se houver, baixa o TrilanAgentService.exe (e o TrilanAgentTray.exe, se veio) da URL https da release.
+1. A cada resposta de ping processada, no máximo uma vez por hora, pergunta ao servidor se há versão nova,
+   dizendo a plataforma: "windows7" no Windows 7 / Server 2008 R2 (recebe o build próprio; >= 1.1.95) ou "windows".
+2. Se houver, baixa o TrilanAgentService.exe (e o TrilanAgentTray.exe, se veio) da URL https da release; se o
+   download falhar (rede do cliente sem acesso ao GitHub), tenta a cópia servida pela API (`url_*_espelho`).
 3. Confere o SHA-256 de cada arquivo.
-4. Um .bat fora do processo para o serviço, troca os executáveis e inicia o serviço de novo (sc.exe).
+4. Um .bat fora do processo para o serviço, guarda os executáveis atuais, troca e inicia o serviço de novo
+   (sc.exe). Se o serviço novo não subir, volta os executáveis anteriores e inicia de novo (>= 1.1.95).
 """
 import hashlib
 import logging
@@ -23,13 +26,35 @@ from src.application import vigia
 
 logger = logging.getLogger("trilan.updater")
 
-CURRENT_VERSION = "1.1.94"   # <-- Atualizar manualmente a cada build
+CURRENT_VERSION = "1.1.95"   # <-- Atualizar manualmente a cada build
 _UPDATE_CHECK_INTERVAL = 3600  # segundos entre verificações de update (1h)
 _last_update_check: float = 0.0
 
 
 def get_current_version() -> str:
     return CURRENT_VERSION
+
+
+def plataforma() -> str:
+    """"windows7" no Windows 7 / Server 2008 R2 (NT 6.1) e anteriores, que só rodam o build próprio."""
+    try:
+        if sys.platform == "win32" and tuple(sys.getwindowsversion()[:2]) < (6, 2):
+            return "windows7"
+    except Exception:
+        pass
+    return "windows"
+
+
+def _baixar_conferindo(urls, destino: str, hash_esperado: str, rotulo: str) -> bool:
+    """Baixa da primeira URL https que der certo e tiver o SHA-256 esperado (principal e depois a cópia da API)."""
+    for url in [u for u in urls if u and str(u).lower().startswith("https://")]:
+        if not _download_file(url, destino):
+            continue
+        obtido = _sha256_file(destino)
+        if obtido == hash_esperado:
+            return True
+        logger.error(f"[OTA] FALHA DE INTEGRIDADE NO {rotulo}! Esperado: {hash_esperado} | Recebido: {obtido}.")
+    return False
 
 
 def _sha256_file(path: str) -> str:
@@ -86,7 +111,7 @@ def check_and_apply_update(conf: dict) -> bool:
         resp = requests.get(
             f"{server_url}/api/v1/agent/update-check",
             headers=headers,
-            params={"current_version": CURRENT_VERSION},
+            params={"current_version": CURRENT_VERSION, "plataforma": plataforma()},
             timeout=20,
             verify=True,
         )
@@ -106,6 +131,8 @@ def check_and_apply_update(conf: dict) -> bool:
 
     url_tray = data.get("url_tray")
     expected_tray_hash = (data.get("sha256_tray") or "").lower()
+    espelho_service = data.get("url_service_espelho")
+    espelho_tray = data.get("url_tray_espelho")
 
     if not url_service or not expected_hash:
         logger.error("[OTA] Dados de atualização incompletos recebidos do servidor.")
@@ -126,31 +153,18 @@ def check_and_apply_update(conf: dict) -> bool:
     tmp_tray_exe = os.path.join(tmp_dir, "TrilanAgentTray_new.exe")
     aplicado = False
     try:
-        if not _download_file(url_service, tmp_exe):
-            logger.error("[OTA] Download falhou. Atualização cancelada.")
+        # SHA-256 conferido em cada tentativa: a cópia da API só vale se for idêntica à da release
+        if not _baixar_conferindo([url_service, espelho_service], tmp_exe, expected_hash, "SERVICE"):
+            logger.error("[OTA] Download do serviço falhou (GitHub e cópia da API). Atualização cancelada.")
             return False
 
-        # Verifica integridade SHA256 do Service
-        actual_hash = _sha256_file(tmp_exe)
-        if actual_hash != expected_hash:
-            logger.error(
-                f"[OTA] FALHA DE INTEGRIDADE NO SERVICE! "
-                f"Esperado: {expected_hash} | Recebido: {actual_hash}. "
-                "Atualização cancelada por segurança."
-            )
-            return False
-        
         # Download e verificação do Tray (opcional)
         has_tray_update = False
-        if url_tray and expected_tray_hash:
+        if (url_tray or espelho_tray) and expected_tray_hash:
             logger.info("[OTA] Atualização de Tray encontrada. Iniciando download do Tray...")
-            if _download_file(url_tray, tmp_tray_exe):
-                actual_tray_hash = _sha256_file(tmp_tray_exe)
-                if actual_tray_hash == expected_tray_hash:
-                    has_tray_update = True
-                    logger.info(f"[OTA] Hash do Tray verificado com sucesso.")
-                else:
-                    logger.warning(f"[OTA] Falha de integridade no Tray (Esperado: {expected_tray_hash} | Recebido: {actual_tray_hash}). O Tray não será atualizado.")
+            if _baixar_conferindo([url_tray, espelho_tray], tmp_tray_exe, expected_tray_hash, "TRAY"):
+                has_tray_update = True
+                logger.info("[OTA] Hash do Tray verificado com sucesso.")
             else:
                 logger.warning("[OTA] Download do Tray falhou. Apenas o serviço será atualizado.")
 
@@ -168,14 +182,15 @@ def check_and_apply_update(conf: dict) -> bool:
         log_ota = os.path.join(os.environ.get("ProgramData", "C:\\ProgramData"),
                                "Trilan NVR Backup Agent", "logs", "atualizacao.log")
 
-        def passo(rotulo, comando, tentativas, espera_s):
+        def passo(rotulo, comando, tentativas, espera_s, em_falha=""):
             # Repete `comando` até dar certo (errorlevel 0). Sem blocos ( ): %N% não expande dentro deles.
+            # `em_falha`: comandos depois do registro da falha (ex.: goto para voltar a versão anterior).
             return (
                 f"set N=0\n:{rotulo}\n{comando}\n"
                 f"if not errorlevel 1 goto {rotulo}_ok\n"
                 f"set /a N+=1\nif %N% GEQ {tentativas} goto {rotulo}_falha\n"
                 f"ping -n {espera_s + 1} 127.0.0.1 >nul\ngoto {rotulo}\n"
-                f':{rotulo}_falha\necho [%date% %time%] FALHA: {rotulo} >> "{log_ota}"\n'
+                f':{rotulo}_falha\necho [%date% %time%] FALHA: {rotulo} >> "{log_ota}"\n{em_falha}'
                 f":{rotulo}_ok\n"
             )
 
@@ -205,6 +220,12 @@ def check_and_apply_update(conf: dict) -> bool:
             "ping -n 4 127.0.0.1 >nul\n"
             ":espera_ok\n"
         )
+        # Guarda os executáveis atuais para voltar a eles se o novo não subir (ex.: build errado para o Windows)
+        anterior_exe = os.path.join(tmp_dir, "TrilanAgentService_anterior.exe")
+        anterior_tray = os.path.join(tmp_dir, "TrilanAgentTray_anterior.exe")
+        bat_content += f'copy /y "{current_exe}" "{anterior_exe}" >nul 2>&1\n'
+        if has_tray_update:
+            bat_content += f'copy /y "{tray_exe}" "{anterior_tray}" >nul 2>&1\n'
         bat_content += passo("copia", f'copy /y "{tmp_exe}" "{current_exe}" >nul 2>&1', 15, 2)
         if has_tray_update:
             bat_content += passo("copia_tray", f'copy /y "{tmp_tray_exe}" "{tray_exe}" >nul 2>&1', 15, 2)
@@ -213,9 +234,28 @@ def check_and_apply_update(conf: dict) -> bool:
         bat_content += "sc failureflag TrilanAgentNVR 1 >nul 2>&1\n"
         # Arquivos trocados: se o início abaixo falhar, a vigia pode religar (o "sc stop" acima deixou a marca)
         bat_content += f'del /q "{marca_parado}" "{marca_atualizando}" >nul 2>&1\n'
-        bat_content += passo("inicia", 'sc start TrilanAgentNVR >nul 2>&1\nping -n 4 127.0.0.1 >nul\n'
-                                       'sc query TrilanAgentNVR | find "RUNNING" >nul', 5, 2)
+        # Serviço que sobe e cai em seguida (executável que não abre neste Windows) também conta como falha:
+        # confere de novo depois de alguns segundos.
+        confere_rodando = 'sc query TrilanAgentNVR | find "RUNNING" >nul'
+        bat_content += passo("inicia", f'sc start TrilanAgentNVR >nul 2>&1\nping -n 4 127.0.0.1 >nul\n{confere_rodando}',
+                             5, 2, em_falha="goto volta\n")
+        bat_content += f"ping -n 16 127.0.0.1 >nul\n{confere_rodando}\nif errorlevel 1 goto volta\n"
         bat_content += f'echo [%date% %time%] Atualizacao concluida. >> "{log_ota}"\n'
+        bat_content += "goto fim\n"
+        # Volta à versão anterior: o agente continua online e a próxima oferta pode tentar de novo
+        bat_content += ":volta\n"
+        bat_content += f'echo [%date% %time%] Versao nova nao subiu: voltando a anterior >> "{log_ota}"\n'
+        bat_content += f'echo atualizando> "{marca_atualizando}"\n'
+        bat_content += "sc stop TrilanAgentNVR >nul 2>&1\n"
+        bat_content += "taskkill /F /IM TrilanAgentService.exe >nul 2>&1\n"
+        bat_content += "ping -n 4 127.0.0.1 >nul\n"
+        bat_content += passo("volta_copia", f'copy /y "{anterior_exe}" "{current_exe}" >nul 2>&1', 15, 2)
+        if has_tray_update:
+            bat_content += f'copy /y "{anterior_tray}" "{tray_exe}" >nul 2>&1\n'
+        bat_content += f'del /q "{marca_parado}" "{marca_atualizando}" >nul 2>&1\n'
+        bat_content += passo("volta_inicia", f'sc start TrilanAgentNVR >nul 2>&1\nping -n 4 127.0.0.1 >nul\n{confere_rodando}', 5, 2)
+        bat_content += f'echo [%date% %time%] Versao anterior restaurada. >> "{log_ota}"\n'
+        bat_content += ":fim\n"
         bat_content += 'del "%~f0"\n'
         bat_path = os.path.join(tmp_dir, "apply_update.bat")
         with open(bat_path, "w") as f:

@@ -886,6 +886,11 @@ class AgentVersionCreate(BaseModel):
     sha256_tray: Optional[str] = None
     url_linux: Optional[str] = None          # pacote do agente Linux/Mikrotik (>= 1.1.52)
     sha256_linux: Optional[str] = None
+    # Build para Windows 7 / Server 2008 R2 (>= 1.1.95); sem ele as máquinas com Windows 7 não recebem a versão
+    url_service_win7: Optional[str] = None
+    sha256_service_win7: Optional[str] = None
+    url_tray_win7: Optional[str] = None
+    sha256_tray_win7: Optional[str] = None
 
     @field_validator("version")
     @classmethod
@@ -897,12 +902,12 @@ class AgentVersionCreate(BaseModel):
     def _check_sha256_service(cls, v):
         return _validate_sha256(v, obrigatorio=True)
 
-    @field_validator("sha256_tray", "sha256_linux")
+    @field_validator("sha256_tray", "sha256_linux", "sha256_service_win7", "sha256_tray_win7")
     @classmethod
     def _check_sha256_tray(cls, v):
         return _validate_sha256(v)
 
-    @field_validator("url_tray", "url_linux")
+    @field_validator("url_tray", "url_linux", "url_service_win7", "url_tray_win7")
     @classmethod
     def _check_url_tray(cls, v):
         return _blank_to_none(v)
@@ -916,18 +921,22 @@ class AgentVersionUpdate(BaseModel):
     sha256_tray: Optional[str] = None
     url_linux: Optional[str] = None
     sha256_linux: Optional[str] = None
+    url_service_win7: Optional[str] = None
+    sha256_service_win7: Optional[str] = None
+    url_tray_win7: Optional[str] = None
+    sha256_tray_win7: Optional[str] = None
 
     @field_validator("version")
     @classmethod
     def _check_version(cls, v):
         return _validate_version(v)
 
-    @field_validator("sha256_service", "sha256_tray", "sha256_linux")
+    @field_validator("sha256_service", "sha256_tray", "sha256_linux", "sha256_service_win7", "sha256_tray_win7")
     @classmethod
     def _check_sha256(cls, v):
         return _validate_sha256(v)
 
-    @field_validator("url_tray", "url_linux")
+    @field_validator("url_tray", "url_linux", "url_service_win7", "url_tray_win7")
     @classmethod
     def _check_url_tray(cls, v):
         return _blank_to_none(v)
@@ -943,6 +952,10 @@ class AgentVersionResponse(BaseModel):
     sha256_tray: Optional[str]
     url_linux: Optional[str] = None
     sha256_linux: Optional[str] = None
+    url_service_win7: Optional[str] = None
+    sha256_service_win7: Optional[str] = None
+    url_tray_win7: Optional[str] = None
+    sha256_tray_win7: Optional[str] = None
     active: bool
     created_at: datetime
 
@@ -960,6 +973,10 @@ class UpdateCheckResponse(BaseModel):
     url_linux: Optional[str] = None      # só para o agente Linux (plataforma=linux)
     sha256_linux: Optional[str] = None
     notes: Optional[str] = None
+    # Cópia dos executáveis servida pela própria API (>= 1.1.95), para máquinas que não alcançam o GitHub.
+    # O agente tenta a URL principal e, se o download falhar, esta; o SHA-256 é o mesmo.
+    url_service_espelho: Optional[str] = None
+    url_tray_espelho: Optional[str] = None
 
 
 # ─────────────────────────────────────────────

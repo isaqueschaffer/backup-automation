@@ -1,19 +1,26 @@
 ; Trilan NVR Backup Agent - Installer Script
+; Windows 7 / Server 2008 R2: ISCC.exe /DWin7 installer.iss (usa os executaveis -win7 do build.ps1 -Win7 e gera
+; TrilanAgentSetup-win7.exe). Sem /DWin7, o instalador comum (Windows 8 em diante).
+#ifdef Win7
+  #define Sufixo "-win7"
+#else
+  #define Sufixo ""
+#endif
 
 [Setup]
 AppName=Trilan NVR Backup Agent
-AppVersion=1.1.94
+AppVersion=1.1.95
 DefaultDirName={pf}\Trilan NVR Backup Agent
 DefaultGroupName=Trilan NVR
-OutputBaseFilename=TrilanAgentSetup
+OutputBaseFilename=TrilanAgentSetup{#Sufixo}
 Compression=lzma
 SolidCompression=yes
 PrivilegesRequired=admin
 OutputDir=dist
 
 [Files]
-Source: "dist\TrilanAgentService.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "dist\TrilanAgentTray.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "dist\TrilanAgentService{#Sufixo}.exe"; DestDir: "{app}"; DestName: "TrilanAgentService.exe"; Flags: ignoreversion
+Source: "dist\TrilanAgentTray{#Sufixo}.exe"; DestDir: "{app}"; DestName: "TrilanAgentTray.exe"; Flags: ignoreversion
 
 [Dirs]
 ; Utilitario da controladora RAID (perccli64.exe / MegaCli64.exe), copiado pelo tecnico: o agente le o estado do RAID
