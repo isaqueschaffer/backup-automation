@@ -14,8 +14,8 @@ from config import settings
 from database import Base, SessionLocal, engine, get_db
 from models import Backup, Customer, Machine, Plano
 from routers import (
-    agent, auditoria, auth_router, backups, consultas, conta, contas_admin, customers, dashboards, equipamentos,
-    historico, machines, notificacoes, nvrs, public_dashboard, settings_router, storage_admin, visao_geral,
+    agent, auditoria, auth_router, backup_guardado, backups, consultas, conta, contas_admin, customers, dashboards,
+    equipamentos, historico, machines, notificacoes, nvrs, public_dashboard, settings_router, storage_admin, visao_geral,
 )
 from routers.agent_update import admin_router as update_admin_router, agent_router as update_agent_router
 from schemas import StatsResponse
@@ -268,6 +268,9 @@ _MIGRACOES_COLUNAS = [
     ("nvrs", "ultimo_backup_em", "ALTER TABLE nvrs ADD COLUMN ultimo_backup_em TIMESTAMP WITHOUT TIME ZONE;"),
     # Câmeras e gravações sem backup (02/12/2026)
     ("nvrs", "gravacao_lida_em", "ALTER TABLE nvrs ADD COLUMN gravacao_lida_em TIMESTAMP WITHOUT TIME ZONE;"),
+    ("nvrs", "backup_sob_demanda", "ALTER TABLE nvrs ADD COLUMN backup_sob_demanda BOOLEAN NOT NULL DEFAULT FALSE;"),
+    ("nvrs", "backup_guardado", "ALTER TABLE nvrs ADD COLUMN backup_guardado JSON;"),
+    ("nvrs", "backup_guardado_envio", "ALTER TABLE nvrs ADD COLUMN backup_guardado_envio JSON;"),
     ("customer_backup_runs", "agendado_para", "ALTER TABLE customer_backup_runs ADD COLUMN agendado_para TIMESTAMP WITHOUT TIME ZONE;"),
 ]
 
@@ -462,6 +465,8 @@ app.include_router(agent.router)
 app.include_router(settings_router.router)
 app.include_router(update_agent_router)   # OTA: /api/v1/agent/update-check
 app.include_router(update_admin_router)   # OTA: /api/v1/admin/agent-version
+app.include_router(backup_guardado.agent_router)    # Backup guardado (envio em partes): /api/v1/agent/backup-guardado
+app.include_router(backup_guardado.painel_router)   # Backup guardado: link e download assinado
 app.include_router(storage_admin.router)  # Armazenamento admin: /api/v1/admin/storage
 app.include_router(notificacoes.router)   # Notificações: /api/v1/notificacoes
 app.include_router(auditoria.router)      # Auditoria: /api/v1/auditoria

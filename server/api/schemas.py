@@ -44,6 +44,8 @@ class NVRBase(BaseModel):
     active: bool = True
     # Agenda própria do backup; null = segue a da Máquina/Cliente
     agenda: Optional[AgendaEquipamento] = None
+    # Backup completo só quando pedido: no agendado só verifica; o arquivo fica guardado até um pedido manual
+    backup_sob_demanda: bool = False
 
 
 class NVRCreate(NVRBase):
@@ -60,6 +62,15 @@ class NVRUpdate(BaseModel):
     active: Optional[bool] = None
     # Ausente = mantém; null explícito = volta a seguir a agenda da Máquina/Cliente
     agenda: Optional[AgendaEquipamento] = None
+    backup_sob_demanda: Optional[bool] = None
+
+
+class BackupGuardadoInfo(BaseModel):
+    """Backup completo guardado no servidor (equipamento com backup só quando pedido)."""
+    arquivo: str
+    tamanho: int
+    sha256: str
+    recebido_em: datetime  # UTC naive
 
 
 class NVRResponse(NVRBase):
@@ -73,8 +84,17 @@ class NVRResponse(NVRBase):
     last_telemetry_status: Optional[Any] = None
     conexao_status: Optional[Any] = None
     updated_at: Optional[datetime] = None
+    backup_guardado: Optional[BackupGuardadoInfo] = None
+    # Envio em partes em andamento: {nome, tamanho, recebido}
+    backup_guardado_envio: Optional[Dict[str, Any]] = None
 
     model_config = {"from_attributes": True}
+
+    @field_validator("backup_sob_demanda", mode="before")
+    @classmethod
+    def _sob_demanda_nula(cls, v):
+        # Equipamento ainda não gravado (ou linha anterior à migração) chega com None
+        return bool(v)
 
     @model_validator(mode="before")
     @classmethod
@@ -360,6 +380,9 @@ class AgentEquipamento(BaseModel):
     # Agente >= 1.1.75: id do equipamento (backup só de alguns) e a agenda que vale para ele (própria ou herdada)
     id: Optional[str] = None
     agenda: Optional[Dict[str, Any]] = None
+    # Agente >= 1.1.96: backup completo só quando pedido, e quando o servidor recebeu o último (UTC; null = nenhum)
+    backup_sob_demanda: bool = False
+    backup_guardado_em: Optional[datetime] = None
 
 
 class AgentConfigResponse(BaseModel):

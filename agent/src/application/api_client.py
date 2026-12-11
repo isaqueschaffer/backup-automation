@@ -537,6 +537,103 @@ def upload_zip(conf: dict, backup_id: str, zip_path: Path, device_type: str = "N
         return False
 
 
+# ── Backup guardado no servidor (equipamento com "backup só quando pedido", 1.1.96) ───────────────────────────
+# Backups de vários GB (Digifort da Quinta do Golfe: 2 a 8 GB) caíam num POST único (413 / conexão abortada). Este
+# envio vai em partes de 32 MB e retoma: o servidor guarda o arquivo parcial e diz quanto já recebeu (409 com
+# `recebido` quando a parte não começa onde ele parou). Uma parte repetida não duplica nada.
+PARTE_GUARDADO_BYTES = 32 * 1024 * 1024
+ESPERAS_PARTE_GUARDADO_S = (10, 30, 60, 120, 300)
+
+
+def sha256_arquivo(caminho: Path) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(caminho, "rb") as f:
+        for bloco in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(bloco)
+    return h.hexdigest()
+
+
+def _recebido_do_409(r: requests.Response):
+    try:
+        valor = r.json().get("recebido")
+        return int(valor) if valor is not None else None
+    except (ValueError, AttributeError, TypeError):
+        return None
+
+
+def enviar_backup_guardado(conf: dict, equipamento_id: str, caminho_zip: Path, sha256: str | None = None,
+                           esperas=ESPERAS_PARTE_GUARDADO_S, parte_bytes: int = PARTE_GUARDADO_BYTES) -> bool:
+    """Envia o ZIP do equipamento em partes e conclui (o servidor confere o SHA-256 e troca o guardado).
+    Devolve True quando concluiu. Em falha, devolve False: a próxima rodada chama de novo e o servidor retoma
+    do ponto em que parou (mesmo nome, tamanho e SHA-256)."""
+    caminho_zip = Path(caminho_zip)
+    base = f"/api/v1/agent/backup-guardado/{equipamento_id}"
+    tamanho = caminho_zip.stat().st_size
+    sha256 = sha256 or sha256_arquivo(caminho_zip)
+    try:
+        r = _com_novas_tentativas_servidor(
+            lambda: _post(conf, f"{base}/envio", json={"nome": caminho_zip.name, "tamanho": tamanho,
+                                                       "sha256": sha256}, timeout=TIMEOUT_SERVER),
+            "Início do envio do backup guardado")
+        r.raise_for_status()
+        dados = r.json()
+        envio_id, recebido = dados["envio_id"], int(dados.get("recebido") or 0)
+    except Exception as e:
+        logging.error(f"  Backup guardado: não foi possível iniciar o envio: {e}")
+        return False
+    if recebido:
+        logging.info(f"  Backup guardado: retomando o envio em {_gb(recebido)} de {_gb(tamanho)} GB.")
+
+    falhas = 0
+    ultimo_log = time.monotonic()
+    with open(caminho_zip, "rb") as f:
+        while recebido < tamanho:
+            f.seek(recebido)
+            parte = f.read(parte_bytes)
+            try:
+                r = _requisitar(conf, "PUT", f"{base}/envio/{envio_id}", params={"inicio": recebido},
+                                data=parte, timeout=TIMEOUT_SERVER * 3,
+                                headers_extra={"Content-Type": "application/octet-stream"})
+                if r.status_code == 409:
+                    novo = _recebido_do_409(r)
+                    if novo is None:
+                        r.raise_for_status()
+                    recebido = novo
+                    continue
+                r.raise_for_status()
+                recebido = int(r.json().get("recebido", recebido + len(parte)))
+                falhas = 0
+            except Exception as e:
+                status = getattr(getattr(e, "response", None), "status_code", None)
+                if status in (404, 413, 422) or falhas >= len(esperas):
+                    logging.error(f"  Backup guardado: envio interrompido em {_gb(recebido)} de {_gb(tamanho)} GB "
+                                  f"({e}). Continua na próxima rodada.")
+                    return False
+                espera = esperas[falhas]
+                falhas += 1
+                logging.warning(f"  Backup guardado: falha numa parte ({type(e).__name__}). Nova tentativa em "
+                                f"{espera}s ({falhas}/{len(esperas)}).")
+                time.sleep(espera)
+                continue
+            if time.monotonic() - ultimo_log >= 60:
+                ultimo_log = time.monotonic()
+                logging.info(f"  Backup guardado: {_gb(recebido)} de {_gb(tamanho)} GB enviados.")
+
+    try:
+        r = _com_novas_tentativas_servidor(
+            lambda: _post(conf, f"{base}/envio/{envio_id}/concluir", timeout=TIMEOUT_SERVER * 5),
+            "Conclusão do backup guardado")
+        if r.status_code >= 400:
+            logging.error(f"  Backup guardado: o servidor recusou a conclusão (HTTP {r.status_code}): {r.text[:200]}")
+            return False
+    except Exception as e:
+        logging.error(f"  Backup guardado: erro ao concluir o envio: {e}")
+        return False
+    logging.info(f"  Backup guardado no servidor: {caminho_zip.name} ({_gb(tamanho)} GB).")
+    return True
+
+
 def upload_zip_stream(conf: dict, backup_id: str, nome_zip: str, pedacos, device_type: str = "MIXED") -> bool:
     """Envio em túnel (agente do Mikrotik): `pedacos` é um iterador de bytes (o ZIP sendo montado) e o corpo vai em
     pedaços (Transfer-Encoding: chunked), sem arquivo no disco. Se o iterador falhar no meio, a conexão cai e o

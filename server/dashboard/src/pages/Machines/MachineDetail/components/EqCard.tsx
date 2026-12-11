@@ -1,6 +1,8 @@
-import { Activity, Cable, CalendarClock, CloudLightning, Edit2, FolderOpen, Image, MonitorCheck, Pause, Phone, PlugZap, RadioTower, RefreshCw, Siren, Trash2, Video } from "lucide-react";
+import { Activity, Archive, Cable, CalendarClock, CloudLightning, Download, Edit2, FolderOpen, Image, MonitorCheck, Pause, Phone, PlugZap, RadioTower, RefreshCw, Siren, Trash2, Video } from "lucide-react";
 import MenuAcoes from "../../../../components/MenuAcoes";
+import { useState } from "react";
 import { NVR } from "../../../../api/types";
+import { linkBackupGuardado } from "../../../../api/client";
 import { fmtDate } from "../../../../utils/date";
 import { AgendaBackup, fmtAgenda, normalizarAgenda } from "../../../../utils/agenda";
 import { eqCor, eqIcone } from "./eqTipos";
@@ -18,6 +20,45 @@ function SeloAgenda({ eq, agendaMaquina }: { eq: NVR; agendaMaquina?: AgendaBack
     <span title={dica} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
       <CalendarClock size={12} /> {fmtAgenda(agenda)}
       <span style={{ opacity: 0.75 }}>{propria ? "· própria" : "· da máquina"}</span>
+    </span>
+  );
+}
+
+const fmtTamanho = (bytes?: number) =>
+  !bytes ? "—" : bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(2)} GB` : `${(bytes / 1024 ** 2).toFixed(0)} MB`;
+
+// "Backup completo só quando pedido": o guardado no servidor (data, tamanho, Baixar) e o envio em andamento
+function BackupGuardado({ eq }: { eq: NVR }) {
+  const [baixando, setBaixando] = useState(false);
+  const [erro, setErro] = useState("");
+  if (!eq.backup_sob_demanda && !eq.backup_guardado) return null;
+  const g = eq.backup_guardado;
+  const envio = eq.backup_guardado_envio;
+  const baixar = async () => {
+    if (!eq.machine_id) return;
+    setBaixando(true); setErro("");
+    try {
+      const { url } = await linkBackupGuardado(eq.machine_id, eq.id);
+      window.location.assign(url);   // o navegador baixa direto do servidor (arquivo de vários GB)
+    } catch {
+      setErro("Não foi possível gerar o link.");
+    } finally {
+      setBaixando(false);
+    }
+  };
+  return (
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}
+      title={g ? `Backup completo guardado no servidor: ${g.arquivo}` : "O backup completo ainda não chegou ao servidor."}>
+      <Archive size={12} />
+      {g ? <>Guardado em {fmtDate(g.recebido_em, { short: true })} · {fmtTamanho(g.tamanho)}</> : <>Backup completo ainda não guardado</>}
+      {envio && <span style={{ color: "var(--warn)" }}>· recebendo um novo ({fmtTamanho(envio.tamanho)})</span>}
+      {g && (
+        <button type="button" className="btn btn-secondary btn-sm" onClick={baixar} disabled={baixando}
+          style={{ display: "inline-flex", alignItems: "center", gap: 4, padding: "1px 8px", fontSize: 11 }}>
+          <Download size={11} /> {baixando ? "Gerando..." : "Baixar"}
+        </button>
+      )}
+      {erro && <span style={{ color: "var(--err)" }}>{erro}</span>}
     </span>
   );
 }
@@ -114,6 +155,7 @@ export default function EqCard({ eq, agendaMaquina, somenteLeitura, podeTestar =
             </>
           )}
           {fazBackup && <SeloAgenda eq={eq} agendaMaquina={agendaMaquina} />}
+          {fazBackup && <BackupGuardado eq={eq} />}
         </div>
       </div>
 

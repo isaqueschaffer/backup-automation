@@ -61,6 +61,7 @@ export function emptyEqForm(overrides: Partial<EqForm> = {}): EqForm {
     api_senha_definida: false,
     agenda_propria: false,
     agenda: normalizarAgenda({ hora: 2, minuto: 0 }),
+    backup_sob_demanda: false,
     ...overrides,
   };
 }
@@ -118,6 +119,7 @@ export function eqToForm(eq: NVR): EqForm {
     api_senha_definida: !!cfg?.api_senha_definida,
     agenda_propria: !!eq.agenda,
     agenda: normalizarAgenda(eq.agenda ?? { hora: 2, minuto: 0 }),
+    backup_sob_demanda: !!eq.backup_sob_demanda,
   };
 }
 
@@ -130,7 +132,11 @@ export interface EqPayload {
   config_extra: EquipamentoConfig | null;
   // Agenda própria; null = segue a da Máquina/Cliente
   agenda?: AgendaBackup | null;
+  backup_sob_demanda?: boolean;
 }
+
+// Tipos que copiam uma pasta de origem: os que podem ter "Backup completo só quando pedido"
+export const eqAceitaSobDemanda = (tipo: string) => tipo === "DIGIFORT" || tipo === "OLT" || tipo === "HIKCENTRAL";
 
 // Acesso remoto à máquina do cliente (UNM2000 / Digifort / Defense com agente no MikroTik). Devolve a mensagem de erro, se houver.
 function aplicarAcessoRemoto(cfg: EquipamentoConfig, eqForm: EqForm, agenteTipo?: "WINDOWS" | "MIKROTIK", editando?: boolean, ipPadrao?: string): string | null {
@@ -184,6 +190,7 @@ export function buildEqPayload(
   // Câmeras e antenas não fazem backup: sem agenda
   const comBackup = eqForm.tipo !== "CAMERA" && eqForm.tipo !== "ANTENA";
   payload.agenda = comBackup && eqForm.agenda_propria && eqForm.agenda ? normalizarAgenda(eqForm.agenda) : null;
+  payload.backup_sob_demanda = eqAceitaSobDemanda(eqForm.tipo) && !!eqForm.backup_sob_demanda;
 
   if (eqForm.tipo === "NVR" || eqForm.tipo === "PABX" || eqForm.tipo === "MIKROTIK" || eqForm.tipo === "CAMERA" || eqForm.tipo === "ANTENA") {
     if (!eqForm.ip || (!editingEqId && (!eqForm.username || !eqForm.password))) return { error: `Para ${eqForm.tipo}, preencha IP/Host, usuário e senha.` };

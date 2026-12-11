@@ -271,6 +271,8 @@ export interface EqForm {
   // Agenda do backup: própria (agenda_propria) ou a da Máquina/Cliente
   agenda_propria?: boolean;
   agenda?: AgendaBackup;
+  // Backup completo só quando pedido no painel; o agendado só verifica (tipos com pasta de origem)
+  backup_sob_demanda?: boolean;
 }
 
 export interface CameraLidaPlanilha {
@@ -381,7 +383,18 @@ export interface NVR {
   agenda?: AgendaBackup | null;
   ultimo_backup_em?: string | null; // UTC sem fuso
   gravacao_lida_em?: string | null; // data do mapa de gravação (backup ou leitura pelo painel), UTC sem fuso
+  // "Backup completo só quando pedido" (Digifort/OLT/HikCentral grandes): o completo fica guardado no servidor
+  backup_sob_demanda?: boolean;
+  backup_guardado?: BackupGuardadoInfo | null;
+  backup_guardado_envio?: { nome?: string; tamanho?: number; iniciado_em?: string } | null;
   active: boolean;
+}
+
+export interface BackupGuardadoInfo {
+  arquivo: string;
+  tamanho: number;
+  sha256: string;
+  recebido_em: string; // UTC sem fuso
 }
 
 // "Testar conexão": etapas executadas pelo agente na máquina
