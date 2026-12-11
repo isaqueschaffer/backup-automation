@@ -11,6 +11,7 @@ export interface NewMachineForm {
   customer_id: string; // "" = sem cliente
   agenda: AgendaBackup;
   email_to: string;
+  email_incluir_saude: boolean;
   zip_password: string;
   agente_tipo: "WINDOWS" | "MIKROTIK";
 }
@@ -25,7 +26,7 @@ export default function NewMachineModal({ customers, initialCustomerId, saving, 
   const { singular, singularMin } = useRotulos();
   const [form, setForm] = useState<NewMachineForm>({
     name: "", customer_id: initialCustomerId || "", agenda: normalizarAgenda({ hora: 2, minuto: 0 }), email_to: "",
-    zip_password: "", agente_tipo: "WINDOWS",
+    email_incluir_saude: false, zip_password: "", agente_tipo: "WINDOWS",
   });
   const customer = customers.find(c => c.id === form.customer_id);
 
@@ -79,6 +80,35 @@ export default function NewMachineModal({ customers, initialCustomerId, saving, 
         <label className="form-label">Destinatários de e-mail (separados por vírgula)</label>
         <input className="form-input" placeholder="ti@empresa.com, gestor@empresa.com"
           value={form.email_to} onChange={e => setForm({ ...form, email_to: e.target.value })} />
+        {customer ? (
+          <div style={{ marginTop: 10 }}>
+            <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "not-allowed", fontSize: 13, fontWeight: 500, color: "var(--text-secondary)" }}>
+              <input
+                type="checkbox"
+                checked={Boolean(customer.email_incluir_saude)}
+                disabled
+              />
+              <span>Incluir dados de saúde dos equipamentos no e-mail</span>
+            </label>
+            <div className="text-xs text-muted" style={{ marginTop: 4 }}>
+              Definido pelo {singularMin} {customer.name}. Para mudar, edite o {singularMin}.
+            </div>
+          </div>
+        ) : (
+          <div style={{ marginTop: 10 }}>
+            <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontSize: 13, fontWeight: 500, color: "var(--text-primary)" }}>
+              <input
+                type="checkbox"
+                checked={form.email_incluir_saude}
+                onChange={e => setForm({ ...form, email_incluir_saude: e.target.checked })}
+              />
+              <span>Incluir dados de saúde dos equipamentos no e-mail</span>
+            </label>
+            <div className="text-xs text-muted" style={{ marginTop: 4 }}>
+              Inclui no e-mail de backup o resumo de saúde do servidor e dos equipamentos.
+            </div>
+          </div>
+        )}
       </div>
       <div className="form-group">
         <label className="form-label">Senha do ZIP (opcional — gerada automaticamente se vazio)</label>

@@ -33,6 +33,11 @@ def realizar_backup_mikrotik(equipamento: dict, pasta_destino: Path) -> dict:
         porta = int(porta)
         logging.info(f"[MIKROTIK] Conectando via SSH em {ip}:{porta}...")
         ssh.connect(ip, port=porta, username=username, password=password, timeout=20, look_for_keys=False, allow_agent=False)
+
+        if equipamento.get("_somente_verificar"):
+            motivo = "Só verificação: MikroTik acessível por SSH; o completo fica guardado no servidor e é refeito quando pedido no painel."
+            logging.info(f"[MIKROTIK] {nome}: {motivo}")
+            return {"nome": nome, "status": "OK", "cameras": None, "motivo": motivo}
         
         # O nome do arquivo no roteador
         file_base = f"backup_{nome.lower()}"
@@ -140,6 +145,10 @@ def preparar_backup_mikrotik_tunel(equipamento: dict) -> dict:
         cfg = parse_config_extra(equipamento)
         logging.info(f"[MIKROTIK] Conectando via SSH em {ip}:{porta}...")
         con = obter_conexao(ip, porta, username, password, None, cfg.get("ssh_fingerprint") or None)
+        if equipamento.get("_somente_verificar"):
+            motivo = "Só verificação: MikroTik acessível por SSH; o completo fica guardado no servidor e é refeito quando pedido no painel."
+            logging.info(f"[MIKROTIK] {nome}: {motivo}")
+            return {"nome": nome, "status": "OK", "cameras": None, "motivo": motivo}
         logging.info(f"[MIKROTIK] Gerando arquivo .backup em {ip}...")
         criados.append(backup_file)
         rodar(f"/system backup save name={file_base}")

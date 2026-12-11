@@ -129,6 +129,7 @@ def create_machine(
         api_key_prefix=raw_key[:16],
         zip_password=encrypt(body.zip_password) if body.zip_password else None,
         email_to=body.email_to,
+        email_incluir_saude=body.email_incluir_saude,
         active=body.active,
         agente_tipo=body.agente_tipo,
         customer_id=customer.id if customer else None,
@@ -160,7 +161,7 @@ def get_machine(
 _ROTULOS_MAQUINA = {
     "name": "nome", "backup_hour": "horário do backup", "backup_minute": "horário do backup",
     "agenda_frequencia": "agenda do backup", "agenda_dia_semana": "agenda do backup", "agenda_dia_mes": "agenda do backup",
-    "email_to": "e-mails do relatório", "active": "ativa/inativa", "zip_password": "senha do ZIP",
+    "email_to": "e-mails do relatório", "email_incluir_saude": "saúde no e-mail", "active": "ativa/inativa", "zip_password": "senha do ZIP",
     "agente_tipo": "onde o agente roda",
 }
 
@@ -198,6 +199,17 @@ def update_machine(
         raise HTTPException(
             status_code=400,
             detail=f"E-mails definidos pelo cliente {machine.customer.name}. Altere no cliente.",
+        )
+
+    # Máquina vinculada: inclusão de saúde no e-mail é definida pelo Cliente
+    if (
+        machine.customer is not None
+        and "email_incluir_saude" in changes
+        and bool(changes["email_incluir_saude"]) != bool(machine.email_incluir_saude)
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Opções do e-mail definidas pelo cliente {machine.customer.name}. Altere no cliente.",
         )
 
     nome_antigo = machine.name

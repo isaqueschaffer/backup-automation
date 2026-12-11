@@ -135,8 +135,8 @@ export interface EqPayload {
   backup_sob_demanda?: boolean;
 }
 
-// Tipos que copiam uma pasta de origem: os que podem ter "Backup completo só quando pedido"
-export const eqAceitaSobDemanda = (tipo: string) => tipo === "DIGIFORT" || tipo === "OLT" || tipo === "HIKCENTRAL";
+// Câmeras e antenas são só monitoramento: não entram no backup
+export const eqFazBackup = (tipo: string) => tipo !== "CAMERA" && tipo !== "ANTENA";
 
 // Acesso remoto à máquina do cliente (UNM2000 / Digifort / Defense com agente no MikroTik). Devolve a mensagem de erro, se houver.
 function aplicarAcessoRemoto(cfg: EquipamentoConfig, eqForm: EqForm, agenteTipo?: "WINDOWS" | "MIKROTIK", editando?: boolean, ipPadrao?: string): string | null {
@@ -183,14 +183,17 @@ function aplicarLeituraHikCentral(cfg: EquipamentoConfig, eqForm: EqForm, agente
 export function buildEqPayload(
   eqForm: EqForm,
   editingEqId: string | null,
-  agenteTipo?: "WINDOWS" | "MIKROTIK"
+  agenteTipo?: "WINDOWS" | "MIKROTIK",
+  sobDemandaHerdado?: boolean,
 ): { error?: string; payload?: EqPayload } {
   if (!eqForm.name.trim()) return { error: "Preencha o nome do equipamento." };
   const payload: EqPayload = { tipo: eqForm.tipo, name: eqForm.name.trim(), ip: "", username: "", password: "", config_extra: null };
   // Câmeras e antenas não fazem backup: sem agenda
-  const comBackup = eqForm.tipo !== "CAMERA" && eqForm.tipo !== "ANTENA";
+  const comBackup = eqFazBackup(eqForm.tipo);
   payload.agenda = comBackup && eqForm.agenda_propria && eqForm.agenda ? normalizarAgenda(eqForm.agenda) : null;
-  payload.backup_sob_demanda = eqAceitaSobDemanda(eqForm.tipo) && !!eqForm.backup_sob_demanda;
+  if (!(editingEqId && sobDemandaHerdado)) {
+    payload.backup_sob_demanda = comBackup && !sobDemandaHerdado && !!eqForm.backup_sob_demanda;
+  }
 
   if (eqForm.tipo === "NVR" || eqForm.tipo === "PABX" || eqForm.tipo === "MIKROTIK" || eqForm.tipo === "CAMERA" || eqForm.tipo === "ANTENA") {
     if (!eqForm.ip || (!editingEqId && (!eqForm.username || !eqForm.password))) return { error: `Para ${eqForm.tipo}, preencha IP/Host, usuário e senha.` };

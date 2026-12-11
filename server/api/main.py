@@ -272,6 +272,11 @@ _MIGRACOES_COLUNAS = [
     ("nvrs", "backup_guardado", "ALTER TABLE nvrs ADD COLUMN backup_guardado JSON;"),
     ("nvrs", "backup_guardado_envio", "ALTER TABLE nvrs ADD COLUMN backup_guardado_envio JSON;"),
     ("customer_backup_runs", "agendado_para", "ALTER TABLE customer_backup_runs ADD COLUMN agendado_para TIMESTAMP WITHOUT TIME ZONE;"),
+    # Dados de saúde dos equipamentos no e-mail do relatório (configurável por Cliente ou Máquina avulsa)
+    ("client_groups", "email_incluir_saude", "ALTER TABLE client_groups ADD COLUMN email_incluir_saude BOOLEAN NOT NULL DEFAULT FALSE;"),
+    ("clients", "email_incluir_saude", "ALTER TABLE clients ADD COLUMN email_incluir_saude BOOLEAN NOT NULL DEFAULT FALSE;"),
+    # Backup completo só quando pedido por Cliente (11/12/2026)
+    ("client_groups", "backup_sob_demanda", "ALTER TABLE client_groups ADD COLUMN backup_sob_demanda BOOLEAN NOT NULL DEFAULT FALSE;"),
 ]
 
 _colunas_cache: dict = {}

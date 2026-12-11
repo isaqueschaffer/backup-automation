@@ -359,9 +359,11 @@ def realizar_backup_vsol(equipamento: dict, pasta_destino: Path, em_memoria: boo
         logging.error(f"   [VSOL] Senha não informada para {nome}.")
         return {"nome": nome, "status": "ERRO", "cameras": None}
 
+    somente_verificar = bool(equipamento.get("_somente_verificar"))
+
     # Diretório e Arquivo de Destino
     pasta_eq = pasta_destino
-    if not em_memoria:
+    if not em_memoria and not somente_verificar:
         pasta_eq.mkdir(parents=True, exist_ok=True)
 
     agora = datetime.datetime.now()
@@ -393,18 +395,27 @@ def realizar_backup_vsol(equipamento: dict, pasta_destino: Path, em_memoria: boo
     })
 
     try:
-        return _baixar_e_guardar(session, base_url, usuario, senha, nome, nome_arquivo, arquivo_destino, em_memoria)
+        return _baixar_e_guardar(
+            session, base_url, usuario, senha, nome, nome_arquivo, arquivo_destino,
+            em_memoria, somente_verificar=somente_verificar,
+        )
     finally:
         session.close()
 
 
 def _baixar_e_guardar(session: requests.Session, base_url: str, usuario: str, senha: str, nome: str,
-                      nome_arquivo: str, arquivo_destino: Path, em_memoria: bool) -> dict:
+                      nome_arquivo: str, arquivo_destino: Path, em_memoria: bool,
+                      somente_verificar: bool = False) -> dict:
     """Login, download e validação do .conf; grava em `arquivo_destino` ou devolve em `_dados` (túnel)."""
     # Autenticação
     login_sucesso = _fazer_login(session, base_url, usuario, senha)
     if not login_sucesso:
         return {"nome": nome, "status": "ERRO", "cameras": None}
+
+    if somente_verificar:
+        motivo = "Só verificação: OLT VSOL acessível; o completo fica guardado no servidor e é refeito quando pedido no painel."
+        logging.info(f"   [VSOL] {motivo}")
+        return {"nome": nome, "status": "OK", "cameras": None, "motivo": motivo}
 
     # Download
     logging.info("   [VSOL] Login concluído.")

@@ -14,17 +14,27 @@ O download pelo painel usa um link assinado e temporário (arquivo de vários GB
 """
 import hashlib
 import hmac
+import io
 import logging
 import os
+import re
 import shutil
+import tempfile
 import time
 import uuid
+import zipfile
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
+import pyzipper
+from sqlalchemy.orm import joinedload
+
 from config import settings
-from services.storage_service import _sanitize_name, get_backup_dir
+from models import Backup, Machine, NVR
+from services.agenda import TIPOS_SEM_BACKUP
+from services.crypto_service import decrypt as crypto_decrypt
+from services.storage_service import _sanitize_name, get_backup_dir, get_zip_path
 
 logger = logging.getLogger(__name__)
 
@@ -155,17 +165,190 @@ def arquivo_guardado(machine, nvr) -> Optional[Path]:
     return caminho if caminho.is_file() else None
 
 
-def assinatura_download(equipamento_id: str, expira: int) -> str:
-    msg = f"backup-guardado:{equipamento_id}:{expira}".encode()
+def assinatura_download(equipamento_id: str, expira: int, contexto: str = "guardado") -> str:
+    prefixo = "backup-individual" if contexto == "individual" else "backup-guardado"
+    msg = f"{prefixo}:{equipamento_id}:{expira}".encode()
     return hmac.new(settings.SECRET_KEY.encode(), msg, hashlib.sha256).hexdigest()[:40]
 
 
 def link_download(equipamento_id: str) -> tuple[str, int]:
     """Caminho (sem o domínio) do download assinado e a validade (epoch)."""
     expira = int(time.time()) + VALIDADE_LINK_S
-    t = assinatura_download(equipamento_id, expira)
+    t = assinatura_download(equipamento_id, expira, contexto="guardado")
     return f"/api/v1/backup-guardado/{equipamento_id}?e={expira}&t={t}", expira
 
 
 def link_valido(equipamento_id: str, expira: int, t: str) -> bool:
-    return expira >= time.time() and hmac.compare_digest(t or "", assinatura_download(equipamento_id, expira))
+    return expira >= time.time() and hmac.compare_digest(
+        t or "", assinatura_download(equipamento_id, expira, contexto="guardado")
+    )
+
+
+def link_download_individual(equipamento_id: str) -> tuple[str, int]:
+    """Caminho (sem o domínio) do download individual assinado e a validade (epoch)."""
+    expira = int(time.time()) + VALIDADE_LINK_S
+    t = assinatura_download(equipamento_id, expira, contexto="individual")
+    return f"/api/v1/backup-individual/{equipamento_id}?e={expira}&t={t}", expira
+
+
+def link_individual_valido(equipamento_id: str, expira: int, t: str) -> bool:
+    return expira >= time.time() and hmac.compare_digest(
+        t or "", assinatura_download(equipamento_id, expira, contexto="individual")
+    )
+
+
+def obter_equipamento_da_maquina(db, machine_id, equipamento_id) -> Optional[NVR]:
+    """Retorna o equipamento desta máquina (ou None)."""
+    return db.query(NVR).filter(NVR.id == equipamento_id, NVR.machine_id == machine_id).first()
+
+
+def obter_equipamento(db, equipamento_id) -> Optional[NVR]:
+    """Retorna o equipamento com máquina e cliente carregados (ou None)."""
+    return (
+        db.query(NVR)
+        .options(joinedload(NVR.machine).joinedload(Machine.customer))
+        .filter(NVR.id == equipamento_id)
+        .first()
+    )
+
+
+def _prefixo_equipamento(nvr) -> str:
+    tipo = (getattr(nvr, "tipo", None) or "NVR").upper()
+    nome_seguro = re.sub(r"[^\w.-]", "_", getattr(nvr, "name", None) or "")
+    return f"{tipo}/backup_{tipo.lower()}_{nome_seguro}/".lower()
+
+
+def nome_download_individual(nvr, backup=None) -> str:
+    """Nome amigável para o ZIP individual extraído da máquina."""
+    tipo = (getattr(nvr, "tipo", None) or "NVR").lower()
+    nome_seguro = re.sub(r"[^\w.-]", "_", getattr(nvr, "name", None) or "") or "equipamento"
+    dt = (getattr(backup, "started_at", None) or getattr(backup, "created_at", None)) if backup is not None else None
+    if dt is not None:
+        return f"backup_{tipo}_{nome_seguro}_{dt.strftime('%d-%m-%Y')}.zip"
+    return f"backup_{tipo}_{nome_seguro}.zip"
+
+
+def _listar_entradas_zip(zip_path: Path) -> Optional[list[str]]:
+    try:
+        with pyzipper.AESZipFile(str(zip_path), "r") as zf:
+            return zf.namelist()
+    except Exception:
+        try:
+            with zipfile.ZipFile(str(zip_path), "r") as zf:
+                return zf.namelist()
+        except Exception:
+            logger.warning("Não foi possível listar entradas do ZIP %s", zip_path)
+            return None
+
+
+def encontrar_backup_individual(db, machine, nvr):
+    """Procura nos 30 backups mais recentes da máquina um ZIP em disco com arquivos deste equipamento.
+
+    Retorna `(backup, path, entradas)` ou `None`.
+    """
+    if (getattr(nvr, "tipo", None) or "NVR").upper() in TIPOS_SEM_BACKUP:
+        return None
+    prefixo = _prefixo_equipamento(nvr)
+    backups = (
+        db.query(Backup)
+        .filter(Backup.machine_id == machine.id, Backup.zip_filename.isnot(None))
+        .order_by(Backup.started_at.desc(), Backup.created_at.desc())
+        .limit(30)
+        .all()
+    )
+    for backup in backups:
+        dt = backup.started_at or backup.created_at
+        date_str = dt.strftime("%d-%m-%Y") if dt else None
+        zip_path = get_zip_path(
+            machine.id,
+            machine.name,
+            backup.zip_filename,
+            date_str=date_str,
+            customer=machine.customer,
+        )
+        if not zip_path or not zip_path.is_file():
+            continue
+        nomes = _listar_entradas_zip(zip_path)
+        if not nomes:
+            continue
+        entradas = [
+            nome for nome in nomes
+            if not nome.replace("\\", "/").endswith("/")
+            and nome.replace("\\", "/").lower().startswith(prefixo)
+        ]
+        if entradas:
+            return backup, zip_path, entradas
+    return None
+
+
+def extrair_zip_equipamento(machine, nvr, backup, zip_path: Path):
+    """Extrai os arquivos deste equipamento do ZIP da máquina para um SpooledTemporaryFile (ZIP limpo, sem senha).
+
+    Descriptografa o ZIP da máquina com `machine.zip_password` (pyzipper com fallback zipfile) e descompacta
+    `backup.zip` aninhado sem senha quando for ZIP interno válido. Retorna `(tmp_file, nome_download)`.
+    """
+    prefixo = _prefixo_equipamento(nvr)
+    nome_download = nome_download_individual(nvr, backup)
+
+    pw_plain = None
+    if getattr(machine, "zip_password", None):
+        try:
+            pw_plain = crypto_decrypt(machine.zip_password)
+        except Exception:
+            logger.warning("Falha ao decriptar a senha da máquina %s — tentando sem senha.",
+                           getattr(machine, "name", "?"))
+
+    tmp = tempfile.SpooledTemporaryFile(max_size=64 * 1024 * 1024)
+    gravados: set[str] = set()
+
+    def _gravar(zf_out, nome: str, dados: bytes) -> None:
+        if nome and nome not in gravados:
+            gravados.add(nome)
+            zf_out.writestr(nome, dados)
+
+    def _extrair_de(zf_in, zf_out) -> None:
+        if pw_plain:
+            zf_in.setpassword(pw_plain.encode())
+        for inner_name in zf_in.namelist():
+            norm = inner_name.replace("\\", "/")
+            if norm.endswith("/") or not norm.lower().startswith(prefixo):
+                continue
+            rel_name = norm[len(prefixo):].lstrip("/")
+            if not rel_name:
+                continue
+            data = zf_in.read(inner_name)
+            if rel_name.lower().endswith(".zip") and data.startswith(b"PK\x03\x04"):
+                try:
+                    with zipfile.ZipFile(io.BytesIO(data), "r") as nested_zf:
+                        parent_dir = rel_name.rsplit("/", 1)[0] if "/" in rel_name else ""
+                        for nested_name in nested_zf.namelist():
+                            nested_clean = nested_name.replace("\\", "/").lstrip("/")
+                            if not nested_clean or nested_clean.endswith("/"):
+                                continue
+                            nested_data = nested_zf.read(nested_name)
+                            target_name = f"{parent_dir}/{nested_clean}" if parent_dir else nested_clean
+                            _gravar(zf_out, target_name, nested_data)
+                        continue
+                except Exception:
+                    logger.debug("Arquivo %s não é um zip aninhado válido; mantendo bruto.", inner_name)
+            _gravar(zf_out, rel_name, data)
+
+    try:
+        with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as zf_out:
+            try:
+                with pyzipper.AESZipFile(str(zip_path), "r") as zf_in:
+                    _extrair_de(zf_in, zf_out)
+            except Exception as ex:
+                logger.warning("Falha ao abrir/extrair %s com pyzipper (%s) — tentando zipfile padrão.",
+                               zip_path, ex)
+                with zipfile.ZipFile(str(zip_path), "r") as zf_std:
+                    _extrair_de(zf_std, zf_out)
+    except Exception:
+        tmp.close()
+        raise
+
+    if not gravados:
+        tmp.close()
+        raise ErroEnvio(404, "Nenhum arquivo encontrado para este equipamento no ZIP.")
+    tmp.seek(0)
+    return tmp, nome_download

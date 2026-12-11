@@ -201,6 +201,11 @@ def resend_backup_email(
     date_str = _data_do_backup(b)
     zip_path = _arquivo_zip(b, date_str) if b.zip_filename else None
 
+    incluir_saude = (
+        bool(b.machine.customer.email_incluir_saude)
+        if b.machine.customer is not None
+        else bool(b.machine.email_incluir_saude)
+    )
     email_sent = send_backup_report(
         machine_name=b.machine.name,
         date_str=date_str,
@@ -212,6 +217,7 @@ def resend_backup_email(
         base_url=str(request.base_url),
         public_url=settings.PUBLIC_URL,
         machine_id=b.machine_id,
+        incluir_saude=incluir_saude,
     )
 
     b.email_sent = email_sent or b.email_sent

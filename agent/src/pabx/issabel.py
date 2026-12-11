@@ -260,6 +260,13 @@ def realizar_backup_issabel(equipamento: dict, pasta_data: Path) -> dict:
     s = _nova_sessao(host)
 
     try:
+        if equipamento.get("_somente_verificar"):
+            if not login(s, host, user, pwd):
+                raise ErroPabx("o Issabel recusou o usuário ou a senha")
+            motivo = "Só verificação: PABX acessível; o completo fica guardado no servidor e é refeito quando pedido no painel."
+            logging.info(f"  [PABX] {nome}: {motivo}")
+            return {"nome": nome, "status": "OK", "cameras": None, "motivo": motivo}
+
         nome_arquivo, pode_apagar = _gerar_backup(s, host, user, pwd)
 
         arquivo_destino = pasta_data / nome_arquivo
@@ -294,6 +301,13 @@ def preparar_backup_issabel_tunel(equipamento: dict, limite_memoria: int) -> dic
     logging.info(f"{'='*50} {nome} [PABX Issabel / túnel] (IP: {ip}) {'='*50}")
     s = _nova_sessao(host)
     try:
+        if equipamento.get("_somente_verificar"):
+            if not login(s, host, user, pwd):
+                raise ErroPabx("o Issabel recusou o usuário ou a senha")
+            motivo = "Só verificação: PABX acessível; o completo fica guardado no servidor e é refeito quando pedido no painel."
+            logging.info(f"  [PABX] {nome}: {motivo}")
+            return {"nome": nome, "status": "OK", "cameras": None, "motivo": motivo}
+
         nome_arquivo, pode_apagar = _gerar_backup(s, host, user, pwd)
 
         resp = _abrir_download(s, host, nome_arquivo)

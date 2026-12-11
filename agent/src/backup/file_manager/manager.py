@@ -278,7 +278,7 @@ class FileManager:
 
         # Equipamento com "backup só quando pedido" no backup agendado (1.1.96): o completo já está guardado no
         # servidor; aqui só confere que a origem continua gerando backup (o status das câmeras segue normal).
-        if equipamento.get("_somente_verificar") and not somente_preparar:
+        if equipamento.get("_somente_verificar"):
             data_txt = grupo_recente.date.strftime('%d/%m/%Y')
             logging.info(f"  Só verificação: backup de {data_txt} encontrado na origem "
                          f"({grupo_recente.total_size_mb:.0f} MB). O completo fica guardado no servidor.")
@@ -488,7 +488,7 @@ class FileManager:
                 _capturar_imagens_noite(nome_original, cameras_para_captura, conf, status_cameras)
 
             arquivo_log = get_caminho_csv(caminho_log)
-            if os.path.isfile(arquivo_log):
+            if not equipamento.get("_somente_verificar") and os.path.isfile(arquivo_log):
                 caminho_csv = pasta_eq / "quedas_cameras.csv"
                 shutil.copy2(arquivo_log, caminho_csv)
                 arquivos_copiados.append("quedas_cameras.csv")

@@ -11,7 +11,7 @@ from typing import List, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy.orm import Session, defer
+from sqlalchemy.orm import Session, defer, joinedload
 
 from auth import Contexto, get_contexto, get_contexto_teste
 from database import SessionLocal, get_db
@@ -28,7 +28,7 @@ from schemas import (
 )
 from services import aviso_ping, discos_gravador, historico
 from services.agent_logs import registrar_alteracao
-from services.agenda import agenda_de_dict, agenda_do_equipamento, descrever_agenda, faz_backup
+from services.agenda import TIPOS_SEM_BACKUP, agenda_de_dict, agenda_do_equipamento, descrever_agenda, faz_backup
 from services.antenas import normalizar_config as normalizar_config_antena
 from services import pabx as servico_pabx
 from services.camera_offline import segundos_offline
@@ -156,6 +156,7 @@ def list_equipamentos(
     Cliente inteiro, use visao_geral_cliente ou consultar_cameras. Filtro opcional por tipo."""
     _get_machine_or_404(machine_id, db, ctx)
     q = db.query(NVR).filter(NVR.machine_id == machine_id)
+    q = q.options(joinedload(NVR.machine).joinedload(Machine.customer))
     if tipo:
         q = q.filter(NVR.tipo == _tipo_valido(tipo))
     return q.all()
@@ -205,7 +206,7 @@ def create_equipamento(
         config_extra=config_protegida,
         active=body.active,
         agenda=_agenda_do_corpo(body.agenda),
-        backup_sob_demanda=body.backup_sob_demanda,
+        backup_sob_demanda=False if tipo in TIPOS_SEM_BACKUP else bool(body.backup_sob_demanda),
     )
     db.add(equipamento)
     registrar_alteracao(db, machine_id, ctx.feito_por, f"cadastrou o equipamento '{body.name}' ({tipo}).", body.name)
@@ -226,7 +227,21 @@ def update_equipamento(
     ctx: Contexto = Depends(get_contexto),
 ):
     """Atualiza um equipamento existente."""
-    _, eq = _obter_equipamento(db, ctx, machine_id, equipamento_id)
+    machine, eq = _obter_equipamento(db, ctx, machine_id, equipamento_id)
+
+    tipo_final = _tipo_valido(body.tipo) if body.tipo else (eq.tipo or "").upper()
+    if (
+        tipo_final not in TIPOS_SEM_BACKUP
+        and machine.customer is not None
+        and machine.customer.backup_sob_demanda
+        and "backup_sob_demanda" in body.model_fields_set
+        and body.backup_sob_demanda is not None
+        and bool(body.backup_sob_demanda) != bool(eq.backup_sob_demanda)
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Backup só quando pedido definido pelo cliente '{machine.customer.name}'. Altere no cliente.",
+        )
 
     nome_antigo = eq.name
     antes = {c: copy.deepcopy(getattr(eq, c))
@@ -259,6 +274,9 @@ def update_equipamento(
             eq.tipo = _tipo_valido(value)
         else:
             setattr(eq, field, value)
+
+    if (eq.tipo or "").upper() in TIPOS_SEM_BACKUP:
+        eq.backup_sob_demanda = False
 
     alterados = _campos_alterados(antes, eq)
     if alterados:

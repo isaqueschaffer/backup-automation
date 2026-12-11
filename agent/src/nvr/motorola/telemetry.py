@@ -3,6 +3,7 @@ import re
 import time
 
 from src.nvr.motorola.cameras import abrir_sessao_motorola
+from src.nvr.smart_comum import extrair_contadores_smart
 from src.utils.xml_parser import parse_xml_seguro, texto
 
 TIMEOUT_S = 15
@@ -105,6 +106,7 @@ def coletar_telemetria_motorola(nvr_ip, usuario, senha):
             power_on_days = None
             temperature_c = None
             saude = None
+            smart_contadores = {}
 
             if raiz_sm is not None:
                 content = raiz_sm.find(".//content")
@@ -117,6 +119,16 @@ def coletar_telemetria_motorola(nvr_ip, usuario, senha):
                         power_on_days = dias
                     if temp is not None and -20 <= temp <= 120:
                         temperature_c = temp
+                    itens_smart = content.findall(".//smartItems/item")
+                    if itens_smart:
+                        smart_contadores = extrair_contadores_smart(
+                            (
+                                a.get("id"),
+                                texto(a, "rawValue", None),
+                                texto(a, "smartStatus", None),
+                            )
+                            for a in itens_smart
+                        )
 
             estado = estados.get(disk_id, "")
             if estado == "bad" or saude == "bad":
@@ -133,7 +145,7 @@ def coletar_telemetria_motorola(nvr_ip, usuario, senha):
             device = f"HDD{slot}" if slot else "HDD"
             total_gb = round(size_mb / 1024, 1) if size_mb and size_mb > 0 else None
 
-            discos.append({
+            disco_item = {
                 "device": device,
                 "status": status,
                 "percent": None,
@@ -141,7 +153,9 @@ def coletar_telemetria_motorola(nvr_ip, usuario, senha):
                 "free_gb": None,
                 "power_on_days": power_on_days,
                 "temperature_c": temperature_c,
-            })
+            }
+            disco_item.update(smart_contadores)
+            discos.append(disco_item)
 
         # ---------------------------------------------------------------------
         # 2. REDE (queryNetStatus / queryNetCfg / bandwidth)

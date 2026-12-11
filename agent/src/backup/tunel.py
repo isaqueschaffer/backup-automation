@@ -322,6 +322,15 @@ def _status_da_falha(erro: BaseException) -> str:
     return "CORROMPIDO" if isinstance(erro, _Divergente) else "ERRO"
 
 
+def _modo_tunel(eq: dict, trigger: str) -> Optional[str]:
+    """None = comum; 'verificar' = agendado já com backup guardado no servidor; 'completo' = envia no fluxo."""
+    if not eq.get("backup_sob_demanda"):
+        return None
+    if trigger == "scheduled" and eq.get("backup_guardado_em"):
+        return "verificar"
+    return "completo"
+
+
 def preparar_equipamentos(equipamentos: list, conf: dict, trigger: str, senha_zip: Optional[str] = None) -> List[dict]:
     """Fase 1 (sem gravar nada): acha/baixa o backup de cada equipamento e valida (data, completude, estabilidade).
     Quem está pronto volta com status "PRONTO" e `arquivos_origem` (SMB, SFTP, memória ou fluxo HTTP)."""
@@ -340,16 +349,17 @@ def preparar_equipamentos(equipamentos: list, conf: dict, trigger: str, senha_zi
     for eq in equipamentos:
         tipo = (eq.get("tipo") or "NVR").upper()
         nome = eq.get("name", "equipamento")
+        eq_proc = {**eq, "_somente_verificar": True} if _modo_tunel(eq, trigger) == "verificar" else eq
         try:
             with log_remoto.equipamento_atual(nome):
                 if tipo in ("OLT", "DIGIFORT"):
-                    res = _executar_com_limite(processar_olt, LIMITE_EQUIPAMENTO_S, eq, PASTA_NENHUMA, conf, trigger,
+                    res = _executar_com_limite(processar_olt, LIMITE_EQUIPAMENTO_S, eq_proc, PASTA_NENHUMA, conf, trigger,
                                                somente_preparar=True)
                 elif tipo == "HIKCENTRAL":
-                    res = _executar_com_limite(processar_hikcentral, LIMITE_EQUIPAMENTO_S, eq, PASTA_NENHUMA, conf,
+                    res = _executar_com_limite(processar_hikcentral, LIMITE_EQUIPAMENTO_S, eq_proc, PASTA_NENHUMA, conf,
                                                trigger, somente_preparar=True)
                 elif tipo in despacho:
-                    res = _executar_com_limite(despacho[tipo], LIMITE_EQUIPAMENTO_S, eq)
+                    res = _executar_com_limite(despacho[tipo], LIMITE_EQUIPAMENTO_S, eq_proc)
                 else:
                     logging.warning(f"  Tipo '{tipo}' ({nome}) não tem backup no túnel do Mikrotik.")
                     res = {"nome": nome, "status": "TIPO_NAO_SUPORTADO", "cameras": None}

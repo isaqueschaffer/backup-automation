@@ -11,6 +11,7 @@ Arquivos pequenos (configs) ficam inteiros em memória até LIMITE_MEMORIA; acim
 import io
 import logging
 import re
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -50,6 +51,7 @@ def preparar_nvr(eq: dict, senha_zip: Optional[str]) -> dict:
     logging.info(f"\n{'='*50}\n{nome} [NVR / túnel] (IP: {ip})\n{'='*50}")
 
     marca_up = (marca or "").upper()
+    somente_verificar = bool(eq.get("_somente_verificar"))
 
     def _arquivos_hikvision(cfg):
         saida = []
@@ -62,7 +64,7 @@ def preparar_nvr(eq: dict, senha_zip: Optional[str]) -> dict:
     # Hikvision ou marca não informada: a configuração vem ANTES da verificação de gravação (é ela que trava os NVR
     # mais fracos); depois se completa o que faltou (mesmo fluxo do Windows, src/nvr/hikvision/backup.py)
     config_hik = None
-    if marca_up not in ("MOTOROLA", "INTELBRAS"):
+    if not somente_verificar and marca_up not in ("MOTOROLA", "INTELBRAS"):
         try:
             config_hik = backup_hikvision.baixar_antes_da_gravacao(ip, user, pwd, senha_zip, limite=LIMITE_MEMORIA)
         except LimiteMemoriaExcedido as e:
@@ -88,6 +90,14 @@ def preparar_nvr(eq: dict, senha_zip: Optional[str]) -> dict:
         logging.warning("  Nenhuma câmera encontrada no NVR. Prosseguindo com backup de configurações.")
     logging.info(f"  NVR acessivel (Detectado: {tipo_nvr}).")
     telemetria = coletar_telemetria_nvr(ip, user, pwd, tipo_nvr, marca, config_extra.get("snmp_community"))
+
+    if somente_verificar:
+        motivo = (
+            f"Só verificação: NVR ({tipo_nvr}) acessível; o completo fica guardado no servidor e é "
+            f"refeito quando pedido no painel."
+        )
+        logging.info(f"  {motivo}")
+        return {"nome": nome, "status": "OK", "cameras": cameras_status, "telemetria": telemetria, "motivo": motivo}
 
     arquivos = []
     status = "OK"
@@ -167,6 +177,20 @@ def preparar_defense(eq: dict) -> dict:
     return res
 
 
+def _verificar_defense_recente(nome: str, nome_arq: str, mtime, pasta_origem: str) -> dict:
+    from src.vms.defense import IDADE_MAXIMA_BACKUP_S
+    if mtime and (time.time() - float(mtime)) > IDADE_MAXIMA_BACKUP_S:
+        motivo = f"Nenhum backup recente em {pasta_origem} (mais recente: {nome_arq})"
+        logging.error(f"  [DEFENSE] {nome}: {motivo}")
+        return {"nome": nome, "status": "ERRO", "cameras": None, "motivo": motivo}
+    motivo = (
+        f"Só verificação: backup recente ({nome_arq}) na origem; "
+        f"o completo fica guardado no servidor e é refeito quando pedido no painel."
+    )
+    logging.info(f"  [DEFENSE] {nome}: {motivo}")
+    return {"nome": nome, "status": "OK", "cameras": None, "motivo": motivo}
+
+
 def _preparar_arquivo_defense(eq: dict) -> dict:
     """Arquivo de backup mais recente (.enc/.zip/.dbk/.bak) da `pasta_origem`, por SFTP (`acesso_remoto=sftp`) ou
     por SMB provisionado por SSH (cadastros antigos). Sem `pasta_origem`: ERRO (não há dump do banco no Mikrotik)."""
@@ -176,6 +200,7 @@ def _preparar_arquivo_defense(eq: dict) -> dict:
     nome = eq.get("name", "Defense")
     config_extra = parse_config_extra(eq)
     pasta_origem = config_extra.get("pasta_origem", "")
+    somente_verificar = bool(eq.get("_somente_verificar"))
     erro = {"nome": nome, "status": "ERRO", "cameras": None}
     if not pasta_origem:
         logging.error(f"  [DEFENSE] {nome}: configure a pasta de backup do Defense (pasta_origem). "
@@ -197,6 +222,8 @@ def _preparar_arquivo_defense(eq: dict) -> dict:
             logging.warning(f"  [DEFENSE] {nome}: nenhum arquivo de backup em {pasta.raiz}")
             return {"nome": nome, "status": "SEM_ARQUIVOS", "cameras": None}
         mais_recente = max(arquivos, key=lambda e: e.mtime)
+        if somente_verificar:
+            return _verificar_defense_recente(nome, mais_recente.name, mais_recente.mtime, pasta_origem)
         bf = BackupFile(path=Path(mais_recente.name), file_type="DEFENSE_BACKUP", remote_path=mais_recente.path,
                         is_sftp=True, sftp=pasta, _size=mais_recente.size)
         logging.info(f"  [DEFENSE] {nome}: arquivo encontrado por SFTP — {mais_recente.name}")
@@ -222,6 +249,8 @@ def _preparar_arquivo_defense(eq: dict) -> dict:
             logging.warning(f"  [DEFENSE] {nome}: nenhum arquivo de backup em {alvo.unc_path}")
             return {"nome": nome, "status": "SEM_ARQUIVOS", "cameras": None}
         mais_recente = max(arquivos, key=lambda e: e.stat().st_mtime)
+        if somente_verificar:
+            return _verificar_defense_recente(nome, mais_recente.name, mais_recente.stat().st_mtime, pasta_origem)
         unc = alvo.unc_path.rstrip("\\") + "\\" + mais_recente.name
         bf = BackupFile(path=Path(unc), file_type="DEFENSE_BACKUP", remote_path=unc, is_smb=True)
         logging.info(f"  [DEFENSE] {nome}: arquivo encontrado — {mais_recente.name}")
@@ -241,6 +270,8 @@ def preparar_pabx(eq: dict) -> dict:
 def preparar_vsol(eq: dict) -> dict:
     from src.olt.vsol import realizar_backup_vsol
     res = realizar_backup_vsol(eq, Path("."), em_memoria=True)
+    if eq.get("_somente_verificar"):
+        return res
     dados = res.pop("_dados", None)
     if res.get("status") == "OK" and dados:
         nome_arq, conteudo = dados[0]

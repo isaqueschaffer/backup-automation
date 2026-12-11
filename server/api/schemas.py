@@ -84,6 +84,8 @@ class NVRResponse(NVRBase):
     last_telemetry_status: Optional[Any] = None
     conexao_status: Optional[Any] = None
     updated_at: Optional[datetime] = None
+    # Backup completo só quando pedido: herdado do Cliente (quando o tipo faz backup)
+    backup_sob_demanda_herdado: bool = False
     backup_guardado: Optional[BackupGuardadoInfo] = None
     # Envio em partes em andamento: {nome, tamanho, recebido}
     backup_guardado_envio: Optional[Dict[str, Any]] = None
@@ -103,11 +105,24 @@ class NVRResponse(NVRBase):
         de gravação), mesmo antes do próximo backup. Qualquer tipo: as senhas do config_extra nunca saem do servidor."""
         if isinstance(data, dict):
             return data
-        digifort = (getattr(data, "tipo", None) or "").upper() == "DIGIFORT"
+        tipo = (getattr(data, "tipo", None) or "").upper()
+        digifort = tipo == "DIGIFORT"
         config = getattr(data, "config_extra", None)
-        if not digifort and not tem_segredos(config):
+        maquina = getattr(data, "machine", None)
+        cliente = getattr(maquina, "customer", None) if maquina is not None else None
+        herdado = bool(
+            cliente is not None
+            and getattr(cliente, "backup_sob_demanda", False)
+            and tipo not in ("CAMERA", "ANTENA")
+        )
+        if not digifort and not tem_segredos(config) and not herdado:
             return data
-        campos = {nome: getattr(data, nome, None) for nome in cls.model_fields}
+        campos = {
+            nome: getattr(data, nome, None)
+            for nome in cls.model_fields
+            if nome != "backup_sob_demanda_herdado"
+        }
+        campos["backup_sob_demanda_herdado"] = herdado
         campos["config_extra"] = mascarar_segredos(config)
         if digifort:
             campos["last_recording_status"] = com_nomes_da_galeria(
@@ -243,6 +258,7 @@ class MachineBase(BaseModel):
     agenda_dia_semana: Optional[int] = Field(None, ge=0, le=6)
     agenda_dia_mes: Optional[int] = Field(None, ge=1, le=28)
     email_to: List[str] = []
+    email_incluir_saude: bool = False
     active: bool = True
     # Onde o agente roda: na própria máquina (WINDOWS) ou no MikroTik (acessa cada equipamento pelo IP)
     agente_tipo: Literal["WINDOWS", "MIKROTIK"] = "WINDOWS"
@@ -263,6 +279,7 @@ class MachineUpdate(BaseModel):
     agenda_dia_semana: Optional[int] = Field(None, ge=0, le=6)
     agenda_dia_mes: Optional[int] = Field(None, ge=1, le=28)
     email_to: Optional[List[str]] = None
+    email_incluir_saude: Optional[bool] = None
     active: Optional[bool] = None
     zip_password: Optional[str] = None
     agente_tipo: Optional[Literal["WINDOWS", "MIKROTIK"]] = None
@@ -299,6 +316,11 @@ class MachineResponse(MachineBase):
     queue_order: int = 0
 
     model_config = {"from_attributes": True}
+
+    @field_validator("email_incluir_saude", mode="before")
+    @classmethod
+    def _email_incluir_saude_nulo(cls, v):
+        return bool(v)
 
 
 class MachineWithKey(MachineResponse):
@@ -1015,6 +1037,8 @@ class CustomerBase(BaseModel):
     agenda_frequencia: FrequenciaBackup = "DIARIA"
     agenda_dia_semana: Optional[int] = Field(None, ge=0, le=6)
     agenda_dia_mes: Optional[int] = Field(None, ge=1, le=28)
+    email_incluir_saude: bool = False
+    backup_sob_demanda: bool = False
 
 
 _EMAIL_RE = re.compile(r"^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$")
@@ -1059,6 +1083,8 @@ class CustomerUpdate(BaseModel):
     agenda_dia_semana: Optional[int] = Field(None, ge=0, le=6)
     agenda_dia_mes: Optional[int] = Field(None, ge=1, le=28)
     email_to: Optional[List[str]] = None
+    email_incluir_saude: Optional[bool] = None
+    backup_sob_demanda: Optional[bool] = None
     # Senha do ZIP do cliente (plaintext); "" ou null remove a senha
     zip_password: Optional[str] = None
 
@@ -1089,6 +1115,16 @@ class CustomerResponse(CustomerBase):
     machines: List[MachineResponse] = []  # ordenadas por queue_order
 
     model_config = {"from_attributes": True}
+
+    @field_validator("email_incluir_saude", mode="before")
+    @classmethod
+    def _email_incluir_saude_nulo(cls, v):
+        return bool(v)
+
+    @field_validator("backup_sob_demanda", mode="before")
+    @classmethod
+    def _backup_sob_demanda_nulo(cls, v):
+        return bool(v)
 
 
 class CustomerQueueOrder(BaseModel):

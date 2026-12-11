@@ -10,10 +10,12 @@ import ServerHealthCard from "./ServerHealthCard";
 import { useRotulos } from "../../../../contexts/AuthContext";
 
 // As três colunas: Configuração (dados técnicos recolhidos), Status do Agente e Saúde do Servidor (telemetria)
-export default function MachineInfoCards({ machine, customerEmails, isAgentOnline, nextPingStr, onCopy, nowMs }: {
+export default function MachineInfoCards({ machine, customerEmails, customerIncluirSaude, isAgentOnline, nextPingStr, onCopy, nowMs }: {
   machine: Machine;
   // E-mails do cliente quando a máquina os herda (null = não carregados: usa os da máquina)
   customerEmails: string[] | null;
+  // Se o cliente inclui dados de saúde no e-mail (null = não carregado: usa o da máquina)
+  customerIncluirSaude: boolean | null;
   isAgentOnline: boolean;
   nextPingStr: string;
   onCopy: (v: string) => void;
@@ -21,6 +23,9 @@ export default function MachineInfoCards({ machine, customerEmails, isAgentOnlin
 }) {
   const { singular, singularMin } = useRotulos();
   const emails = (machine.email_from_customer && customerEmails) || machine.email_to || [];
+  const incluirSaudeEmail = machine.email_from_customer && customerIncluirSaude !== null
+    ? customerIncluirSaude
+    : Boolean(machine.email_incluir_saude);
   return (
     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 16, marginBottom: 24 }}>
 
@@ -38,10 +43,25 @@ export default function MachineInfoCards({ machine, customerEmails, isAgentOnlin
           <InfoPill icon={<Clock size={11} />} label="Agenda do Backup"
             value={`${fmtAgenda(agendaDosCampos(machine))}${machine.schedule_from_customer ? ` — definida pelo ${singularMin}` : ""}`} />
           <InfoPill icon={<Mail size={11} />} label={machine.email_from_customer ? `E-mails do relatório (do ${singularMin})` : "E-mails de Notificação"}
-            value={machine.email_from_customer
-              ? <>{emails.join(", ") || "—"}
-                  <span className="text-muted" style={{ fontSize: 12 }}> — definidos pelo {singularMin}, 1 e-mail por rodada</span></>
-              : (emails.join(", ") || "—")} />
+            value={
+              <>
+                <span style={{ display: "block" }}>
+                  {machine.email_from_customer
+                    ? <>{emails.join(", ") || "—"}
+                        <span className="text-muted" style={{ fontSize: 12 }}> — definidos pelo {singularMin}, 1 e-mail por rodada</span></>
+                    : (emails.join(", ") || "—")}
+                </span>
+                <span style={{ display: "block", marginTop: 4, fontSize: 12, color: "var(--text-secondary)", fontWeight: 400 }}>
+                  Saúde dos equipamentos no e-mail:{" "}
+                  <strong style={{ color: incluirSaudeEmail ? "var(--ok)" : "var(--text-muted)", fontWeight: 600 }}>
+                    {incluirSaudeEmail ? "Sim" : "Não"}
+                  </strong>
+                  {machine.email_from_customer && (
+                    <span className="text-muted"> (definido pelo {singularMin})</span>
+                  )}
+                </span>
+              </>
+            } />
           {/* Dados de instalação: recolhidos (só servem para configurar o agente ou dar suporte) */}
           <details className="detalhes-tecnicos">
             <summary>Dados técnicos do agente</summary>

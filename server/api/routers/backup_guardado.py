@@ -8,18 +8,21 @@ Painel:
 - GET /api/v1/machines/{machine_id}/equipamentos/{equipamento_id}/backup-guardado/link → link assinado (15 min)
 - GET /api/v1/backup-guardado/{equipamento_id}?e=&t=                         → o arquivo (sem login: vale a assinatura)
 """
+from types import SimpleNamespace
 from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from auth import Contexto, get_contexto, get_current_machine
-from database import get_db
+from database import encerrar_transacao, get_db
 from models import Machine, NVR
 from services import backup_guardado as guardado
+from services.agenda import TIPOS_SEM_BACKUP
+from services.backup_runs import iter_file
 from services.escopo import obter_maquina
 
 agent_router = APIRouter(prefix="/api/v1/agent/backup-guardado", tags=["agent-backup-guardado"])
@@ -129,3 +132,64 @@ def baixar_backup_guardado(equipamento_id: UUID, e: int = 0, t: Optional[str] = 
     if caminho is None:
         raise HTTPException(status_code=404, detail="Backup guardado não encontrado.")
     return FileResponse(caminho, media_type="application/zip", filename=caminho.name)
+
+
+@painel_router.get("/api/v1/machines/{machine_id}/equipamentos/{equipamento_id}/backup/link")
+def link_do_backup_individual(machine_id: UUID, equipamento_id: UUID, db: Session = Depends(get_db),
+                              ctx: Contexto = Depends(get_contexto)):
+    """Link temporário (15 min) para baixar o backup mais recente do equipamento (guardado ou da máquina)."""
+    machine = obter_maquina(db, ctx, machine_id)
+    nvr = guardado.obter_equipamento_da_maquina(db, machine.id, equipamento_id)
+    if not nvr:
+        raise HTTPException(status_code=404, detail="Este equipamento não tem backup disponível no servidor.")
+    if guardado.arquivo_guardado(machine, nvr) is not None:
+        caminho, expira = guardado.link_download(str(nvr.id))
+        info = nvr.backup_guardado or {}
+        return {
+            "url": caminho,
+            "expira": expira,
+            "arquivo": info.get("arquivo"),
+            "tamanho": info.get("tamanho"),
+            "origem": "guardado",
+        }
+    if (nvr.tipo or "").upper() not in TIPOS_SEM_BACKUP:
+        achado = guardado.encontrar_backup_individual(db, machine, nvr)
+        if achado is not None:
+            backup, _zip_path, _entradas = achado
+            caminho, expira = guardado.link_download_individual(str(nvr.id))
+            return {
+                "url": caminho,
+                "expira": expira,
+                "arquivo": guardado.nome_download_individual(nvr, backup),
+                "tamanho": None,
+                "origem": "maquina",
+            }
+    raise HTTPException(status_code=404, detail="Este equipamento não tem backup disponível no servidor.")
+
+
+@painel_router.get("/api/v1/backup-individual/{equipamento_id}")
+def baixar_backup_individual(equipamento_id: UUID, e: int = 0, t: Optional[str] = None,
+                             db: Session = Depends(get_db)):
+    """Download individual pelo link assinado, extraindo os arquivos do equipamento do ZIP mais recente da máquina."""
+    if not guardado.link_individual_valido(str(equipamento_id), e, t or ""):
+        raise HTTPException(status_code=403, detail="Link expirado ou inválido. Gere outro no painel.")
+    nvr = guardado.obter_equipamento(db, equipamento_id)
+    if not nvr or not nvr.machine:
+        raise HTTPException(status_code=404, detail="Backup individual não encontrado.")
+    achado = guardado.encontrar_backup_individual(db, nvr.machine, nvr)
+    if achado is None:
+        raise HTTPException(status_code=404, detail="Backup individual não encontrado.")
+    backup, zip_path, _entradas = achado
+    machine_snap = SimpleNamespace(name=nvr.machine.name, zip_password=nvr.machine.zip_password)
+    nvr_snap = SimpleNamespace(name=nvr.name, tipo=nvr.tipo)
+    backup_snap = SimpleNamespace(started_at=backup.started_at, created_at=backup.created_at)
+    encerrar_transacao(db)
+    try:
+        tmp, nome = guardado.extrair_zip_equipamento(machine_snap, nvr_snap, backup_snap, zip_path)
+    except guardado.ErroEnvio as err:
+        raise HTTPException(status_code=err.status, detail=err.mensagem)
+    return StreamingResponse(
+        iter_file(tmp),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{nome}"'},
+    )

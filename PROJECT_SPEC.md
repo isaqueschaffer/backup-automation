@@ -247,6 +247,7 @@ No ambiente local (`docker-compose.local.yml`) o layout é outro: Nginx na porta
 | agenda_dia_mes | INTEGER | int | NULL | — (MENSAL: 1 a 28) |
 | zip_password | TEXT | str | NULL | — |
 | email_to | ARRAY(VARCHAR) | List[str] | NOT NULL | [] |
+| email_incluir_saude | BOOLEAN | bool | NOT NULL | FALSE (inclui dados de saúde da máquina/equipamentos no e-mail quando sem Cliente) |
 | active | BOOLEAN | bool | NOT NULL | TRUE |
 | last_seen | TIMESTAMP WITHOUT TIME ZONE | datetime naive | NULL | — |
 | last_backup_at | TIMESTAMP WITHOUT TIME ZONE | datetime naive | NULL | — |
@@ -273,6 +274,8 @@ No ambiente local (`docker-compose.local.yml`) o layout é outro: Nginx na porta
 | queue_active | BOOLEAN | bool | NOT NULL | FALSE (fila sequencial de backup em andamento) |
 | queue_current_index | INTEGER | int | NULL | — (posição atual na fila) |
 | email_to | ARRAY(VARCHAR) | List[str] | NOT NULL | [] (destinatários do e-mail único por rodada) |
+| email_incluir_saude | BOOLEAN | bool | NOT NULL | FALSE (inclui dados de saúde das máquinas/equipamentos no e-mail da rodada) |
+| backup_sob_demanda | BOOLEAN | bool | NOT NULL | FALSE ("Backup completo só quando pedido" aplicado a todos os equipamentos das máquinas do Cliente) |
 | zip_password | TEXT | str | NULL | — (Fernet; NULL = ZIP do Cliente sem senha) |
 | created_at | TIMESTAMP WITHOUT TIME ZONE | datetime naive | NOT NULL | utcnow() |
 | conta_id | UUID | uuid.UUID | NULL | — (FK `contas.id` ON DELETE RESTRICT; conta dona do Cliente/Setor) |
@@ -749,6 +752,8 @@ Todas as rotas de dados abaixo (máquinas, equipamentos, Clientes/Setores, dashb
 | GET/PUT/DELETE | `/api/v1/machines/{id}/equipamentos/{eq_id}` | Gerenciar equipamento (`agenda`: objeto = agenda própria; `null` explícito = volta a seguir a da máquina; ausente = mantém) |
 | GET | `/api/v1/machines/{id}/equipamentos/{eq_id}/backup-guardado/link` | Link assinado (15 min) para baixar o backup completo guardado (404 sem guardado ou máquina de outra conta) |
 | GET | `/api/v1/backup-guardado/{eq_id}?e=&t=` | O arquivo guardado; sem login, vale a assinatura (HMAC do `SECRET_KEY`, expira em `e`); inválida/expirada = 403 |
+| GET | `/api/v1/machines/{id}/equipamentos/{eq_id}/backup/link` | Link assinado (15 min) para download individual de qualquer equipamento com backup (usa o guardado se existir ou extrai do último ZIP da máquina; 404 sem backup ou máquina de outra conta) |
+| GET | `/api/v1/backup-individual/{eq_id}?e=&t=` | ZIP individual extraído do último backup da máquina; sem login, vale a assinatura HMAC separada (expira em `e`; inválida/expirada = 403) |
 | POST | `/api/v1/machines/{id}/equipamentos/{eq_id}/trigger-backup` | Backup só deste equipamento, fora da agenda (400 para câmera/antena/inativo; agente < 1.1.75 faz a máquina inteira) |
 | POST | `/api/v1/machines/{id}/equipamentos/{eq_id}/test-rtsp` | Tarefa RTSP via agente (409 se já houver uma pendente) |
 | POST | `/api/v1/machines/{id}/equipamentos/{eq_id}/testar-conexao` | "Testar conexão": volta na hora com `{task_id, etapas, concluido, ok, mensagem, segundos}`; máquina offline = `concluido` com erro e `task_id` nulo; teste em andamento do mesmo equipamento é reaproveitado |

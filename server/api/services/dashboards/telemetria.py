@@ -148,7 +148,11 @@ def telemetria_equipamento_publica(raw: Any) -> Optional[Dict[str, Any]]:
                 item_d["device"] = str(d["device"])[:40]
             st = d.get("status")
             item_d["status"] = str(st).upper()[:30] if st is not None else None
-            for nk in ("percent", "total_gb", "free_gb", "power_on_days", "temperature_c"):
+            for nk in (
+                "percent", "total_gb", "free_gb", "power_on_days", "temperature_c",
+                "setores_realocados", "setores_pendentes", "setores_incorrigiveis",
+                "erros_crc", "desligamentos_bruscos",
+            ):
                 item_d[nk] = numero(d.get(nk))
             disks_out.append(item_d)
 

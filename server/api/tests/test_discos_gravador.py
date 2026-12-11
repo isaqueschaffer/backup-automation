@@ -110,3 +110,37 @@ def test_historico_e_rota_de_posicao_vazia(db):
     assert db.query(HistoricoEvento).filter(HistoricoEvento.fim.is_(None)).count() == 0
     with pytest.raises(HTTPException):
         rotas.marcar_disco_vazio(mid, nvr.id, PosicaoDisco(device="HD9"), db=db, ctx=ctx)
+
+
+def test_telemetria_equipamento_publica_repassa_smart_nvr():
+    bruta = {
+        "disks": [{
+            "device": "HDD1",
+            "status": "OK",
+            "serial": "SEGREDO-NAO-VAZAR",
+            "power_on_days": 120,
+            "temperature_c": 38,
+            "setores_realocados": 0,
+            "setores_pendentes": 0,
+            "setores_incorrigiveis": None,
+            "erros_crc": 1,
+            "desligamentos_bruscos": 78,
+        }, {
+            "device": "HDD2",
+            "status": "OK",
+            "setores_realocados": "5",
+            "erros_crc": True,
+        }],
+    }
+    pub = telemetria_equipamento_publica(bruta)
+    d1, d2 = pub["disks"]
+    assert "serial" not in d1
+    assert d1["setores_realocados"] == 0
+    assert d1["setores_pendentes"] == 0
+    assert d1["setores_incorrigiveis"] is None
+    assert d1["erros_crc"] == 1
+    assert d1["desligamentos_bruscos"] == 78
+    assert d2["setores_realocados"] is None
+    assert d2["erros_crc"] is None
+    assert not equipamento_tem_problema(pub)
+

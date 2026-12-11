@@ -356,6 +356,7 @@ def send_run_email(db: Session, run: CustomerBackupRun, base_url: Optional[str] 
             public_url=settings.PUBLIC_URL,
             base_url=base_url,
             manual_machine_name=manual_name,
+            incluir_saude=bool(customer.email_incluir_saude) if customer is not None else False,
         )
     except Exception:
         logger.exception("Falha ao montar/enviar o e-mail da rodada %s", run.id)
