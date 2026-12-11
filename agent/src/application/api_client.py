@@ -634,6 +634,24 @@ def enviar_backup_guardado(conf: dict, equipamento_id: str, caminho_zip: Path, s
     return True
 
 
+def enviar_backup_guardado_fluxo(conf: dict, equipamento_id: str, nome_zip: str, pedacos) -> bool:
+    """Envio em fluxo (túnel do Mikrotik) de backup completo sob demanda, sem gravar no roteador."""
+    try:
+        r = _requisitar(
+            conf, "PUT", f"/api/v1/agent/backup-guardado/{equipamento_id}/fluxo",
+            headers_extra={"Content-Type": "application/zip"},
+            params={"nome": nome_zip},
+            data=pedacos,
+            timeout=TIMEOUT_SERVER * 5,
+        )
+        r.raise_for_status()
+        logging.info(f"  Backup guardado no servidor (fluxo): {nome_zip}.")
+        return True
+    except Exception as e:
+        logging.error(f"  Backup guardado: falha no envio em fluxo: {e}")
+        return False
+
+
 def upload_zip_stream(conf: dict, backup_id: str, nome_zip: str, pedacos, device_type: str = "MIXED") -> bool:
     """Envio em túnel (agente do Mikrotik): `pedacos` é um iterador de bytes (o ZIP sendo montado) e o corpo vai em
     pedaços (Transfer-Encoding: chunked), sem arquivo no disco. Se o iterador falhar no meio, a conexão cai e o

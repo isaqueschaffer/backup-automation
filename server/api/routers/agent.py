@@ -46,6 +46,7 @@ from services.agent_logs import EVENTO_DETALHE, podar_logs
 # `_ultimo_horario_agendado` é importado daqui pelos testes.
 from services.agenda import (
     RECUPERACAO_TOLERANCIA_MIN,
+    TIPOS_SEM_BACKUP,
     agenda_do_equipamento,
     descrever_agenda,
     equipamentos_atrasados,
@@ -160,6 +161,8 @@ def _build_cameras_config(machine: Machine, nvr: NVR):
 
 def equipamento_para_agente(machine: Machine, nvr: NVR) -> AgentEquipamento:
     """O equipamento como o agente o recebe (senha aberta): usado em /agent/config e no "Testar conexão"."""
+    herdado = bool(machine.customer is not None and machine.customer.backup_sob_demanda)
+    sob_demanda = False if (nvr.tipo or "").upper() in TIPOS_SEM_BACKUP else bool(nvr.backup_sob_demanda or herdado)
     return AgentEquipamento(
         tipo=nvr.tipo or "NVR",
         name=nvr.name,
@@ -170,7 +173,7 @@ def equipamento_para_agente(machine: Machine, nvr: NVR) -> AgentEquipamento:
         cameras_config=_build_cameras_config(machine, nvr),
         id=str(nvr.id),
         agenda=agenda_do_equipamento(nvr, machine),
-        backup_sob_demanda=bool(nvr.backup_sob_demanda),
+        backup_sob_demanda=sob_demanda,
         backup_guardado_em=_guardado_em(nvr),
     )
 
@@ -1026,6 +1029,11 @@ def _registrar_zip_recebido(db, request, machine, backup, backup_id, zip_path, z
         return {"status": "ok", "zip_size": zip_size, "email_sent": False}
 
     # Máquina sem Cliente: e-mail a cada envio
+    incluir_saude = (
+        bool(machine.customer.email_incluir_saude)
+        if machine.customer is not None
+        else bool(machine.email_incluir_saude)
+    )
     email_sent = send_backup_report(
         machine_name=machine.name,
         date_str=date_str,
@@ -1037,6 +1045,7 @@ def _registrar_zip_recebido(db, request, machine, backup, backup_id, zip_path, z
         base_url=str(request.base_url),
         public_url=settings.PUBLIC_URL,
         machine_id=machine.id,
+        incluir_saude=incluir_saude,
     )
     backup.email_sent = email_sent or backup.email_sent
     registrar_resultado_email(db, machine, email_sent)

@@ -388,7 +388,7 @@ def construir_cameras(ctx: ContextoDados, config: ConfigCameras) -> Dict[str, An
 # ─── Gravadores (CPU, RAM e discos) ────────────────────────────────────
 METRICAS_TELEMETRIA = (
     "cpu", "ram", "uptime",
-    "disco_uso", "disco_temperatura", "disco_saude", "disco_capacidade", "disco_idade",
+    "disco_uso", "disco_temperatura", "disco_saude", "disco_capacidade", "disco_idade", "disco_smart",
 )
 MetricaTelemetria = Literal[METRICAS_TELEMETRIA]
 # Campos de cada disco que cada métrica de disco mostra
@@ -398,6 +398,7 @@ _CAMPOS_DISCO = {
     "disco_saude": ("status",),
     "disco_capacidade": ("total_gb", "free_gb"),
     "disco_idade": ("power_on_days",),
+    "disco_smart": ("setores_realocados", "setores_pendentes", "setores_incorrigiveis", "erros_crc", "desligamentos_bruscos"),
 }
 
 
@@ -405,7 +406,7 @@ class ConfigTelemetriaEquipamentos(BaseModel):
     model_config = {"extra": "forbid"}
     equipamentos: List[UUID] = Field(default_factory=list, max_length=500)
     apenas_problemas: bool = False
-    metricas: List[MetricaTelemetria] = Field(default_factory=list, max_length=8)
+    metricas: List[MetricaTelemetria] = Field(default_factory=list, max_length=9)
     discos: Dict[UUID, List[str]] = Field(default_factory=dict)
 
     @field_validator("metricas")

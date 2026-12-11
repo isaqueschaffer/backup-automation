@@ -76,7 +76,7 @@ export default function MachinesPage() {
         zip_password: form.zip_password || undefined,
         agente_tipo: form.agente_tipo,
         active: true,
-        ...(customer ? { customer_id: customer.id } : {}),
+        ...(customer ? { customer_id: customer.id } : { email_incluir_saude: form.email_incluir_saude }),
       });
       setNewKey({ id: data.id, name: data.name, api_key: data.api_key || "" });
       setShowCreate(false);

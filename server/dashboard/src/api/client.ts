@@ -90,6 +90,11 @@ export const linkBackupGuardado = (machineId: string, eqId: string) =>
   api.get<{ url: string; expira: string; arquivo: string; tamanho: number }>(
     `/machines/${machineId}/equipamentos/${eqId}/backup-guardado/link`,
   ).then((r) => ({ ...r.data, url: `${API_BASE}${r.data.url}` }));
+// Download individual de qualquer equipamento que faz backup (guardado no servidor ou extraído do último ZIP da máquina)
+export const linkBackupIndividual = (machineId: string, eqId: string) =>
+  api.get<{ url: string; expira: number; arquivo: string; tamanho?: number | null; origem?: "guardado" | "maquina" }>(
+    `/machines/${machineId}/equipamentos/${eqId}/backup/link`,
+  ).then((r) => ({ ...r.data, url: `${API_BASE}${r.data.url}` }));
 export const triggerBackupAll = () =>
   api.post("/machines/trigger-backup-all").then((r) => r.data);
 export const restartAgentAll = () =>
@@ -215,6 +220,8 @@ export const createCustomer = (data: {
   agenda_dia_semana?: number | null;
   agenda_dia_mes?: number | null;
   email_to: string[];
+  email_incluir_saude?: boolean;
+  backup_sob_demanda?: boolean;
   active: boolean;
   zip_password?: string;
 }): Promise<Customer> => api.post("/clients", data).then((r) => r.data);
@@ -230,6 +237,8 @@ export const updateCustomer = (
     agenda_dia_semana: number | null;
     agenda_dia_mes: number | null;
     email_to: string[];
+    email_incluir_saude: boolean;
+    backup_sob_demanda: boolean;
     active: boolean;
     zip_password: string | null;
   }>

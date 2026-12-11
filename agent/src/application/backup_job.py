@@ -78,8 +78,10 @@ def processar_nvr(equipamento: dict, zip_password: str, pasta_data: Path, conf: 
     )
     logging.info(f"\n{'='*50}\n{nome} [NVR] (IP: {ip})\n{'='*50}")
 
+    somente_verificar = bool(equipamento.get("_somente_verificar"))
     pasta_nvr = pasta_data
-    pasta_nvr.mkdir(parents=True, exist_ok=True)
+    if not somente_verificar:
+        pasta_nvr.mkdir(parents=True, exist_ok=True)
 
     config_extra = parse_config_extra(equipamento)
     marca = config_extra.get("marca")
@@ -87,7 +89,7 @@ def processar_nvr(equipamento: dict, zip_password: str, pasta_data: Path, conf: 
 
     # Hikvision ou marca não informada: tenta a configuração antes (Intelbras e Motorola têm caminho próprio)
     config_hik = None
-    if marca_up not in ("MOTOROLA", "INTELBRAS"):
+    if not somente_verificar and marca_up not in ("MOTOROLA", "INTELBRAS"):
         config_hik = backup_hikvision.baixar_antes_da_gravacao(ip, user, pwd, zip_password)
 
     retorno = verificar_gravacao_nvr(ip, user, pwd, marca)
@@ -114,6 +116,14 @@ def processar_nvr(equipamento: dict, zip_password: str, pasta_data: Path, conf: 
     logging.info(f"  NVR acessivel (Detectado: {tipo_nvr}).")
 
     telemetria = coletar_telemetria_nvr(ip, user, pwd, tipo_nvr, marca, config_extra.get("snmp_community"))
+
+    if somente_verificar:
+        motivo = (
+            f"Só verificação: NVR ({tipo_nvr}) acessível; o completo fica guardado no servidor e é "
+            f"refeito quando pedido no painel."
+        )
+        logging.info(f"  {motivo}")
+        return {"nome": nome, "status": "OK", "cameras": cameras_status, "telemetria": telemetria, "motivo": motivo}
 
     status = "OK"
     motivo = ""
@@ -502,17 +512,22 @@ def run_backup(trigger: str = "scheduled", somente=None, agendado_para=None):
             planilha = res.pop("_planilha", None)
 
             if planilha is not None:
-                try:
-                    destino = _guardar_planilha(planilha, TEMP_DIR_FINAL, customer_name, client_name, nome, planilhas)
-                    logging.info(f"  Planilha do NVR salva em NVR/PLANILHA/{destino.name}")
-                except Exception:
-                    logging.warning(f"  Nao foi possivel guardar a planilha do NVR {nome}.", exc_info=True)
+                if modo == "completo":
+                    destino_planilha = pasta_trabalho / Path(planilha).name
+                    if Path(planilha).resolve() != destino_planilha.resolve():
+                        shutil.move(str(planilha), str(destino_planilha))
+                else:
+                    try:
+                        destino = _guardar_planilha(planilha, TEMP_DIR_FINAL, customer_name, client_name, nome, planilhas)
+                        logging.info(f"  Planilha do NVR salva em NVR/PLANILHA/{destino.name}")
+                    except Exception:
+                        logging.warning(f"  Nao foi possivel guardar a planilha do NVR {nome}.", exc_info=True)
 
             # Monta a estrutura final
             pasta_final_eq = TEMP_DIR_FINAL / tipo / f"backup_{tipo.lower()}_{nome_safe}"
             pasta_final_eq.mkdir(parents=True, exist_ok=True)
 
-            if modo == "completo" and res.get("status") == "OK" and any(pasta_trabalho.iterdir()):
+            if modo == "completo" and res.get("status") in ("OK", "PARCIAL") and any(pasta_trabalho.iterdir()):
                 # Vai inteiro para o servidor em partes (enviar_guardados), fora do ZIP da máquina
                 with log_remoto.equipamento_atual(nome):
                     guardado = _preparar_guardado(eq, pasta_trabalho, zip_password)
@@ -520,10 +535,14 @@ def run_backup(trigger: str = "scheduled", somente=None, agendado_para=None):
                     res = {**res, "status": "ERRO", "motivo": "Não foi possível criar o ZIP do backup completo."}
                 shutil.rmtree(pasta_trabalho, ignore_errors=True)
                 pasta_trabalho.mkdir(parents=True, exist_ok=True)
+            elif modo == "completo":
+                # Falhou em modo completo: nunca empacota arquivo incompleto no ZIP diário da máquina
+                shutil.rmtree(pasta_trabalho, ignore_errors=True)
+                pasta_trabalho.mkdir(parents=True, exist_ok=True)
 
             # Cria o ZIP interno sem senha
             zip_interno_path = pasta_final_eq / "backup.zip"
-            if any(pasta_trabalho.iterdir()):
+            if modo != "completo" and any(pasta_trabalho.iterdir()):
                 criar_zip(pasta_trabalho, zip_interno_path, senha=None)
         except Exception:
             logging.error(f"  Falha inesperada no backup do equipamento {nome}. Seguindo para o proximo.",

@@ -27,6 +27,11 @@ export interface NVRTelemetryDisk {
   free_gb?: number | null;
   power_on_days?: number | null;
   temperature_c?: number | null;
+  setores_realocados?: number | null;
+  setores_pendentes?: number | null;
+  setores_incorrigiveis?: number | null;
+  erros_crc?: number | null;
+  desligamentos_bruscos?: number | null;
 }
 
 export interface NVRTelemetryNet {
@@ -271,7 +276,7 @@ export interface EqForm {
   // Agenda do backup: própria (agenda_propria) ou a da Máquina/Cliente
   agenda_propria?: boolean;
   agenda?: AgendaBackup;
-  // Backup completo só quando pedido no painel; o agendado só verifica (tipos com pasta de origem)
+  // Backup completo só quando pedido no painel; o agendado só verifica
   backup_sob_demanda?: boolean;
 }
 
@@ -383,8 +388,9 @@ export interface NVR {
   agenda?: AgendaBackup | null;
   ultimo_backup_em?: string | null; // UTC sem fuso
   gravacao_lida_em?: string | null; // data do mapa de gravação (backup ou leitura pelo painel), UTC sem fuso
-  // "Backup completo só quando pedido" (Digifort/OLT/HikCentral grandes): o completo fica guardado no servidor
+  // "Backup completo só quando pedido" (equipamentos que fazem backup): o completo fica guardado no servidor
   backup_sob_demanda?: boolean;
+  backup_sob_demanda_herdado?: boolean;
   backup_guardado?: BackupGuardadoInfo | null;
   backup_guardado_envio?: { nome?: string; tamanho?: number; iniciado_em?: string } | null;
   active: boolean;
@@ -452,6 +458,7 @@ export interface Machine {
   agenda_dia_semana?: number | null;
   agenda_dia_mes?: number | null;
   email_to: string[];
+  email_incluir_saude?: boolean;
   zip_password?: string;
   active: boolean;
   last_seen: string | null;
@@ -662,6 +669,8 @@ export interface Customer {
   agenda_dia_mes?: number | null;
   // Destinatários do e-mail único por rodada (relatório de todas as máquinas)
   email_to: string[];
+  email_incluir_saude?: boolean;
+  backup_sob_demanda?: boolean;
   created_at: string;
   machines_total: number;
   machines_online: number;

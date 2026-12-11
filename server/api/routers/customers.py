@@ -136,6 +136,8 @@ def _to_response(customer: Customer, db: Session, commit: bool = True, ctx: Opti
         agenda_dia_mes=customer.agenda_dia_mes,
         created_at=customer.created_at,
         email_to=list(customer.email_to or []),
+        email_incluir_saude=bool(customer.email_incluir_saude),
+        backup_sob_demanda=bool(customer.backup_sob_demanda),
         machines_total=len(maquinas),
         machines_online=machines_online,
         health=_compute_health(maquinas),
@@ -172,6 +174,8 @@ def create_customer(body: CustomerCreate, db: Session = Depends(get_db), ctx: Co
         description=body.description or None,
         active=body.active,
         email_to=body.email_to,
+        email_incluir_saude=body.email_incluir_saude,
+        backup_sob_demanda=bool(body.backup_sob_demanda),
         zip_password=encrypted_pw,
     )
     aplicar_agenda(customer, montar_agenda(body.agenda_frequencia, body.backup_hour, body.backup_minute,

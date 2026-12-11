@@ -266,6 +266,14 @@ def registrar_cameras(db: Session, nvr: NVR, lista: Any, agora: datetime, gravac
         gravar_leitura(db, nvr.machine_id, "CAMERAS", valores, agora, equipamento_id=nvr.id, rotulo=nvr.name)
 
 
+def _setores_ruins(d: Dict[str, Any]) -> Optional[float]:
+    """Setores ruins do HD do gravador (realocados+pendentes+incorrigíveis); None se o firmware não informou nenhum
+    (agente antigo/Intelbras: a série nem é criada, em vez de gravar zero)."""
+    presentes = [n for k in ("setores_realocados", "setores_pendentes", "setores_incorrigiveis")
+                 if (n := numero(d.get(k))) is not None]
+    return sum(presentes) if presentes else None
+
+
 def registrar_gravador(db: Session, nvr: NVR, telemetria: Any, agora: datetime) -> None:
     """CPU, RAM e HDs do gravador (vêm no relatório de backup)."""
     if not isinstance(telemetria, dict):
@@ -278,6 +286,8 @@ def registrar_gravador(db: Session, nvr: NVR, telemetria: Any, agora: datetime) 
         nome = str(d.get("device") or f"HD {i}")[:60]
         valores[f"disco:{nome}"] = d.get("percent")
         valores[f"temp:{nome}"] = d.get("temperature_c")
+        valores[f"setores:{nome}"] = _setores_ruins(d)
+        valores[f"crc:{nome}"] = d.get("erros_crc")
         situacao = str(d.get("status") or "").upper()
         estado = "OK" if situacao in _DISCO_GRAVADOR_OK else (None if situacao in _DISCO_GRAVADOR_INCERTO else situacao)
         estados[nome] = (nome, estado, None)

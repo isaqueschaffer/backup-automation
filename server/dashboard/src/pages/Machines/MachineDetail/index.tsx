@@ -102,11 +102,13 @@ export default function MachineDetail() {
   const [testeConexao, setTesteConexao] = useState<{ eqId: string; eqNome: string; eqTipo: string; origem: "salvar" | "card"; formDigitado?: EqForm } | null>(null);
   const [editingEqId, setEditingEqId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<EditMachineForm>({
-    name: "", agenda: normalizarAgenda({ hora: 2, minuto: 0 }), email_to: "", zip_password: "", agente_tipo: "WINDOWS",
+    name: "", agenda: normalizarAgenda({ hora: 2, minuto: 0 }), email_to: "", email_incluir_saude: false, zip_password: "", agente_tipo: "WINDOWS",
   });
   const [saving, setSaving] = useState(false);
-  // E-mails efetivos quando vêm do cliente (null = ainda não carregados ou máquina sem cliente)
+  // E-mails efetivos, saúde no e-mail e modo sob demanda quando vêm do cliente (null = ainda não carregados ou máquina sem cliente)
   const [customerEmails, setCustomerEmails] = useState<string[] | null>(null);
+  const [customerIncluirSaude, setCustomerIncluirSaude] = useState<boolean | null>(null);
+  const [customerSobDemanda, setCustomerSobDemanda] = useState<boolean | null>(null);
   // Diferença entre relógio do servidor e do navegador, para a contagem do próximo ping andar a cada segundo
   const [serverSkewMs, setServerSkewMs] = useState(0);
 
@@ -182,17 +184,28 @@ export default function MachineDetail() {
     return () => { clearInterval(t1); clearInterval(t2); };
   }, [id, load]);
 
-  // Busca os e-mails do cliente só quando muda o vínculo (não a cada polling)
-  const emailCustomerId = machine?.email_from_customer ? machine.customer_id ?? null : null;
+  // Busca dados do cliente (e-mails, saúde e backup sob demanda) só quando muda o vínculo (não a cada polling)
+  const customerId = machine?.customer_id ?? null;
+  const emailFromCustomer = Boolean(machine?.email_from_customer);
   useEffect(() => {
     setCustomerEmails(null);
-    if (!emailCustomerId) return;
+    setCustomerIncluirSaude(null);
+    setCustomerSobDemanda(null);
+    if (!customerId) return;
     let cancelled = false;
-    fetchCustomer(emailCustomerId)
-      .then(c => { if (!cancelled) setCustomerEmails(c.email_to || []); })
+    fetchCustomer(customerId)
+      .then(c => {
+        if (!cancelled) {
+          if (emailFromCustomer) {
+            setCustomerEmails(c.email_to || []);
+            setCustomerIncluirSaude(Boolean(c.email_incluir_saude));
+          }
+          setCustomerSobDemanda(Boolean(c.backup_sob_demanda));
+        }
+      })
       .catch(() => { /* mantém null: o card mostra os e-mails da máquina */ });
     return () => { cancelled = true; };
-  }, [emailCustomerId]);
+  }, [customerId, emailFromCustomer]);
 
   const nextPingMs = machine?.last_seen && machine.active && machine.is_online
     ? serverUtcMs(machine.last_seen) + AGENT_PING_INTERVAL_MS
@@ -262,7 +275,11 @@ export default function MachineDetail() {
   };
 
   const handleSaveEquipamento = async () => {
-    const { error, payload } = buildEqPayload(eqForm, editingEqId, machine?.agente_tipo);
+    const eqEditando = editingEqId ? equipamentos.find(e => e.id === editingEqId) : undefined;
+    const sobDemandaHerdado = eqEditando
+      ? Boolean(eqEditando.backup_sob_demanda_herdado)
+      : Boolean(customerSobDemanda || equipamentos.some(e => e.backup_sob_demanda_herdado));
+    const { error, payload } = buildEqPayload(eqForm, editingEqId, machine?.agente_tipo, sobDemandaHerdado);
     if (error || !payload) { toast(error || "Dados inválidos.", "error"); return; }
 
     setSaving(true);
@@ -348,6 +365,9 @@ export default function MachineDetail() {
       name: machine.name,
       agenda: agendaDosCampos(machine),
       email_to: ((machine.email_from_customer && customerEmails) || machine.email_to || []).join(", "),
+      email_incluir_saude: machine.email_from_customer && customerIncluirSaude !== null
+        ? customerIncluirSaude
+        : Boolean(machine.email_incluir_saude),
       zip_password: "",
       agente_tipo: machine.agente_tipo || "WINDOWS",
     });
@@ -365,7 +385,10 @@ export default function MachineDetail() {
         zip_password: editForm.zip_password || undefined,
         agente_tipo: editForm.agente_tipo,
       };
-      if (!machine?.email_from_customer) payload.email_to = parseEmails(editForm.email_to);
+      if (!machine?.email_from_customer) {
+        payload.email_to = parseEmails(editForm.email_to);
+        payload.email_incluir_saude = editForm.email_incluir_saude;
+      }
       if (!machine?.schedule_from_customer) Object.assign(payload, camposDaAgenda(editForm.agenda));
       await updateMachine(id!, payload);
       toast("Máquina atualizada!", "success");
@@ -468,7 +491,7 @@ export default function MachineDetail() {
 
       {abaHistorico ? <HistoricoAba key={id} machineId={id!} /> : (<>
       {/* ── Configuração, status do agente e saúde do servidor (primeiro, a pedido do usuário) ── */}
-      <MachineInfoCards machine={machine} customerEmails={customerEmails} isAgentOnline={isAgentOnline} nextPingStr={nextPingStr} onCopy={copyText} nowMs={now + serverSkewMs} />
+      <MachineInfoCards machine={machine} customerEmails={customerEmails} customerIncluirSaude={customerIncluirSaude} isAgentOnline={isAgentOnline} nextPingStr={nextPingStr} onCopy={copyText} nowMs={now + serverSkewMs} />
       <HardwareCard machine={machine} />
 
       {/* ── Equipamentos ── */}
@@ -539,6 +562,8 @@ export default function MachineDetail() {
                     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                       {g.itens.map(eq => (
                         <EqCard key={eq.id} eq={eq}
+                          machineId={id}
+                          sobDemandaCliente={Boolean(customerSobDemanda)}
                           agendaMaquina={machine ? agendaDosCampos(machine) : undefined}
                           onBackupAgora={() => handleBackupEquipamento(eq)}
                           somenteLeitura={somenteLeitura}
@@ -604,13 +629,20 @@ export default function MachineDetail() {
       </>)}
 
       {/* ── Modal: Adicionar/Editar Equipamento ── */}
-      {showEqModal && (
-        <EquipamentoFormModal
-          machineId={id!} agenteTipo={machine?.agente_tipo} eqForm={eqForm} setEqForm={setEqForm} editingEqId={editingEqId}
-          saving={saving} onSave={handleSaveEquipamento} onClose={() => setShowEqModal(false)}
-          onErro={mensagem => toast(mensagem, "error")}
-        />
-      )}
+      {showEqModal && (() => {
+        const eqEditando = editingEqId ? equipamentos.find(e => e.id === editingEqId) : undefined;
+        const sobDemandaDoCliente = eqEditando
+          ? Boolean(eqEditando.backup_sob_demanda_herdado)
+          : Boolean(customerSobDemanda || equipamentos.some(e => e.backup_sob_demanda_herdado));
+        return (
+          <EquipamentoFormModal
+            machineId={id!} agenteTipo={machine?.agente_tipo} eqForm={eqForm} setEqForm={setEqForm} editingEqId={editingEqId}
+            sobDemandaDoCliente={sobDemandaDoCliente}
+            saving={saving} onSave={handleSaveEquipamento} onClose={() => setShowEqModal(false)}
+            onErro={mensagem => toast(mensagem, "error")}
+          />
+        );
+      })()}
 
       {/* ── Modal: Editar Máquina ── */}
       {showEditModal && (

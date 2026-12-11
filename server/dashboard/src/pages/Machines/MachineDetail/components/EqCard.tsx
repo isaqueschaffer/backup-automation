@@ -2,13 +2,14 @@ import { Activity, Archive, Cable, CalendarClock, CloudLightning, Download, Edit
 import MenuAcoes from "../../../../components/MenuAcoes";
 import { useState } from "react";
 import { NVR } from "../../../../api/types";
-import { linkBackupGuardado } from "../../../../api/client";
+import { linkBackupIndividual } from "../../../../api/client";
 import { fmtDate } from "../../../../utils/date";
+import { apiErrorMessage } from "../../../../utils/errors";
 import { AgendaBackup, fmtAgenda, normalizarAgenda } from "../../../../utils/agenda";
+import { eqFazBackup } from "../utils";
 import { eqCor, eqIcone } from "./eqTipos";
 
-// Câmeras e antenas são só monitoramento: não entram no backup
-export const eqFazBackup = (tipo: string) => tipo !== "CAMERA" && tipo !== "ANTENA";
+export { eqFazBackup };
 
 // Agenda do backup do equipamento: a própria ou a da máquina/cliente (herdada)
 function SeloAgenda({ eq, agendaMaquina }: { eq: NVR; agendaMaquina?: AgendaBackup }) {
@@ -27,38 +28,25 @@ function SeloAgenda({ eq, agendaMaquina }: { eq: NVR; agendaMaquina?: AgendaBack
 const fmtTamanho = (bytes?: number) =>
   !bytes ? "—" : bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(2)} GB` : `${(bytes / 1024 ** 2).toFixed(0)} MB`;
 
-// "Backup completo só quando pedido": o guardado no servidor (data, tamanho, Baixar) e o envio em andamento
-function BackupGuardado({ eq }: { eq: NVR }) {
-  const [baixando, setBaixando] = useState(false);
-  const [erro, setErro] = useState("");
-  if (!eq.backup_sob_demanda && !eq.backup_guardado) return null;
+// "Backup completo só quando pedido": o guardado no servidor (data, tamanho) e o envio em andamento
+function BackupGuardado({ eq, herdado }: { eq: NVR; herdado?: boolean }) {
+  const isHerdado = Boolean(eq.backup_sob_demanda_herdado || herdado);
+  if (!eq.backup_sob_demanda && !isHerdado && !eq.backup_guardado) return null;
   const g = eq.backup_guardado;
   const envio = eq.backup_guardado_envio;
-  const baixar = async () => {
-    if (!eq.machine_id) return;
-    setBaixando(true); setErro("");
-    try {
-      const { url } = await linkBackupGuardado(eq.machine_id, eq.id);
-      window.location.assign(url);   // o navegador baixa direto do servidor (arquivo de vários GB)
-    } catch {
-      setErro("Não foi possível gerar o link.");
-    } finally {
-      setBaixando(false);
-    }
-  };
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}
       title={g ? `Backup completo guardado no servidor: ${g.arquivo}` : "O backup completo ainda não chegou ao servidor."}>
       <Archive size={12} />
-      {g ? <>Guardado em {fmtDate(g.recebido_em, { short: true })} · {fmtTamanho(g.tamanho)}</> : <>Backup completo ainda não guardado</>}
-      {envio && <span style={{ color: "var(--warn)" }}>· recebendo um novo ({fmtTamanho(envio.tamanho)})</span>}
-      {g && (
-        <button type="button" className="btn btn-secondary btn-sm" onClick={baixar} disabled={baixando}
-          style={{ display: "inline-flex", alignItems: "center", gap: 4, padding: "1px 8px", fontSize: 11 }}>
-          <Download size={11} /> {baixando ? "Gerando..." : "Baixar"}
-        </button>
+      {g ? (
+        <>
+          Guardado em {fmtDate(g.recebido_em, { short: true })} · {fmtTamanho(g.tamanho)}
+          {isHerdado && <span style={{ opacity: 0.85 }}>(pelo cliente)</span>}
+        </>
+      ) : (
+        <>{isHerdado ? "Modo só quando pedido (pelo cliente) · ainda não guardado" : "Backup completo ainda não guardado"}</>
       )}
-      {erro && <span style={{ color: "var(--err)" }}>{erro}</span>}
+      {envio && <span style={{ color: "var(--warn)" }}>· recebendo um novo ({fmtTamanho(envio.tamanho)})</span>}
     </span>
   );
 }
@@ -86,8 +74,10 @@ Testado em ${fmtDate(st.testado_em)}`.trim()
   );
 }
 
-export default function EqCard({ eq, agendaMaquina, somenteLeitura, podeTestar = !somenteLeitura, onDelete, onViewRecording, onViewCameras, onViewTelemetry, onViewOlt, onTestConexao, onViewAlarmes, onViewAntenas, onViewHikCentral, onViewPabx, onEdit, onToggleActive, onBackupAgora }: {
+export default function EqCard({ eq, machineId, sobDemandaCliente, agendaMaquina, somenteLeitura, podeTestar = !somenteLeitura, onDelete, onViewRecording, onViewCameras, onViewTelemetry, onViewOlt, onTestConexao, onViewAlarmes, onViewAntenas, onViewHikCentral, onViewPabx, onEdit, onToggleActive, onBackupAgora }: {
   eq: NVR;
+  machineId?: string;
+  sobDemandaCliente?: boolean;
   // Agenda que o equipamento herda quando não tem a própria (a da máquina ou a do Cliente)
   agendaMaquina?: AgendaBackup;
   somenteLeitura?: boolean;
@@ -109,6 +99,24 @@ export default function EqCard({ eq, agendaMaquina, somenteLeitura, podeTestar =
 }) {
   const color = eqCor(eq.tipo);
   const fazBackup = eqFazBackup(eq.tipo);
+  const [baixando, setBaixando] = useState(false);
+  const [erroDownload, setErroDownload] = useState("");
+  const mId = eq.machine_id || machineId;
+  const temBackup = Boolean(eq.backup_guardado || eq.ultimo_backup_em);
+
+  const baixarIndividual = async () => {
+    if (!mId || !temBackup) return;
+    setBaixando(true);
+    setErroDownload("");
+    try {
+      const { url } = await linkBackupIndividual(mId, eq.id);
+      window.location.assign(url);
+    } catch (e) {
+      setErroDownload(apiErrorMessage(e, "Nenhum backup disponível para baixar."));
+    } finally {
+      setBaixando(false);
+    }
+  };
 
   return (
     <div style={{
@@ -155,7 +163,7 @@ export default function EqCard({ eq, agendaMaquina, somenteLeitura, podeTestar =
             </>
           )}
           {fazBackup && <SeloAgenda eq={eq} agendaMaquina={agendaMaquina} />}
-          {fazBackup && <BackupGuardado eq={eq} />}
+          {fazBackup && <BackupGuardado eq={eq} herdado={sobDemandaCliente} />}
         </div>
       </div>
 
@@ -212,6 +220,24 @@ export default function EqCard({ eq, agendaMaquina, somenteLeitura, podeTestar =
             <MonitorCheck size={13} /> Situação
           </button>
         )}
+        {fazBackup && (
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={baixarIndividual}
+            disabled={!temBackup || baixando || !mId}
+            title={
+              !temBackup
+                ? "Nenhum backup disponível ainda"
+                : eq.backup_guardado
+                  ? "Baixar backup completo guardado no servidor"
+                  : "Baixar último backup deste equipamento"
+            }
+            style={{ display: "flex", alignItems: "center", gap: 6 }}
+          >
+            <Download size={13} /> {baixando ? "Gerando..." : "Baixar"}
+          </button>
+        )}
         {podeTestar && onTestConexao && (
           <button className="btn btn-secondary btn-sm" onClick={onTestConexao} title="O agente confere se alcança o equipamento e se o login funciona"
             style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -241,6 +267,11 @@ export default function EqCard({ eq, agendaMaquina, somenteLeitura, podeTestar =
           </>
         )}
       </div>
+      {erroDownload && (
+        <div role="alert" style={{ flexBasis: "100%", fontSize: 12, color: "var(--err)", marginTop: -4 }}>
+          {erroDownload}
+        </div>
+      )}
     </div>
   );
 }

@@ -68,31 +68,34 @@ def realizar_backup_huawei_ativo(equipamento: dict, pasta_destino: Path) -> dict
     if not ip or not username or not password:
         logging.error(f"[HUAWEI] {nome} — Faltam credenciais (ip/usuario/senha). Abortando.")
         return res
-        
-    local_ip = get_local_ip(ip)
-    logging.info(f"[HUAWEI] IP local detectado para rota ate {ip}: {local_ip}")
-    
-    # ── SUBIR SERVIDOR FTP TEMPORÁRIO (Porta 21) ────────────────
-    logging.info(f"[HUAWEI] Iniciando servidor FTP temporario na porta {FTP_PORT}...")
-    authorizer = HuaweiAuthorizer(str(pasta_destino))
-    # Mantem o anonimo por precaucao
-    authorizer.add_anonymous(str(pasta_destino), perm="elradfmwMT")
-    
-    handler = FTPHandler
-    handler.authorizer = authorizer
-    handler.banner = "Trilan Agent Temp FTP Ready."
-    
-    try:
-        server = FTPServer(("0.0.0.0", FTP_PORT), handler)
-        server.max_cons = 5
-        server.max_cons_per_ip = 5
-    except Exception as e:
-        logging.error(f"[HUAWEI] FALHA ao subir FTP na porta {FTP_PORT}: {e}")
-        logging.error(f"[HUAWEI] Verifique se o WFTPD foi realmente desinstalado ou parado (porta 21 ocupada).")
-        return res
-        
-    ftp_thread = threading.Thread(target=run_ftp_server, args=(server,), daemon=True)
-    ftp_thread.start()
+
+    somente_verificar = bool(equipamento.get("_somente_verificar"))
+    server = None
+    if not somente_verificar:
+        local_ip = get_local_ip(ip)
+        logging.info(f"[HUAWEI] IP local detectado para rota ate {ip}: {local_ip}")
+
+        # ── SUBIR SERVIDOR FTP TEMPORÁRIO (Porta 21) ────────────────
+        logging.info(f"[HUAWEI] Iniciando servidor FTP temporario na porta {FTP_PORT}...")
+        authorizer = HuaweiAuthorizer(str(pasta_destino))
+        # Mantem o anonimo por precaucao
+        authorizer.add_anonymous(str(pasta_destino), perm="elradfmwMT")
+
+        handler = FTPHandler
+        handler.authorizer = authorizer
+        handler.banner = "Trilan Agent Temp FTP Ready."
+
+        try:
+            server = FTPServer(("0.0.0.0", FTP_PORT), handler)
+            server.max_cons = 5
+            server.max_cons_per_ip = 5
+        except Exception as e:
+            logging.error(f"[HUAWEI] FALHA ao subir FTP na porta {FTP_PORT}: {e}")
+            logging.error(f"[HUAWEI] Verifique se o WFTPD foi realmente desinstalado ou parado (porta 21 ocupada).")
+            return res
+
+        ftp_thread = threading.Thread(target=run_ftp_server, args=(server,), daemon=True)
+        ftp_thread.start()
     
     # ── CONECTAR VIA SSH NA OLT ───────────────────────────────────────
     # Uma sessao por vez do agente na OLT (coleta de status, teste e backup esperam um ao outro)
@@ -140,6 +143,11 @@ def realizar_backup_huawei_ativo(equipamento: dict, pasta_destino: Path) -> dict
         logging.info(f"[HUAWEI] Entrando em modo privilegiado (enable)...")
         shell.send("enable\n")
         wait_prompt(["#"])
+
+        if somente_verificar:
+            motivo = "Só verificação: OLT Huawei acessível por SSH; o completo fica guardado no servidor e é refeito quando pedido no painel."
+            logging.info(f"[HUAWEI] {motivo}")
+            return {"nome": nome, "status": "OK", "cameras": None, "motivo": motivo}
         
         # Desabilitar paginacao
         shell.send("undo smart\n")
@@ -216,7 +224,8 @@ def realizar_backup_huawei_ativo(equipamento: dict, pasta_destino: Path) -> dict
         except Exception:
             pass
         pilha.close()  # libera a OLT para a coleta de status / outro backup
-        logging.info("[HUAWEI] Desligando servidor FTP temporario...")
-        server.close_all()
+        if server is not None:
+            logging.info("[HUAWEI] Desligando servidor FTP temporario...")
+            server.close_all()
             
     return res

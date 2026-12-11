@@ -7,6 +7,7 @@ import {
   fmtGb,
   fmtIdade,
   fmtUptime,
+  smartContadoresFatos,
 } from "../../Machines/MachineDetail/telemetry";
 import { DadosTelemetriaEquipamentos, WidgetInstancia } from "../types";
 
@@ -19,6 +20,7 @@ const TODAS_METRICAS = [
   "disco_saude",
   "disco_capacidade",
   "disco_idade",
+  "disco_smart",
 ];
 
 export default function TelemetriaEquipamentosWidget({
@@ -77,12 +79,20 @@ export default function TelemetriaEquipamentosWidget({
         const temTemp = disks.some((d) => d.temperature_c != null);
         const temCapacidade = disks.some((d) => d.total_gb != null || d.free_gb != null);
         const temIdade = disks.some((d) => d.power_on_days != null);
+        const temSmart = disks.some((d) => smartContadoresFatos({
+          setoresRealocados: d.setores_realocados,
+          setoresPendentes: d.setores_pendentes,
+          setoresIncorrigiveis: d.setores_incorrigiveis,
+          errosCrc: d.erros_crc,
+          desligamentosBruscos: d.desligamentos_bruscos,
+        }).length > 0);
 
         const colunasDiscos = ["max-content"];
         if (temStatus) colunasDiscos.push("max-content");
         if (temUso) colunasDiscos.push("max-content");
         if (temTemp) colunasDiscos.push("max-content");
         if (temCapacidade) colunasDiscos.push("max-content");
+        if (temSmart) colunasDiscos.push("max-content");
         if (temIdade) colunasDiscos.push("max-content");
         if (colunasDiscos.length === 1) colunasDiscos.push("max-content");
 
@@ -232,13 +242,21 @@ export default function TelemetriaEquipamentosWidget({
                         }}
                       >
                         {eq.disks.map((d, idx) => {
+                          const textoSmart = smartContadoresFatos({
+                            setoresRealocados: d.setores_realocados,
+                            setoresPendentes: d.setores_pendentes,
+                            setoresIncorrigiveis: d.setores_incorrigiveis,
+                            errosCrc: d.erros_crc,
+                            desligamentosBruscos: d.desligamentos_bruscos,
+                          }).join(" · ");
                           const semDados =
                             d.total_gb == null &&
                             d.free_gb == null &&
                             d.percent == null &&
                             d.temperature_c == null &&
                             !d.status &&
-                            d.power_on_days == null;
+                            d.power_on_days == null &&
+                            !textoSmart;
 
                           const partesCapacidade: string[] = [];
                           if (d.total_gb != null) partesCapacidade.push(fmtGb(d.total_gb));
@@ -304,6 +322,15 @@ export default function TelemetriaEquipamentosWidget({
                                         }}
                                       >
                                         {textoCapacidade}
+                                      </span>
+                                    ) : (
+                                      <span />
+                                    )
+                                  )}
+                                  {temSmart && (
+                                    textoSmart ? (
+                                      <span style={{ fontSize: 11, color: "var(--text-muted)", whiteSpace: "nowrap" }}>
+                                        {textoSmart}
                                       </span>
                                     ) : (
                                       <span />

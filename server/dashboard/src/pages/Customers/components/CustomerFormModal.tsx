@@ -15,6 +15,8 @@ export interface CustomerForm {
   agenda_dia_mes: number | null;
   // E-mails do relatório como texto separado por vírgula (vira lista ao salvar)
   email_to: string;
+  email_incluir_saude: boolean;
+  backup_sob_demanda: boolean;
   password_mode: "default" | "custom";
   zip_password?: string;
   has_zip_password?: boolean;
@@ -22,7 +24,7 @@ export interface CustomerForm {
 
 export const emptyCustomerForm = (): CustomerForm => ({
   name: "", description: "", backup_hour: 2, backup_minute: 0, agenda_frequencia: "DIARIA", agenda_dia_semana: null,
-  agenda_dia_mes: null, email_to: "", password_mode: "default", zip_password: "",
+  agenda_dia_mes: null, email_to: "", email_incluir_saude: false, backup_sob_demanda: false, password_mode: "default", zip_password: "",
 });
 
 // "a@x.com, , b@y.com" → ["a@x.com", "b@y.com"] (trim, sem vazios, sem repetidos)
@@ -60,6 +62,17 @@ export default function CustomerFormModal({ title, initial, isEdit, saving, onSa
           onChange={e => setForm({ ...form, email_to: e.target.value })} />
         <div className="text-xs text-muted" style={{ marginTop: 6 }}>
           Um único e-mail por rodada com o relatório de todas as máquinas. Substitui os e-mails próprios das máquinas deste {singularMin}.
+        </div>
+        <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10, cursor: "pointer", fontSize: 13, fontWeight: 500, color: "var(--text-primary)" }}>
+          <input
+            type="checkbox"
+            checked={form.email_incluir_saude}
+            onChange={e => setForm({ ...form, email_incluir_saude: e.target.checked })}
+          />
+          <span>Incluir dados de saúde dos equipamentos no e-mail</span>
+        </label>
+        <div className="text-xs text-muted" style={{ marginTop: 4 }}>
+          Quando marcado, o e-mail traz também o resumo de saúde (CPU, memória, discos, câmeras, ONUs, alarmes etc.) das máquinas e equipamentos.
         </div>
       </div>
       <div className="form-group">
@@ -133,6 +146,19 @@ export default function CustomerFormModal({ title, initial, isEdit, saving, onSa
         <label className="form-label">Agenda do backup</label>
         <AgendaBackupCampos value={agendaDosCampos(form)}
           onChange={a => setForm({ ...form, ...camposDaAgenda(a) })} />
+      </div>
+      <div className="form-group">
+        <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontSize: 13, fontWeight: 500, color: "var(--text-primary)" }}>
+          <input
+            type="checkbox"
+            checked={form.backup_sob_demanda}
+            onChange={e => setForm({ ...form, backup_sob_demanda: e.target.checked })}
+          />
+          <span>Backup completo só quando pedido</span>
+        </label>
+        <div className="text-xs text-muted" style={{ marginTop: 4 }}>
+          Aplica este modo a todos os equipamentos das máquinas deste {singularMin}: no agendado o agente só verifica saúde e origem; o backup completo roda apenas no 1º backup ou quando pedido manualmente (ficando guardado no servidor para baixar no card).
+        </div>
       </div>
       <div style={{
         background: "var(--warn-bg)", border: "1px solid rgba(245,158,11,0.3)", borderRadius: "var(--radius-sm)",

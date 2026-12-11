@@ -247,6 +247,7 @@ No ambiente local (`docker-compose.local.yml`) o layout é outro: Nginx na porta
 | agenda_dia_mes | INTEGER | int | NULL | — (MENSAL: 1 a 28) |
 | zip_password | TEXT | str | NULL | — |
 | email_to | ARRAY(VARCHAR) | List[str] | NOT NULL | [] |
+| email_incluir_saude | BOOLEAN | bool | NOT NULL | FALSE (inclui dados de saúde da máquina/equipamentos no e-mail quando sem Cliente) |
 | active | BOOLEAN | bool | NOT NULL | TRUE |
 | last_seen | TIMESTAMP WITHOUT TIME ZONE | datetime naive | NULL | — |
 | last_backup_at | TIMESTAMP WITHOUT TIME ZONE | datetime naive | NULL | — |
@@ -273,6 +274,8 @@ No ambiente local (`docker-compose.local.yml`) o layout é outro: Nginx na porta
 | queue_active | BOOLEAN | bool | NOT NULL | FALSE (fila sequencial de backup em andamento) |
 | queue_current_index | INTEGER | int | NULL | — (posição atual na fila) |
 | email_to | ARRAY(VARCHAR) | List[str] | NOT NULL | [] (destinatários do e-mail único por rodada) |
+| email_incluir_saude | BOOLEAN | bool | NOT NULL | FALSE (inclui dados de saúde das máquinas/equipamentos no e-mail da rodada) |
+| backup_sob_demanda | BOOLEAN | bool | NOT NULL | FALSE ("Backup completo só quando pedido" aplicado a todos os equipamentos das máquinas do Cliente) |
 | zip_password | TEXT | str | NULL | — (Fernet; NULL = ZIP do Cliente sem senha) |
 | created_at | TIMESTAMP WITHOUT TIME ZONE | datetime naive | NOT NULL | utcnow() |
 | conta_id | UUID | uuid.UUID | NULL | — (FK `contas.id` ON DELETE RESTRICT; conta dona do Cliente/Setor) |
@@ -708,6 +711,7 @@ X-Dashboard-Token: dsh_<token>      (somente nas rotas /api/v1/public/dashboard/
 | POST | `/api/v1/agent/backup-guardado/{equipamento_id}/envio` | Equipamento com "backup só quando pedido" (1.1.96): começa (ou retoma, mesmo nome/tamanho/SHA-256) o envio em partes do backup completo; devolve `{envio_id, recebido}`. 507 sem espaço (folga de 2 GB), 413 acima de 64 GB |
 | PUT | `/api/v1/agent/backup-guardado/{equipamento_id}/envio/{envio_id}?inicio=N` | Uma parte (corpo bruto, até 128 MB; o agente manda 32 MB), gravada em fluxo no arquivo parcial; `inicio` diferente do já recebido = 409 com `recebido`; conexão caída descarta só a parte |
 | POST | `/api/v1/agent/backup-guardado/{equipamento_id}/envio/{envio_id}/concluir` | Confere tamanho (409) e SHA-256 (422, apaga o parcial) e troca o guardado (só o último fica, em `/data/backups/<conta>/<cliente>/<máquina>/GUARDADO/<equipamento>_<id>/`); grava `nvrs.backup_guardado` |
+| PUT | `/api/v1/agent/backup-guardado/{equipamento_id}/fluxo?nome=...` | Envio em fluxo único (túnel do Mikrotik, sem arquivo em disco no roteador) do backup completo para guardar no servidor; grava `nvrs.backup_guardado` ao concluir (507 sem folga de 2 GB, 413 acima de 64 GB, erro/queda descarta parcial) |
 | POST | `/api/v1/agent/backup/{backup_id}/resultado` | Agente do Mikrotik corrige o status de um equipamento do relatório (o envio em túnel sai depois dele) |
 | GET | `/api/v1/agent/update-check` | Verifica se ha nova versao OTA (maior versao ativa). A mesma máquina recebe `has_update: true` no máximo 1 vez por hora (`INTERVALO_OFERTA_ATUALIZACAO`, em memória; reiniciar a API zera). Com `OTA_PILOTO_MAQUINAS` preenchido, só essas máquinas recebem. Para `current_version` < 1.1.35, `version` leva também os comandos que encerram o processo antigo (ver changelog de 30/10/2026). `plataforma=linux` (agente do Mikrotik, >= 1.1.52): só versões com `url_linux`/`sha256_linux`, e a resposta traz só esses campos. `plataforma=windows7` (>= 1.1.95, Windows 7 / Server 2008 R2): só versões com `url_service_win7`/`sha256_service_win7`, e `url_service`/`url_tray` saem com o build do Windows 7. Toda oferta Windows traz `url_service_espelho`/`url_tray_espelho` (cópia servida pela API, endereço assinado); a partir da 2ª oferta da mesma versão à mesma máquina (a 1ª não pegou), `url_service`/`url_tray` já saem com a cópia, para agentes < 1.1.95 |
 | GET | `/api/v1/agent/ota/{versao}/{arquivo}?m=&t=` | Cópia do executável de uma versão ativa (`TrilanAgentService.exe`, `TrilanAgentTray.exe` e as `-win7`), para máquina sem acesso ao GitHub (1.1.95). Sem cabeçalhos do agente: a autorização é a assinatura `t` (HMAC do `SECRET_KEY` sobre máquina, versão e arquivo) gerada no update-check; assinatura errada ou arquivo fora da lista = 404. Na primeira vez a API baixa da URL cadastrada, confere o SHA-256 (diferente = 502) e guarda na pasta temporária do container (só a versão em uso) |
@@ -749,6 +753,8 @@ Todas as rotas de dados abaixo (máquinas, equipamentos, Clientes/Setores, dashb
 | GET/PUT/DELETE | `/api/v1/machines/{id}/equipamentos/{eq_id}` | Gerenciar equipamento (`agenda`: objeto = agenda própria; `null` explícito = volta a seguir a da máquina; ausente = mantém) |
 | GET | `/api/v1/machines/{id}/equipamentos/{eq_id}/backup-guardado/link` | Link assinado (15 min) para baixar o backup completo guardado (404 sem guardado ou máquina de outra conta) |
 | GET | `/api/v1/backup-guardado/{eq_id}?e=&t=` | O arquivo guardado; sem login, vale a assinatura (HMAC do `SECRET_KEY`, expira em `e`); inválida/expirada = 403 |
+| GET | `/api/v1/machines/{id}/equipamentos/{eq_id}/backup/link` | Link assinado (15 min) para download individual de qualquer equipamento com backup (usa o guardado se existir ou extrai do último ZIP da máquina; 404 sem backup ou máquina de outra conta) |
+| GET | `/api/v1/backup-individual/{eq_id}?e=&t=` | ZIP individual extraído do último backup da máquina; sem login, vale a assinatura HMAC separada (expira em `e`; inválida/expirada = 403) |
 | POST | `/api/v1/machines/{id}/equipamentos/{eq_id}/trigger-backup` | Backup só deste equipamento, fora da agenda (400 para câmera/antena/inativo; agente < 1.1.75 faz a máquina inteira) |
 | POST | `/api/v1/machines/{id}/equipamentos/{eq_id}/test-rtsp` | Tarefa RTSP via agente (409 se já houver uma pendente) |
 | POST | `/api/v1/machines/{id}/equipamentos/{eq_id}/testar-conexao` | "Testar conexão": volta na hora com `{task_id, etapas, concluido, ok, mensagem, segundos}`; máquina offline = `concluido` com erro e `task_id` nulo; teste em andamento do mesmo equipamento é reaproveitado |

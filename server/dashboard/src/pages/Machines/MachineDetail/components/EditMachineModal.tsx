@@ -9,6 +9,7 @@ export interface EditMachineForm {
   name: string;
   agenda: AgendaBackup;
   email_to: string;
+  email_incluir_saude: boolean;
   zip_password: string;
   // Onde o agente roda; o cliente pode trocar (ex.: tirou o Windows e passou a usar o MikroTik)
   agente_tipo: "WINDOWS" | "MIKROTIK";
@@ -76,6 +77,30 @@ export default function EditMachineModal({ form, setForm, agenteTipoAtual, custo
             para mudar os destinatários, edite o {singularMin}.
           </div>
         )}
+        <div style={{ marginTop: 10 }}>
+          <label style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            cursor: emailLocked ? "not-allowed" : "pointer",
+            fontSize: 13,
+            fontWeight: 500,
+            color: emailLocked ? "var(--text-secondary)" : "var(--text-primary)",
+          }}>
+            <input
+              type="checkbox"
+              checked={form.email_incluir_saude}
+              disabled={emailLocked}
+              onChange={e => setForm({ ...form, email_incluir_saude: e.target.checked })}
+            />
+            <span>Incluir dados de saúde dos equipamentos no e-mail</span>
+          </label>
+          <div className="text-xs text-muted" style={{ marginTop: 4 }}>
+            {emailLocked
+              ? `Definido pelo ${singularMin} ${emailCustomerName}. Para mudar, edite o ${singularMin}.`
+              : "Inclui no e-mail de backup o resumo de saúde do servidor e dos equipamentos."}
+          </div>
+        </div>
       </div>
       <div className="form-group">
         <label className="form-label">Nova senha do ZIP <span style={{ fontWeight: 400, color: "var(--text-muted)" }}>(vazio = manter atual)</span></label>

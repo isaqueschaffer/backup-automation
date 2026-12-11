@@ -242,52 +242,69 @@ def _copiar_pasta_sftp(pasta, zf_interno: zipfile.ZipFile, remoto: str, prefixo:
     return total
 
 
+def _abrir_zip_externo(saida, senha: Optional[str], comp: int):
+    if senha:
+        ext = pyzipper.AESZipFile(saida, "w", compression=comp, encryption=pyzipper.WZ_AES)
+        ext.setpassword(senha.encode())
+        return ext
+    return zipfile.ZipFile(saida, "w", compression=comp)
+
+
+def _escrever_origens(interno: zipfile.ZipFile, arquivos_origem: list, nome: str, parar, smb):
+    for origem, nome_no_zip in arquivos_origem:
+        remoto = origem.remote_path or str(origem.path)
+        if getattr(origem, "dados", None) is not None:
+            _copiar_memoria(interno, origem.dados, nome_no_zip, nome, parar)
+        elif getattr(origem, "abrir_fluxo", None) is not None:
+            _copiar_http(interno, origem, nome_no_zip, nome, parar)
+        elif getattr(origem, "is_sftp", False):
+            if origem.file_type == "DIGIFORT_DIR":
+                _copiar_pasta_sftp(origem.sftp, interno, remoto, nome_no_zip, nome, parar)
+            else:
+                _copiar_arquivo_sftp(origem.sftp, interno, remoto, nome_no_zip, nome, parar)
+        elif not origem.is_smb:
+            _copiar_arquivo_local(interno, origem.path, nome_no_zip, nome, parar)
+        else:
+            if smb is None:
+                smb = _smbclient()
+            if origem.file_type == "DIGIFORT_DIR":
+                _copiar_pasta(smb, interno, remoto, nome_no_zip, nome, parar)
+            else:
+                _copiar_arquivo(smb, interno, remoto, nome_no_zip, nome, parar)
+    return smb
+
+
 def montar_zip(saida, prontos: List[dict], senha: Optional[str], extras: Optional[list] = None) -> None:
     """Escreve em `saida` (só `write`) o ZIP global com um `backup.zip` por equipamento. `prontos` = resultados da
     preparação (`nome`, `tipo`, `pasta_zip`, `arquivos_origem` = [(BackupFile, nome_no_zip)]). `extras` =
     [(caminho_no_zip, bytes)] entram direto no ZIP global (ex.: NVR/PLANILHA/*.xlsx)."""
     comp = _tipo_compressao()
     parar = getattr(saida, "abortado", None)
-    if senha:
-        ext = pyzipper.AESZipFile(saida, "w", compression=comp, encryption=pyzipper.WZ_AES)
-        ext.setpassword(senha.encode())
-    else:
-        ext = zipfile.ZipFile(saida, "w", compression=comp)
-    with ext:
+    with _abrir_zip_externo(saida, senha, comp) as ext:
         smb = None   # carrega só na primeira necessidade de SMB
         for res in prontos:
             nome = res["nome"]
             with ext.open(f"{res['pasta_zip']}/backup.zip", "w", force_zip64=True) as dentro:
                 with zipfile.ZipFile(dentro, "w", compression=comp) as interno:
-                    for origem, nome_no_zip in res["arquivos_origem"]:
-                        remoto = origem.remote_path or str(origem.path)
-                        if getattr(origem, "dados", None) is not None:
-                            _copiar_memoria(interno, origem.dados, nome_no_zip, nome, parar)
-                        elif getattr(origem, "abrir_fluxo", None) is not None:
-                            _copiar_http(interno, origem, nome_no_zip, nome, parar)
-                        elif getattr(origem, "is_sftp", False):
-                            if origem.file_type == "DIGIFORT_DIR":
-                                _copiar_pasta_sftp(origem.sftp, interno, remoto, nome_no_zip, nome, parar)
-                            else:
-                                _copiar_arquivo_sftp(origem.sftp, interno, remoto, nome_no_zip, nome, parar)
-                        elif not origem.is_smb:
-                            _copiar_arquivo_local(interno, origem.path, nome_no_zip, nome, parar)
-                        else:
-                            if smb is None:
-                                smb = _smbclient()
-                            if origem.file_type == "DIGIFORT_DIR":
-                                _copiar_pasta(smb, interno, remoto, nome_no_zip, nome, parar)
-                            else:
-                                _copiar_arquivo(smb, interno, remoto, nome_no_zip, nome, parar)
+                    smb = _escrever_origens(interno, res["arquivos_origem"], nome, parar, smb)
             logging.info(f"  [TUNEL] {nome}: enviado ao fluxo")
         for caminho, dados in (extras or []):
             ext.writestr(caminho, dados)
 
 
-def _produtor(fila: FilaSaida, prontos: List[dict], senha: Optional[str], falha: dict,
-              extras: Optional[list] = None) -> None:
+def montar_zip_equipamento(saida, res: dict, senha: Optional[str], extras: Optional[list] = None) -> None:
+    """Escreve o ZIP individual de um equipamento sob demanda direto no fluxo (mesmo formato do guardado no Windows)."""
+    comp = _tipo_compressao()
+    parar = getattr(saida, "abortado", None)
+    with _abrir_zip_externo(saida, senha, comp) as ext:
+        _escrever_origens(ext, res["arquivos_origem"], res["nome"], parar, None)
+        for caminho, dados in (extras or []):
+            ext.writestr(caminho, dados)
+
+
+def _produtor_generico(fn, fila: FilaSaida, falha: dict, *args) -> None:
     try:
-        montar_zip(fila, prontos, senha, extras)
+        fn(fila, *args)
     except _Abortado:
         return
     except BaseException as e:      # leitura, tamanho ou qualquer outro erro derruba o envio: nunca sai ZIP incompleto
@@ -297,6 +314,11 @@ def _produtor(fila: FilaSaida, prontos: List[dict], senha: Optional[str], falha:
         fila.encerrar(e)
         return
     fila.encerrar()
+
+
+def _produtor(fila: FilaSaida, prontos: List[dict], senha: Optional[str], falha: dict,
+              extras: Optional[list] = None) -> None:
+    _produtor_generico(montar_zip, fila, falha, prontos, senha, extras)
 
 
 def enviar_em_tunel(conf: dict, backup_id: str, nome_zip: str, prontos: List[dict],
@@ -318,8 +340,40 @@ def enviar_em_tunel(conf: dict, backup_id: str, nome_zip: str, prontos: List[dic
     return ok, falha.get("erro")
 
 
+def enviar_guardado_em_tunel(conf: dict, equipamento_id: str, nome_zip: str, res: dict,
+                             senha: Optional[str], extras: Optional[list] = None) -> Tuple[bool, Optional[BaseException]]:
+    """Monta e envia em fluxo o ZIP completo de um equipamento sob demanda para guardar no servidor."""
+    from src.application.api_client import enviar_backup_guardado_fluxo
+    fila = FilaSaida()
+    falha: dict = {}
+    thread = threading.Thread(
+        target=_produtor_generico,
+        args=(montar_zip_equipamento, fila, falha, res, senha, extras),
+        daemon=True,
+        name="tunel-guardado",
+    )
+    thread.start()
+    try:
+        ok = enviar_backup_guardado_fluxo(conf, equipamento_id, nome_zip, fila.pedacos())
+    finally:
+        fila.abortar()
+        thread.join(timeout=30)
+    if ok:
+        logging.info(f"  [TUNEL] Guardado de {res['nome']}: {fila.total / (1024 * 1024):.1f} MB enviados")
+    return ok, falha.get("erro")
+
+
 def _status_da_falha(erro: BaseException) -> str:
     return "CORROMPIDO" if isinstance(erro, _Divergente) else "ERRO"
+
+
+def _modo_tunel(eq: dict, trigger: str) -> Optional[str]:
+    """None = comum; 'verificar' = agendado já com backup guardado no servidor; 'completo' = envia no fluxo."""
+    if not eq.get("backup_sob_demanda"):
+        return None
+    if trigger == "scheduled" and eq.get("backup_guardado_em"):
+        return "verificar"
+    return "completo"
 
 
 def preparar_equipamentos(equipamentos: list, conf: dict, trigger: str, senha_zip: Optional[str] = None) -> List[dict]:
@@ -340,16 +394,18 @@ def preparar_equipamentos(equipamentos: list, conf: dict, trigger: str, senha_zi
     for eq in equipamentos:
         tipo = (eq.get("tipo") or "NVR").upper()
         nome = eq.get("name", "equipamento")
+        modo = _modo_tunel(eq, trigger)
+        eq_proc = {**eq, "_somente_verificar": True} if modo == "verificar" else eq
         try:
             with log_remoto.equipamento_atual(nome):
                 if tipo in ("OLT", "DIGIFORT"):
-                    res = _executar_com_limite(processar_olt, LIMITE_EQUIPAMENTO_S, eq, PASTA_NENHUMA, conf, trigger,
+                    res = _executar_com_limite(processar_olt, LIMITE_EQUIPAMENTO_S, eq_proc, PASTA_NENHUMA, conf, trigger,
                                                somente_preparar=True)
                 elif tipo == "HIKCENTRAL":
-                    res = _executar_com_limite(processar_hikcentral, LIMITE_EQUIPAMENTO_S, eq, PASTA_NENHUMA, conf,
+                    res = _executar_com_limite(processar_hikcentral, LIMITE_EQUIPAMENTO_S, eq_proc, PASTA_NENHUMA, conf,
                                                trigger, somente_preparar=True)
                 elif tipo in despacho:
-                    res = _executar_com_limite(despacho[tipo], LIMITE_EQUIPAMENTO_S, eq)
+                    res = _executar_com_limite(despacho[tipo], LIMITE_EQUIPAMENTO_S, eq_proc)
                 else:
                     logging.warning(f"  Tipo '{tipo}' ({nome}) não tem backup no túnel do Mikrotik.")
                     res = {"nome": nome, "status": "TIPO_NAO_SUPORTADO", "cameras": None}
@@ -360,6 +416,10 @@ def preparar_equipamentos(equipamentos: list, conf: dict, trigger: str, senha_zi
         res["nome"] = nome              # o relatório identifica o equipamento pelo nome cadastrado
         res["tipo"] = tipo
         res["pasta_zip"] = f"{tipo}/backup_{tipo.lower()}_{nome_seguro(nome)}"
+        if eq.get("id"):
+            res["_equipamento_id"] = str(eq["id"])
+        if modo:
+            res["_modo_guardado"] = modo
         resultados.append(res)
     return resultados
 
@@ -432,7 +492,11 @@ def _enviar(conf: dict, server_cfg: dict, resultados: List[dict], senha: Optiona
     # O que só pode ser feito com o arquivo já no servidor (ex.: apagar do PABX o backup gerado)
     apos_envio = {r["nome"]: r.pop("_apos_envio") for r in resultados if r.get("_apos_envio")}
     planilhas = {r["nome"]: r.pop("_planilha") for r in resultados if r.get("_planilha")}
-    extras = nomear_planilhas(planilhas, server_cfg.get("customer_name"), client_name)
+    guardados = [r for r in prontos if r.pop("_modo_guardado", None) == "completo" and r.get("_equipamento_id")]
+    guardados_nomes = {r["nome"] for r in guardados}
+    comuns = [r for r in prontos if r["nome"] not in guardados_nomes]
+    planilhas_comuns = {k: v for k, v in planilhas.items() if k not in guardados_nomes}
+    extras = nomear_planilhas(planilhas_comuns, server_cfg.get("customer_name"), client_name) if planilhas_comuns else []
     for r in prontos:
         r["status"] = r.get("status_final") or "OK"   # provisório: o relatório sai antes do envio; corrigido se algo falhar
 
@@ -444,10 +508,12 @@ def _enviar(conf: dict, server_cfg: dict, resultados: List[dict], senha: Optiona
         logging.error("Relatório não enviado: nada será transmitido.")
         return
 
-    pendentes = list(prontos)
+    pendentes = list(comuns)
     nome_zip = f"backup_{nome_seguro(client_name)}_{data_hoje()}.zip"
     tentativas_rede = 0
-    while pendentes:
+    while pendentes or (tentativas_rede == 0 and extras and not guardados):
+        if not pendentes and not extras:
+            break
         logging.info(f"  [TUNEL] Enviando {len(pendentes)} equipamento(s) em {nome_zip}")
         ok, erro_leitura = enviar_em_tunel(conf, backup_id, nome_zip, pendentes, senha, extras)
         if ok:
@@ -471,3 +537,26 @@ def _enviar(conf: dict, server_cfg: dict, resultados: List[dict], senha: Optiona
                 r["status"] = "ERRO"
             break
         logging.warning("  [TUNEL] Envio falhou; tentando de novo.")
+
+    for r in guardados:
+        eq_id = str(r.pop("_equipamento_id"))
+        nome_eq = r["nome"]
+        nome_guardado = f"backup_{r['tipo'].lower()}_{nome_seguro(nome_eq)}_{data_hoje()}.zip"
+        extras_eq = (
+            [(f"PLANILHA_{nome_seguro(nome_eq)}_{data_hoje()}.xlsx", planilhas[nome_eq])]
+            if nome_eq in planilhas else []
+        )
+        ok = False
+        erro_leitura = None
+        for _ in range(TENTATIVAS_ENVIO):
+            ok, erro_leitura = enviar_guardado_em_tunel(conf, eq_id, nome_guardado, r, senha, extras_eq)
+            if ok or erro_leitura is not None:
+                break
+            logging.warning(f"  [TUNEL] {nome_eq}: envio do backup guardado falhou; tentando de novo.")
+        if ok:
+            _depois_do_envio([r], apos_envio)
+        else:
+            status = _status_da_falha(erro_leitura) if erro_leitura is not None else "ERRO"
+            logging.error(f"  [TUNEL] {nome_eq}: backup guardado não entregue ({erro_leitura or 'falha de envio'}).")
+            corrigir_resultado(conf, backup_id, nome_eq, status)
+            r["status"] = status

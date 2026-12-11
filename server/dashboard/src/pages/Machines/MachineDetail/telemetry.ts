@@ -204,10 +204,41 @@ export const PHYSICAL_LABEL: Record<PhysicalDiskLevel, string> = {
   indisponivel: "Sem SMART",
 };
 
+export interface SmartContadoresInput {
+  setoresRealocados?: number | null;
+  setoresPendentes?: number | null;
+  setoresIncorrigiveis?: number | null;
+  errosCrc?: number | null;
+  comandosExpirados?: number | null;
+  errosNaoCorrigidos?: number | null;
+  desligamentosBruscos?: number | null;
+}
+
 // Soma dos setores ruins (realocados + pendentes + incorrigíveis); null quando o disco não informa nenhum deles
-export function setoresRuins(d: PhysicalDisk): number | null {
-  const v = [d.setoresRealocados, d.setoresPendentes, d.setoresIncorrigiveis].filter((x): x is number => x !== null);
+export function setoresRuins(d: SmartContadoresInput): number | null {
+  const v = [d.setoresRealocados, d.setoresPendentes, d.setoresIncorrigiveis].filter(
+    (x): x is number => typeof x === "number" && Number.isFinite(x)
+  );
   return v.length ? v.reduce((a, b) => a + b, 0) : null;
+}
+
+// Formata setores ruins e contadores informativos do SMART (compartilhado entre servidor e NVR)
+export function smartContadoresFatos(d: SmartContadoresInput): string[] {
+  const fatos: string[] = [];
+  const ruins = setoresRuins(d);
+  if (ruins !== null) {
+    fatos.push(ruins === 0 ? "nenhum setor ruim" : `${ruins.toLocaleString("pt-BR")} setor(es) ruim(ns)`);
+  }
+  const contadores: [number | null | undefined, string][] = [
+    [d.errosCrc, "erro(s) de cabo (CRC)"],
+    [d.comandosExpirados, "comando(s) expirado(s)"],
+    [d.errosNaoCorrigidos, "erro(s) não corrigível(is)"],
+    [d.desligamentosBruscos, "desligamento(s) brusco(s)"],
+  ];
+  for (const [n, texto] of contadores) {
+    if (n) fatos.push(`${n.toLocaleString("pt-BR")} ${texto}`);
+  }
+  return fatos;
 }
 
 export interface DiskGroup {

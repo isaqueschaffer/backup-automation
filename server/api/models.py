@@ -134,8 +134,11 @@ class Customer(Base):
     queue_current_index = Column(Integer, nullable=True)
     # Destinatários do e-mail único por rodada de backup do Cliente
     email_to = Column(ARRAY(String).with_variant(JSON, "sqlite"), default=[], nullable=False)
+    email_incluir_saude = Column(Boolean, default=False, server_default="false", nullable=False)
     # Senha do ZIP do cliente (Fernet-encrypted); None = sem senha
     zip_password = Column(Text, nullable=True)
+    # Backup completo só quando pedido para todos os equipamentos das máquinas do Cliente (11/12/2026)
+    backup_sob_demanda = Column(Boolean, default=False, server_default="false", nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     # Conta dona do Cliente/Setor (obrigatória; preenchida no startup para dados antigos)
     conta_id = Column(UUID(as_uuid=True), ForeignKey("contas.id", ondelete="RESTRICT"), nullable=False, index=True)
@@ -222,6 +225,7 @@ class Machine(Base):
     agenda_dia_mes = Column(Integer, nullable=True)
     zip_password = Column(Text, nullable=True)  # Fernet-encrypted
     email_to = Column(ARRAY(String).with_variant(JSON, "sqlite"), default=[], nullable=False)
+    email_incluir_saude = Column(Boolean, default=False, server_default="false", nullable=False)
     active = Column(Boolean, default=True, nullable=False)
     last_seen = Column(DateTime, nullable=True)
     last_backup_at = Column(DateTime, nullable=True)

@@ -3,6 +3,7 @@ import logging
 import os
 import re
 import shutil
+import socket
 import subprocess
 import time
 from datetime import datetime, timedelta
@@ -829,6 +830,7 @@ def realizar_backup_defense(equipamento: dict, pasta_destino: Path, conf: dict =
 
     # Extrai configurações que podem vir do painel
     config_extra = parse_config_extra(equipamento)
+    somente_verificar = bool(equipamento.get("_somente_verificar"))
 
     pasta_origem_str = config_extra.get("pasta_origem")
     status_cameras = _montar_status_cameras_defense(equipamento, conf)
@@ -845,6 +847,23 @@ def realizar_backup_defense(equipamento: dict, pasta_destino: Path, conf: dict =
                 motivo = f"Pasta de origem do Defense não encontrada: {pasta_origem}"
                 logging.error(f"  [DEFENSE] {motivo}")
                 return {"nome": nome, "status": "ERRO", "cameras": status_cameras, "motivo": motivo}
+
+            if somente_verificar:
+                arquivos = _arquivos_backup(
+                    [pasta_origem, pasta_origem.parent / PASTA_TMP_DEFENSE],
+                    time.time() - IDADE_MAXIMA_BACKUP_S,
+                )
+                if not arquivos:
+                    motivo = f"Nenhum backup recente encontrado em {pasta_origem}"
+                    logging.error(f"  [DEFENSE] {motivo}")
+                    return {"nome": nome, "status": "ERRO", "cameras": status_cameras, "motivo": motivo}
+                arquivo_mais_recente = max(arquivos, key=lambda f: f.stat().st_mtime)
+                motivo = (
+                    f"Só verificação: backup recente ({arquivo_mais_recente.name}) na origem; "
+                    f"o completo fica guardado no servidor e é refeito quando pedido no painel."
+                )
+                logging.info(f"  [DEFENSE] {motivo}")
+                return {"nome": nome, "status": "OK", "cameras": status_cameras, "motivo": motivo}
 
             # 1) Backup recente (até IDADE_MAXIMA_BACKUP_S) já na pasta: usa ele. Só arquivos de backup
             #    (.enc, .zip, .dbk, .bak), ignorando .cfg e temporários. `disparar_backup` força sempre um novo.
@@ -893,10 +912,26 @@ def realizar_backup_defense(equipamento: dict, pasta_destino: Path, conf: dict =
     logging.info(f"  [DEFENSE] Iniciando backup via Dump de Banco de Dados MySQL para {nome}...")
     
     db_host = equipamento.get("ip", "127.0.0.1")
-    db_port = config_extra.get("db_port", "3307") # Porta padrao do MySQL no Defense IA
+    db_port = config_extra.get("db_port") or "3307" # Porta padrao do MySQL no Defense IA
     db_user = equipamento.get("username", "root")
     db_pass = equipamento.get("password", "")
     db_name = config_extra.get("db_name", "defense") # Nome provável do BD
+
+    if somente_verificar:
+        try:
+            porta_tcp = int(db_port)
+            with socket.create_connection((db_host, porta_tcp), timeout=5):
+                pass
+            motivo = (
+                f"Só verificação: banco MySQL do Defense acessível em {db_host}:{porta_tcp}; "
+                f"o completo fica guardado no servidor e é refeito quando pedido no painel."
+            )
+            logging.info(f"  [DEFENSE] {motivo}")
+            return {"nome": nome, "status": "OK", "cameras": status_cameras, "motivo": motivo}
+        except Exception as e:
+            motivo = f"Banco MySQL do Defense inacessível em {db_host}:{db_port}: {e}"
+            logging.error(f"  [DEFENSE] {motivo}")
+            return {"nome": nome, "status": "ERRO", "cameras": status_cameras, "motivo": motivo}
     
     data_atual = datetime.now().strftime("%Y%m%d_%H%M%S")
     nome_safe = re.sub(r"[^\w.-]", "_", nome)

@@ -205,6 +205,8 @@ export default function CustomerDetail() {
         description: form.description.trim() || null,
         ...camposDaAgenda(agendaDosCampos(form)),
         email_to: parseEmailList(form.email_to),
+        email_incluir_saude: form.email_incluir_saude,
+        backup_sob_demanda: form.backup_sob_demanda,
       };
       if (form.password_mode === "default") {
         updatePayload.zip_password = "";
@@ -322,6 +324,8 @@ export default function CustomerDetail() {
           initial={{
             name: c.name, description: c.description || "", ...camposDaAgenda(agendaDosCampos(c)),
             email_to: (c.email_to || []).join(", "),
+            email_incluir_saude: Boolean(c.email_incluir_saude),
+            backup_sob_demanda: Boolean(c.backup_sob_demanda),
             password_mode: c.has_zip_password ? "custom" : "default",
             zip_password: "",
             has_zip_password: c.has_zip_password,
