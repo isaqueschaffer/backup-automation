@@ -9,6 +9,17 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-11] — Agente 1.1.98: SMART dos HDs de gravador Hikvision/Motorola no widget, histórico e e-mail
+
+- **Complemento do corte mínimo anterior** (coleta SMART no agente + whitelist + modal do NVR, já no código da 1.1.97 sem release própria): o agente ganha versão própria para levar a coleta aos gravadores.
+- **Agente**: `smart_comum.py` extrai de `SMARTTest/status` (Hikvision, com/sem namespace `hik:`) e de `queryDiskSmartInfo` (Motorola) os contadores `setores_realocados` (5), `setores_pendentes` (197), `setores_incorrigiveis` (198), `erros_crc` (199) e `desligamentos_bruscos` (174/192), ignorando ID 0/`illegal`, preservando 0 e descartando >= 1_000_000.
+- **Widget "Telemetria dos gravadores"**: nova métrica `disco_smart` (`widgets.py`, `Dashboards/types.ts`, `TelemetriaConfigEditor.tsx`, `TelemetriaEquipamentosWidget.tsx`) que projeta os 5 campos e mostra a linha SMART formatada por `smartContadoresFatos` (mesma do servidor); quem não tem SMART (Intelbras/agente antigo) não ganha coluna.
+- **Histórico**: `registrar_gravador` grava `setores:<HD>` (soma dos três contadores de setor, só quando o firmware informa algum) e `crc:<HD>`; gráficos "setores ruins" e "erros de CRC" em `SecaoEquipamentos.tsx` (GRAVADOR).
+- **E-mail de saúde**: `_linhas_nvr` inclui `N setor(es) ruim(ns) (SMART)` quando > 0 e `erros de cabo (CRC)` quando > 0.
+- **Alerta**: `disco_com_problema` passa a marcar problema quando a soma de setores ruins > 0 (selo Atenção, filtro "apenas problemas" e resumo contam); CRC/desligamentos seguem só informativos, como no disco do servidor.
+- **Arquivos**: `server/api/services/{dashboards/telemetria.py, dashboards/widgets.py, historico.py, saude_email.py}`, `server/api/tests/{test_discos_gravador.py, test_email_saude.py}`, `server/dashboard/src/pages/Dashboards/{types.ts, TelemetriaConfigEditor.tsx, widgets/TelemetriaEquipamentosWidget.tsx}`, `server/dashboard/src/pages/Machines/MachineDetail/historico/SecaoEquipamentos.tsx`, `agent/{src/application/updater.py, installer.iss}`, `server/dashboard/package.json`.
+- **Falta validar em campo**: o formato real de `<rawValue>` num Hikvision e num Motorola (os testes usam XML mockado).
+
 ### [2026-12-11] — Agente 1.1.97: "Backup completo só quando pedido" para todos os equipamentos, por Cliente e download individual
 
 - **Alteração**: estendida a opção `backup_sob_demanda` para **todos os tipos de equipamento com backup** (`NVR`, `OLT`, `PABX`, `MIKROTIK`, `DIGIFORT`, `DEFENSE` e `HIKCENTRAL`), adicionada a mesma opção no cadastro de **Cliente** (`client_groups.backup_sob_demanda`, herdada por todos os equipamentos das máquinas vinculadas) e adicionado o botão individual **Baixar** para qualquer equipamento no painel.

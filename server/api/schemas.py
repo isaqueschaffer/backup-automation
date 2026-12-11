@@ -10,6 +10,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from services.agenda import TIPOS_SEM_BACKUP
 from services.contas import TIPOS_CONTA
 from services.galeria_vms import com_nomes_da_galeria
 from services.segredos_config import mascarar_segredos, tem_segredos
@@ -113,7 +114,7 @@ class NVRResponse(NVRBase):
         herdado = bool(
             cliente is not None
             and getattr(cliente, "backup_sob_demanda", False)
-            and tipo not in ("CAMERA", "ANTENA")
+            and tipo not in TIPOS_SEM_BACKUP
         )
         if not digifort and not tem_segredos(config) and not herdado:
             return data

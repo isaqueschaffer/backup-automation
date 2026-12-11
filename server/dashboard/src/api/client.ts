@@ -92,7 +92,7 @@ export const linkBackupGuardado = (machineId: string, eqId: string) =>
   ).then((r) => ({ ...r.data, url: `${API_BASE}${r.data.url}` }));
 // Download individual de qualquer equipamento que faz backup (guardado no servidor ou extraído do último ZIP da máquina)
 export const linkBackupIndividual = (machineId: string, eqId: string) =>
-  api.get<{ url: string; expira: string; arquivo: string; tamanho?: number | null; origem?: "guardado" | "maquina" }>(
+  api.get<{ url: string; expira: number; arquivo: string; tamanho?: number | null; origem?: "guardado" | "maquina" }>(
     `/machines/${machineId}/equipamentos/${eqId}/backup/link`,
   ).then((r) => ({ ...r.data, url: `${API_BASE}${r.data.url}` }));
 export const triggerBackupAll = () =>

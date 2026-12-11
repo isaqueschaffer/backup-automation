@@ -346,3 +346,67 @@ def test_download_individual_de_zip_encriptado_e_preferencia_guardado(cenario):
     with pytest.raises(HTTPException) as erro_404:
         rotas.link_do_backup_individual(maquina.id, eq_sem.id, db=db, ctx=ctx)
     assert erro_404.value.status_code == 404
+
+
+def test_envio_em_fluxo_tunel_salva_guardado(cenario, mesma_thread):
+    db, maquina, nvr = cenario
+    resp = asyncio.run(
+        rotas.enviar_fluxo(
+            nvr.id,
+            _Pedido([DADOS[:4000], DADOS[4000:]]),
+            nome="Digifort Tunel.zip",
+            machine=maquina,
+            db=db,
+        )
+    )
+    assert resp["status"] == "ok" and resp["tamanho"] == len(DADOS)
+    db.refresh(nvr)
+    assert nvr.backup_guardado["sha256"] == SHA
+    assert nvr.backup_guardado["arquivo"] == "Digifort_Tunel.zip"
+    assert guardado.arquivo_guardado(maquina, nvr).read_bytes() == DADOS
+
+
+def test_extracao_individual_protege_zip_slip_e_trata_senha_errada(cenario):
+    db, maquina, nvr = cenario
+    conta = db.get(Conta, maquina.conta_id)
+    ctx = _ctx_da_conta(conta)
+
+    maquina.zip_password = encrypt("SenhaCerta#1")
+    nvr_comum = NVR(
+        id=uuid.uuid4(), machine_id=maquina.id, tipo="NVR", name="NVR Slip",
+        ip="10.0.0.40", username="a", password=encrypt("x"), active=True,
+    )
+    db.add(nvr_comum)
+    db.commit()
+
+    pasta_maq = get_backup_dir(maquina.id, maquina.name, "", "", customer=maquina.customer)
+    zip_nome = "backup_SERVER_CFTV_4_11-12-2026.zip"
+    zip_caminho = pasta_maq / zip_nome
+
+    with pyzipper.AESZipFile(str(zip_caminho), "w", compression=pyzipper.ZIP_DEFLATED, encryption=pyzipper.WZ_AES) as zm:
+        zm.setpassword(b"SenhaCerta#1")
+        zm.writestr("NVR/backup_nvr_NVR_Slip/../../etc/passwd", b"malicioso")
+        zm.writestr("NVR/backup_nvr_NVR_Slip/ok.bin", b"CONTEUDO-SEGURO")
+
+    bk = Backup(
+        id=uuid.uuid4(), machine_id=maquina.id,
+        started_at=datetime(2026, 12, 11, 2, 0), finished_at=datetime(2026, 12, 11, 2, 5),
+        status="OK", zip_filename=zip_nome, zip_size=zip_caminho.stat().st_size,
+        created_at=datetime(2026, 12, 11, 2, 5),
+    )
+    db.add(bk)
+    db.commit()
+
+    link = rotas.link_do_backup_individual(maquina.id, nvr_comum.id, db=db, ctx=ctx)
+    tok = link["url"].split("t=")[1]
+    stream_resp = rotas.baixar_backup_individual(nvr_comum.id, e=link["expira"], t=tok, db=db)
+    zip_bytes = asyncio.run(_ler_streaming(stream_resp))
+    with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as z_out:
+        assert z_out.namelist() == ["ok.bin"]
+
+    # Senha divergente na máquina -> HTTP 422 (nunca 500)
+    maquina.zip_password = encrypt("SenhaErrada#2")
+    db.commit()
+    with pytest.raises(HTTPException) as erro_422:
+        rotas.baixar_backup_individual(nvr_comum.id, e=link["expira"], t=tok, db=db)
+    assert erro_422.value.status_code == 422

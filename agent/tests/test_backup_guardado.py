@@ -504,6 +504,62 @@ class SomenteVerificarTodosTiposTest(unittest.TestCase):
         self.assertEqual(res_full[0]["status"], "PRONTO")
         self.assertIn("arquivos_origem", res_full[0])
 
+    def test_tunel_envia_guardado_em_fluxo_separado_do_zip_global(self):
+        from datetime import datetime
+        from src.backup import tunel
+        from src.backup.file_manager.models import BackupFile
+
+        bf_comum = BackupFile(path=Path("c.bin"), file_type="NVR_CONFIG", dados=b"COMUM")
+        bf_guardado = BackupFile(path=Path("g.bin"), file_type="OLT_VSOL", dados=b"GUARDADO-CONF")
+        resultados = [
+            {
+                "nome": "NVR Comum", "tipo": "NVR", "status": "PRONTO",
+                "pasta_zip": "NVR/backup_nvr_NVR_Comum",
+                "arquivos_origem": [(bf_comum, "c.bin")],
+                "_equipamento_id": "id-c",
+            },
+            {
+                "nome": "OLT Guardada", "tipo": "OLT", "status": "PRONTO",
+                "pasta_zip": "OLT/backup_olt_OLT_Guardada",
+                "arquivos_origem": [(bf_guardado, "g.bin")],
+                "_equipamento_id": "id-g",
+                "_modo_guardado": "completo",
+            },
+        ]
+        enviados_comum = []
+        enviados_guardado = []
+
+        def fake_global(conf, backup_id, nome_zip, prontos, senha, extras=None):
+            enviados_comum.append(([r["nome"] for r in prontos], extras))
+            return True, None
+
+        def fake_guardado(conf, eq_id, nome_zip, res, senha, extras=None):
+            enviados_guardado.append((eq_id, res["nome"], nome_zip))
+            return True, None
+
+        with mock.patch("src.application.api_client.post_report", return_value="bkp-tunel-1"), \
+                mock.patch.object(tunel, "enviar_em_tunel", side_effect=fake_global), \
+                mock.patch.object(tunel, "enviar_guardado_em_tunel", side_effect=fake_guardado):
+            tunel._enviar({}, {"client_name": "MK1"}, resultados, "senha-zip", "MK1", datetime.utcnow(), "scheduled")
+
+        self.assertEqual(len(enviados_comum), 1)
+        self.assertEqual(enviados_comum[0][0], ["NVR Comum"])
+        self.assertEqual(len(enviados_guardado), 1)
+        self.assertEqual(enviados_guardado[0][:2], ("id-g", "OLT Guardada"))
+
+    def test_defense_db_port_vazio_usa_padrao_3307(self):
+        from src.vms import defense
+        eq = {
+            "name": "DEF MySQL", "tipo": "DEFENSE", "ip": "10.0.0.80",
+            "username": "root", "password": "pw", "_somente_verificar": True,
+            "config_extra": {"db_port": None},
+        }
+        with mock.patch.object(defense, "_montar_status_cameras_defense", return_value=[]), \
+                mock.patch("socket.create_connection") as conn_m:
+            res = defense.realizar_backup_defense(eq, self.tmp / "dest")
+        self.assertEqual(res["status"], "OK")
+        conn_m.assert_called_once_with(("10.0.0.80", 3307), timeout=5)
+
 
 if __name__ == "__main__":
     unittest.main()

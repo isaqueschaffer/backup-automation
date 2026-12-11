@@ -179,7 +179,7 @@ def preparar_defense(eq: dict) -> dict:
 
 def _verificar_defense_recente(nome: str, nome_arq: str, mtime, pasta_origem: str) -> dict:
     from src.vms.defense import IDADE_MAXIMA_BACKUP_S
-    if mtime and (time.time() - float(mtime)) > IDADE_MAXIMA_BACKUP_S:
+    if mtime is None or float(mtime) <= 0 or (time.time() - float(mtime)) > IDADE_MAXIMA_BACKUP_S:
         motivo = f"Nenhum backup recente em {pasta_origem} (mais recente: {nome_arq})"
         logging.error(f"  [DEFENSE] {nome}: {motivo}")
         return {"nome": nome, "status": "ERRO", "cameras": None, "motivo": motivo}

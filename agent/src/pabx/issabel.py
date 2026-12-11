@@ -261,11 +261,14 @@ def realizar_backup_issabel(equipamento: dict, pasta_data: Path) -> dict:
 
     try:
         if equipamento.get("_somente_verificar"):
-            if not login(s, host, user, pwd):
-                raise ErroPabx("o Issabel recusou o usuário ou a senha")
-            motivo = "Só verificação: PABX acessível; o completo fica guardado no servidor e é refeito quando pedido no painel."
-            logging.info(f"  [PABX] {nome}: {motivo}")
-            return {"nome": nome, "status": "OK", "cameras": None, "motivo": motivo}
+            try:
+                if not login(s, host, user, pwd):
+                    raise ErroPabx("o Issabel recusou o usuário ou a senha")
+                motivo = "Só verificação: PABX acessível; o completo fica guardado no servidor e é refeito quando pedido no painel."
+                logging.info(f"  [PABX] {nome}: {motivo}")
+                return {"nome": nome, "status": "OK", "cameras": None, "motivo": motivo}
+            finally:
+                s.close()
 
         nome_arquivo, pode_apagar = _gerar_backup(s, host, user, pwd)
 
@@ -278,6 +281,8 @@ def realizar_backup_issabel(equipamento: dict, pasta_data: Path) -> dict:
         return {"nome": nome, "status": "OK", "cameras": None}
     except Exception as e:
         return _erro(nome, motivo_da_falha(e))
+    finally:
+        s.close()
 
 
 def preparar_backup_issabel_tunel(equipamento: dict, limite_memoria: int) -> dict:
@@ -302,11 +307,14 @@ def preparar_backup_issabel_tunel(equipamento: dict, limite_memoria: int) -> dic
     s = _nova_sessao(host)
     try:
         if equipamento.get("_somente_verificar"):
-            if not login(s, host, user, pwd):
-                raise ErroPabx("o Issabel recusou o usuário ou a senha")
-            motivo = "Só verificação: PABX acessível; o completo fica guardado no servidor e é refeito quando pedido no painel."
-            logging.info(f"  [PABX] {nome}: {motivo}")
-            return {"nome": nome, "status": "OK", "cameras": None, "motivo": motivo}
+            try:
+                if not login(s, host, user, pwd):
+                    raise ErroPabx("o Issabel recusou o usuário ou a senha")
+                motivo = "Só verificação: PABX acessível; o completo fica guardado no servidor e é refeito quando pedido no painel."
+                logging.info(f"  [PABX] {nome}: {motivo}")
+                return {"nome": nome, "status": "OK", "cameras": None, "motivo": motivo}
+            finally:
+                s.close()
 
         nome_arquivo, pode_apagar = _gerar_backup(s, host, user, pwd)
 

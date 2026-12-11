@@ -33,6 +33,7 @@ from services import email_service
 from services.backup_runs import send_run_email
 from services.crypto_service import encrypt
 from services.email_service import send_backup_report, send_customer_report
+from services.saude_email import _linhas_nvr
 
 _TABELAS = [
     Base.metadata.tables[n]
@@ -655,3 +656,13 @@ def test_pabx_e_hikcentral_falha_leitura_sem_falso_positivo_nem_vazamento(db, mo
     assert "Não foi possível ler o HikCentral." in body
     assert "192.168.10.200" not in body
     assert body.count("Não foi possível ler o HikCentral") == 1
+
+
+def test_linhas_nvr_resume_setores_ruins_e_crc():
+    linhas = _linhas_nvr({"disks": [
+        {"device": "HDD1", "status": "OK", "setores_realocados": 4, "setores_pendentes": 1, "erros_crc": 3},
+        {"device": "HDD2", "status": "OK", "setores_realocados": 0, "erros_crc": 0},
+    ]})
+    texto = "\n".join(linhas)
+    assert "HDD1" in texto and "5 setor(es) ruim(ns)" in texto and "3 erro(s) de cabo (CRC)" in texto
+    assert "setor(es) ruim" not in "\n".join(l for l in linhas if "HDD2" in l)

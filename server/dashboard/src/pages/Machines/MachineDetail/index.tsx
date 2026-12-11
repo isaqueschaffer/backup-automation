@@ -276,7 +276,9 @@ export default function MachineDetail() {
 
   const handleSaveEquipamento = async () => {
     const eqEditando = editingEqId ? equipamentos.find(e => e.id === editingEqId) : undefined;
-    const sobDemandaHerdado = Boolean(customerSobDemanda || eqEditando?.backup_sob_demanda_herdado);
+    const sobDemandaHerdado = eqEditando
+      ? Boolean(eqEditando.backup_sob_demanda_herdado)
+      : Boolean(customerSobDemanda || equipamentos.some(e => e.backup_sob_demanda_herdado));
     const { error, payload } = buildEqPayload(eqForm, editingEqId, machine?.agente_tipo, sobDemandaHerdado);
     if (error || !payload) { toast(error || "Dados inválidos.", "error"); return; }
 
@@ -627,14 +629,20 @@ export default function MachineDetail() {
       </>)}
 
       {/* ── Modal: Adicionar/Editar Equipamento ── */}
-      {showEqModal && (
-        <EquipamentoFormModal
-          machineId={id!} agenteTipo={machine?.agente_tipo} eqForm={eqForm} setEqForm={setEqForm} editingEqId={editingEqId}
-          sobDemandaDoCliente={Boolean(customerSobDemanda || (editingEqId && equipamentos.find(e => e.id === editingEqId)?.backup_sob_demanda_herdado))}
-          saving={saving} onSave={handleSaveEquipamento} onClose={() => setShowEqModal(false)}
-          onErro={mensagem => toast(mensagem, "error")}
-        />
-      )}
+      {showEqModal && (() => {
+        const eqEditando = editingEqId ? equipamentos.find(e => e.id === editingEqId) : undefined;
+        const sobDemandaDoCliente = eqEditando
+          ? Boolean(eqEditando.backup_sob_demanda_herdado)
+          : Boolean(customerSobDemanda || equipamentos.some(e => e.backup_sob_demanda_herdado));
+        return (
+          <EquipamentoFormModal
+            machineId={id!} agenteTipo={machine?.agente_tipo} eqForm={eqForm} setEqForm={setEqForm} editingEqId={editingEqId}
+            sobDemandaDoCliente={sobDemandaDoCliente}
+            saving={saving} onSave={handleSaveEquipamento} onClose={() => setShowEqModal(false)}
+            onErro={mensagem => toast(mensagem, "error")}
+          />
+        );
+      })()}
 
       {/* ── Modal: Editar Máquina ── */}
       {showEditModal && (

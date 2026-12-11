@@ -26,6 +26,7 @@ from routers import equipamentos as rotas
 from schemas import PosicaoDisco
 from services import historico
 from services.dashboards.widgets import equipamento_tem_problema, telemetria_equipamento_publica
+from services.dashboards.widgets import METRICAS_TELEMETRIA, _CAMPOS_DISCO, ConfigTelemetriaEquipamentos
 from services.discos_gravador import marcar_posicao_vazia, normalizar_telemetria
 
 T0 = datetime(2026, 12, 3, 12, 0, 0)
@@ -143,4 +144,37 @@ def test_telemetria_equipamento_publica_repassa_smart_nvr():
     assert d2["setores_realocados"] is None
     assert d2["erros_crc"] is None
     assert not equipamento_tem_problema(pub)
+
+
+def test_widget_telemetria_tem_metrica_disco_smart():
+    assert "disco_smart" in METRICAS_TELEMETRIA
+    assert _CAMPOS_DISCO["disco_smart"] == ("setores_realocados", "setores_pendentes", "setores_incorrigiveis", "erros_crc", "desligamentos_bruscos")
+    assert ConfigTelemetriaEquipamentos(metricas=["disco_smart"]).metricas == ["disco_smart"]
+
+
+def test_setor_ruim_marca_problema_mas_crc_e_desligamento_nao():
+    ruim = telemetria_equipamento_publica({"disks": [{"device": "HDD1", "status": "OK", "setores_pendentes": 2}]})
+    assert equipamento_tem_problema(ruim)
+    so_crc = telemetria_equipamento_publica({"disks": [{"device": "HDD1", "status": "OK", "erros_crc": 9, "desligamentos_bruscos": 40}]})
+    assert not equipamento_tem_problema(so_crc)
+
+
+def test_historico_gravador_grava_setores_e_crc(db):
+    from models import HistoricoLeitura
+    conta = Conta(id=uuid.uuid4(), nome="Conta", tipo="INTEGRADOR")
+    mid = uuid.uuid4()
+    m = Machine(id=mid, conta_id=conta.id, name="Servidor", api_key_hash=mid.hex, api_key_prefix="sk_t", active=True)
+    nvr = NVR(id=uuid.uuid4(), machine_id=mid, tipo="NVR", name="NVR 01", ip="10.0.0.1", username="u", password="x", active=True)
+    db.add_all([conta, m, nvr])
+    db.commit()
+    historico.registrar_gravador(db, nvr, {"cpu_percent": 5, "disks": [
+        {"device": "HDD1", "status": "OK", "setores_realocados": 3, "setores_pendentes": 2, "erros_crc": 7},
+        {"device": "HDD2", "status": "OK"},
+    ]}, T0)
+    db.commit()
+    leitura = db.query(HistoricoLeitura).filter(HistoricoLeitura.categoria == "GRAVADOR",
+                                                 HistoricoLeitura.resolucao == "DIA").one()
+    assert leitura.metricas["setores:HDD1"][0] == 5  # realocados+pendentes (incorrigíveis não informado)
+    assert leitura.metricas["crc:HDD1"][0] == 7
+    assert "setores:HDD2" not in leitura.metricas and "crc:HDD2" not in leitura.metricas
 

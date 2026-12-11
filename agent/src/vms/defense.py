@@ -912,7 +912,7 @@ def realizar_backup_defense(equipamento: dict, pasta_destino: Path, conf: dict =
     logging.info(f"  [DEFENSE] Iniciando backup via Dump de Banco de Dados MySQL para {nome}...")
     
     db_host = equipamento.get("ip", "127.0.0.1")
-    db_port = config_extra.get("db_port", "3307") # Porta padrao do MySQL no Defense IA
+    db_port = config_extra.get("db_port") or "3307" # Porta padrao do MySQL no Defense IA
     db_user = equipamento.get("username", "root")
     db_pass = equipamento.get("password", "")
     db_name = config_extra.get("db_name", "defense") # Nome provável do BD

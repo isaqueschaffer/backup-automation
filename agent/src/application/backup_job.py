@@ -535,10 +535,14 @@ def run_backup(trigger: str = "scheduled", somente=None, agendado_para=None):
                     res = {**res, "status": "ERRO", "motivo": "Não foi possível criar o ZIP do backup completo."}
                 shutil.rmtree(pasta_trabalho, ignore_errors=True)
                 pasta_trabalho.mkdir(parents=True, exist_ok=True)
+            elif modo == "completo":
+                # Falhou em modo completo: nunca empacota arquivo incompleto no ZIP diário da máquina
+                shutil.rmtree(pasta_trabalho, ignore_errors=True)
+                pasta_trabalho.mkdir(parents=True, exist_ok=True)
 
             # Cria o ZIP interno sem senha
             zip_interno_path = pasta_final_eq / "backup.zip"
-            if any(pasta_trabalho.iterdir()):
+            if modo != "completo" and any(pasta_trabalho.iterdir()):
                 criar_zip(pasta_trabalho, zip_interno_path, senha=None)
         except Exception:
             logging.error(f"  Falha inesperada no backup do equipamento {nome}. Seguindo para o proximo.",

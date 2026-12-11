@@ -24,6 +24,7 @@ const METRICAS_CONFIG: MetricaDef[] = [
   { chave: "disco_saude", rotulo: "Saúde", grupo: "Discos (HD)" },
   { chave: "disco_capacidade", rotulo: "Capacidade", grupo: "Discos (HD)" },
   { chave: "disco_idade", rotulo: "Idade", grupo: "Discos (HD)" },
+  { chave: "disco_smart", rotulo: "SMART (setores)", grupo: "Discos (HD)" },
 ];
 
 const TODAS_CHAVES = METRICAS_CONFIG.map((m) => m.chave);

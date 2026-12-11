@@ -20,6 +20,7 @@ from services.dashboards.status_equipamentos import (
 from services.dashboards.telemetria import (
     disco_com_problema,
     numero,
+    setores_ruins,
     telemetria_equipamento_publica,
     telemetria_publica,
 )
@@ -227,6 +228,11 @@ def _linhas_nvr(raw_telemetria: Any) -> List[str]:
             detalhes.append(f"{d['temperature_c']:.0f}°C")
         if d.get("power_on_days") is not None:
             detalhes.append(f"{int(d['power_on_days'])}d ligado")
+        ruins = setores_ruins(d)
+        if ruins:
+            detalhes.append(f"⚠️ {int(ruins)} setor(es) ruim(ns) (SMART)")
+        if d.get("erros_crc"):
+            detalhes.append(f"{int(d['erros_crc'])} erro(s) de cabo (CRC)")
         hds_linhas.append(f"  {icone} {dev}: {' · '.join(detalhes)}")
 
     if hds_linhas:
