@@ -9,6 +9,20 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-11] — Agente 1.1.96: "Backup completo só quando pedido", guardado no servidor e enviado em partes
+
+- **Problema** (Quinta do Golfe, conta Cliente Teste, 10/12/2026): o Digifort copia a pasta datada inteira (2,2 a 8,3 GB). O ZIP da máquina ia num POST único: o CFTV 2 levou 413 (`MAX_UPLOAD_MB` = 1024) e o CFTV 1 e o CFTV 4 tiveram a conexão abortada (10053). Repetir esse envio todo dia não faz sentido.
+- **Opção por equipamento** `nvrs.backup_sob_demanda` (Digifort, OLT e HikCentral; caixa "Backup completo só quando pedido" no formulário, junto da agenda):
+  - O primeiro backup (ou qualquer pedido manual: "Fazer backup só deste" ou o backup da máquina pelo painel) copia a pasta, cria um ZIP só do equipamento (com a senha da máquina, fora do ZIP da máquina) e o envia em partes de 32 MB.
+  - O agendado, com um backup já guardado, **só verifica**: confere que a origem tem backup de hoje (senão BACKUP_ANTIGO, como antes) e lê as câmeras e gravações do Digifort; não copia nem envia. Fica OK, com o motivo "Só verificação" no relatório.
+  - Só o último fica guardado: um envio concluído substitui o anterior.
+- **Envio em partes que retoma** (`routers/backup_guardado.py`, `services/backup_guardado.py`, agente `api_client.enviar_backup_guardado`): o servidor grava cada parte em fluxo num arquivo parcial e responde quanto já recebeu; parte fora de ordem = 409 com `recebido`, e o agente continua dali. Falha de rede: até 5 novas tentativas por parte (10 s a 5 min). Se desistir, o ZIP fica na pasta do agente, em `backup_guardado\<id do equipamento>\`, e a rodada seguinte retoma de onde parou. No fim o servidor confere o SHA-256 (diferente = descarta e o agente recomeça na próxima).
+- **Painel**: o card do equipamento mostra "Guardado em <data> · <tamanho>" e o botão **Baixar** (link assinado de 15 min, o navegador baixa direto do servidor) e avisa quando um novo está chegando.
+- **Banco**: `nvrs.backup_sob_demanda` (BOOLEAN, padrão FALSE), `nvrs.backup_guardado` e `nvrs.backup_guardado_envio` (JSON), por migração inline. `GET /agent/config` manda `backup_sob_demanda` e `backup_guardado_em`.
+- **Disco**: o servidor recusa o envio sem 2 GB de folga além do tamanho (507); limite de 64 GB por arquivo. Na máquina, o ZIP fica até o servidor confirmar (precisa de espaço para a cópia e o ZIP).
+- **Arquivos**: `server/api/{models.py, main.py, schemas.py, routers/backup_guardado.py, services/backup_guardado.py, routers/agent.py, routers/equipamentos.py}`, testes `server/api/tests/test_backup_guardado.py` e `test_isolamento_contas.py`; `agent/src/application/{api_client.py, backup_job.py}`, `agent/src/backup/file_manager/manager.py`, `agent/tests/test_backup_guardado.py`; painel `EqCard.tsx`, `EquipamentoFormModal.tsx`, `utils.ts`, `types.ts`, `client.ts`.
+- **Compatibilidade**: agente antigo ignora os campos novos e segue como antes. Versão 1.1.96 (updater, installer, package.json). Ramo `helena`.
+
 ### [2026-12-11] — Agente 1.1.95: build separado do Windows 7, download pela API quando o GitHub está bloqueado e volta à versão anterior
 
 - **Problemas** (conta Cliente Teste, 10/12/2026):

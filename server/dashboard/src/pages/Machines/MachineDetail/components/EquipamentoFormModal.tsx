@@ -4,7 +4,7 @@ import { EqForm, TipoEquipamento } from "../../../../api/types";
 import Modal from "../../../../components/Modal";
 import AgendaBackupCampos from "../../../../components/AgendaBackupCampos";
 import { AgendaBackup, fmtAgenda } from "../../../../utils/agenda";
-import { TIPOS, TIPO_ICONE_EMOJI, USUARIO_SSH_PADRAO } from "../utils";
+import { TIPOS, TIPO_ICONE_EMOJI, USUARIO_SSH_PADRAO, eqAceitaSobDemanda } from "../utils";
 import PlanilhaCamerasCampo from "./PlanilhaCamerasCampo";
 import { caminhoAbsoluto } from "../hooks/useCameraImport";
 
@@ -438,6 +438,20 @@ function AgendaEquipamentoCampos({ eqForm, setEqForm, agendaMaquina, agendaDoCli
       <span style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 8, display: "block" }}>
         Em cada horário o agente faz o backup só dos equipamentos agendados nele; os do mesmo horário vão juntos no mesmo e-mail.
       </span>
+      {eqAceitaSobDemanda(eqForm.tipo) && (
+        <>
+          <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, fontWeight: 600, cursor: "pointer", marginTop: 12 }}>
+            <input type="checkbox" checked={!!eqForm.backup_sob_demanda}
+              onChange={e => setEqForm(f => ({ ...f, backup_sob_demanda: e.target.checked }))} />
+            Backup completo só quando pedido
+          </label>
+          <span style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 4, display: "block" }}>
+            Para backups grandes (vários GB). O agente envia o backup completo uma vez, em partes, e ele fica guardado no
+            servidor para baixar no card. Nos horários da agenda ele só confere se a origem continua gerando backup (e as
+            câmeras, no Digifort). Para trocar o guardado por um novo, use "Fazer backup só deste".
+          </span>
+        </>
+      )}
     </div>
   );
 }

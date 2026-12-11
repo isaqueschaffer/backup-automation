@@ -290,6 +290,13 @@ class NVR(Base):
     ultimo_backup_em = Column(DateTime, nullable=True)
     # Quando a gravação em last_recording_status foi verificada (backup ou leitura pelo painel; UTC naive)
     gravacao_lida_em = Column(DateTime, nullable=True)
+    # Backup completo só quando pedido (11/12/2026): no agendado o agente só verifica (câmeras, gravações e a data do
+    # backup mais recente na origem) e o arquivo grande fica guardado no servidor até um pedido manual (ou a 1ª vez).
+    backup_sob_demanda = Column(Boolean, default=False, nullable=False)
+    # Arquivo guardado (services/backup_guardado.py): {arquivo, tamanho, sha256, recebido_em (UTC naive ISO)}
+    backup_guardado = Column(JSON, nullable=True)
+    # Envio em partes em andamento: {id, nome, tamanho, sha256, iniciado_em}; a parte já recebida fica no disco
+    backup_guardado_envio = Column(JSON, nullable=True)
     active = Column(Boolean, default=True, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 

@@ -170,7 +170,17 @@ def equipamento_para_agente(machine: Machine, nvr: NVR) -> AgentEquipamento:
         cameras_config=_build_cameras_config(machine, nvr),
         id=str(nvr.id),
         agenda=agenda_do_equipamento(nvr, machine),
+        backup_sob_demanda=bool(nvr.backup_sob_demanda),
+        backup_guardado_em=_guardado_em(nvr),
     )
+
+
+def _guardado_em(nvr: NVR):
+    """Quando o servidor recebeu o backup guardado do equipamento (None = nenhum: o agendado manda o 1º)."""
+    try:
+        return datetime.fromisoformat((nvr.backup_guardado or {})["recebido_em"])
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 @router.get("/config", response_model=AgentConfigResponse)

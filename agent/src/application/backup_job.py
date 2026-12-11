@@ -12,7 +12,7 @@ import urllib3
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 from src.core.config import load_conf, parse_config_extra, DIR_AGENT, equipamentos_do_config
-from src.application.api_client import fetch_server_config, post_report, upload_zip
+from src.application.api_client import fetch_server_config, post_report, upload_zip, enviar_backup_guardado
 from src.application import log_remoto
 from src.nvr.factory import verificar_gravacao_nvr, coletar_telemetria_nvr
 from src.nvr.intelbras.backup import baixar_configuracao_intelbras
@@ -359,6 +359,64 @@ _ROTULO_RESUMO = {
     "BACKUP_EM_PROCESSAMENTO": "ESPERA", "BACKUP_CORROMPIDO": "CORROMPIDO",
 }
 
+# ── Backup só quando pedido (1.1.96) ────────────────────────────────────────────────────────────────────────
+# Equipamento com `backup_sob_demanda` (Digifort de vários GB): o backup completo vai uma vez ao servidor, em partes
+# (api_client.enviar_backup_guardado), e fica guardado lá. O agendado depois disso só verifica a origem e as
+# câmeras. Um pedido manual (painel) refaz o completo, que substitui o guardado. O ZIP fica em
+# DIR_AGENT/backup_guardado/<id do equipamento>/ até o servidor confirmar: se o envio cair, a rodada seguinte retoma.
+DIR_GUARDADO = DIR_AGENT / "backup_guardado"
+
+
+def _zip_pendente(equipamento_id: str) -> Path | None:
+    pasta = DIR_GUARDADO / str(equipamento_id)
+    zips = sorted(pasta.glob("*.zip")) if pasta.is_dir() else []
+    return zips[-1] if zips else None
+
+
+def modo_guardado(equipamento: dict, trigger: str) -> str | None:
+    """None = equipamento comum; "completo" = copia e guarda no servidor; "verificar" = só confere a origem."""
+    if not equipamento.get("backup_sob_demanda") or not equipamento.get("id"):
+        return None
+    if trigger != "scheduled":
+        return "completo"
+    if equipamento.get("backup_guardado_em") or _zip_pendente(equipamento["id"]) is not None:
+        return "verificar"
+    return "completo"   # ainda não há nada guardado: o primeiro agendado faz o completo
+
+
+def _preparar_guardado(equipamento: dict, pasta_trabalho: Path, zip_password: str | None) -> Path | None:
+    """ZIP do equipamento (com a senha da máquina) para o envio em partes; substitui um pendente antigo."""
+    eq_id = str(equipamento["id"])
+    novo = DIR_GUARDADO / f"{eq_id}.novo"
+    shutil.rmtree(novo, ignore_errors=True)
+    novo.mkdir(parents=True, exist_ok=True)
+    tipo = (equipamento.get("tipo") or "NVR").lower()
+    nome = f"backup_{tipo}_{nome_seguro(equipamento.get('name', 'equipamento'))}_{data_hoje()}.zip"
+    caminho = criar_zip(pasta_trabalho, novo / nome, zip_password)
+    if not caminho:
+        shutil.rmtree(novo, ignore_errors=True)
+        return None
+    destino = DIR_GUARDADO / eq_id
+    shutil.rmtree(destino, ignore_errors=True)
+    novo.rename(destino)
+    return destino / nome
+
+
+def enviar_guardados(conf: dict, equipamentos: list) -> None:
+    """Envia (ou retoma) o ZIP pendente de cada equipamento "só quando pedido" desta rodada."""
+    for eq in equipamentos:
+        if not eq.get("backup_sob_demanda") or not eq.get("id"):
+            continue
+        zip_path = _zip_pendente(eq["id"])
+        if zip_path is None:
+            continue
+        with log_remoto.equipamento_atual(eq.get("name")):
+            logging.info(f"  Enviando o backup completo de {eq.get('name')} para guardar no servidor "
+                         f"({zip_path.stat().st_size / 1024 ** 3:.2f} GB, em partes).")
+            if enviar_backup_guardado(conf, str(eq["id"]), zip_path):
+                shutil.rmtree(zip_path.parent, ignore_errors=True)
+
+
 def run_backup(trigger: str = "scheduled", somente=None, agendado_para=None):
     """Backup dos equipamentos da máquina. `somente`: ids dos equipamentos (agenda por equipamento ou "Fazer backup
     só deste"); None = todos. `agendado_para`: horário da agenda atendido (backup agendado), vai no relatório."""
@@ -435,9 +493,11 @@ def run_backup(trigger: str = "scheduled", somente=None, agendado_para=None):
             pasta_trabalho = TEMP_DIR_WORK / f"{tipo}_{nome_safe}"
             pasta_trabalho.mkdir(parents=True, exist_ok=True)
 
+            modo = modo_guardado(eq, trigger)
+            eq_proc = {**eq, "_somente_verificar": True} if modo == "verificar" else eq
             with log_remoto.equipamento_atual(nome):
                 res = _executar_com_limite(processar_equipamento, LIMITE_EQUIPAMENTO_S,
-                                           eq, zip_password, pasta_trabalho, conf, trigger)
+                                           eq_proc, zip_password, pasta_trabalho, conf, trigger)
             res["tipo"] = tipo
             planilha = res.pop("_planilha", None)
 
@@ -451,6 +511,15 @@ def run_backup(trigger: str = "scheduled", somente=None, agendado_para=None):
             # Monta a estrutura final
             pasta_final_eq = TEMP_DIR_FINAL / tipo / f"backup_{tipo.lower()}_{nome_safe}"
             pasta_final_eq.mkdir(parents=True, exist_ok=True)
+
+            if modo == "completo" and res.get("status") == "OK" and any(pasta_trabalho.iterdir()):
+                # Vai inteiro para o servidor em partes (enviar_guardados), fora do ZIP da máquina
+                with log_remoto.equipamento_atual(nome):
+                    guardado = _preparar_guardado(eq, pasta_trabalho, zip_password)
+                if guardado is None:
+                    res = {**res, "status": "ERRO", "motivo": "Não foi possível criar o ZIP do backup completo."}
+                shutil.rmtree(pasta_trabalho, ignore_errors=True)
+                pasta_trabalho.mkdir(parents=True, exist_ok=True)
 
             # Cria o ZIP interno sem senha
             zip_interno_path = pasta_final_eq / "backup.zip"
@@ -486,4 +555,8 @@ def run_backup(trigger: str = "scheduled", somente=None, agendado_para=None):
 
     shutil.rmtree(TEMP_DIR_WORK, ignore_errors=True)
     shutil.rmtree(TEMP_DIR_FINAL, ignore_errors=True)
+    try:
+        enviar_guardados(conf, equipamentos)
+    except Exception:
+        logging.error("  Falha ao enviar o backup completo guardado.", exc_info=True)
     logging.info(f"\nBackup concluido em {(finished_at - started_at).total_seconds():.1f}s", extra={"enviar_servidor": True})

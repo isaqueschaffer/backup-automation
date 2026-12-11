@@ -274,6 +274,8 @@ def test_isolamento_contas():
                         json={"central_id": "3", "acao": "DESARMAR"})
         assert r.status_code == 404, f"Esperado 404 para comando de alarme em máquina de outra conta, obteve {r.status_code}"
 
+        r = client.get(f"/api/v1/machines/{mB_id}/equipamentos/{uuid4()}/backup-guardado/link", headers=headers_A)
+        assert r.status_code == 404, f"Esperado 404 no link do backup guardado de outra conta, obteve {r.status_code}"
         r = client.get(f"/api/v1/machines/{mB_id}/equipamentos/{uuid4()}/pabx-status", headers=headers_A)
         assert r.status_code == 404, f"Esperado 404 no PABX de máquina de outra conta, obteve {r.status_code}"
         r = client.put(f"/api/v1/machines/{mB_id}/equipamentos/{uuid4()}/pabx-avisos", headers=headers_A, json={"sem_aviso": []})

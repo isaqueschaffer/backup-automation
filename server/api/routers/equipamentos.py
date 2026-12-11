@@ -108,7 +108,7 @@ def _tipo_valido(tipo: str) -> str:
 
 _ROTULOS_CAMPOS = {
     "tipo": "tipo", "name": "nome", "ip": "IP", "username": "usuário", "password": "senha", "active": "ativo/inativo",
-    "agenda": "agenda do backup",
+    "agenda": "agenda do backup", "backup_sob_demanda": "backup só quando pedido",
 }
 
 
@@ -205,6 +205,7 @@ def create_equipamento(
         config_extra=config_protegida,
         active=body.active,
         agenda=_agenda_do_corpo(body.agenda),
+        backup_sob_demanda=body.backup_sob_demanda,
     )
     db.add(equipamento)
     registrar_alteracao(db, machine_id, ctx.feito_por, f"cadastrou o equipamento '{body.name}' ({tipo}).", body.name)
@@ -229,7 +230,8 @@ def update_equipamento(
 
     nome_antigo = eq.name
     antes = {c: copy.deepcopy(getattr(eq, c))
-             for c in ("tipo", "name", "ip", "username", "password", "active", "config_extra", "agenda")}
+             for c in ("tipo", "name", "ip", "username", "password", "active", "config_extra", "agenda",
+                       "backup_sob_demanda")}
 
     # Agenda: ausente mantém; null explícito volta a seguir a da Máquina/Cliente
     if "agenda" in body.model_fields_set:

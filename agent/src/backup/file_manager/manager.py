@@ -276,6 +276,16 @@ class FileManager:
             logging.warning(f"  Ação: Cópia ignorada. Motivo: {status_validacao.value}")
             return {"nome": nome_original, "status": status_validacao.value, "cameras": None}
 
+        # Equipamento com "backup só quando pedido" no backup agendado (1.1.96): o completo já está guardado no
+        # servidor; aqui só confere que a origem continua gerando backup (o status das câmeras segue normal).
+        if equipamento.get("_somente_verificar") and not somente_preparar:
+            data_txt = grupo_recente.date.strftime('%d/%m/%Y')
+            logging.info(f"  Só verificação: backup de {data_txt} encontrado na origem "
+                         f"({grupo_recente.total_size_mb:.0f} MB). O completo fica guardado no servidor.")
+            return {"nome": nome_original, "status": BackupStatus.OK.value, "cameras": None,
+                    "motivo": f"Só verificação: backup de {data_txt} na origem; o completo fica guardado no "
+                              f"servidor e é refeito quando pedido no painel."}
+
         # 3. Verifica duplicidade (já foi copiado?)
         # O nome do arquivo destino deve conter a identificação do equipamento
         prefixo = "HIKCENTRAL_" if tipo_parser.upper() == "HIKCENTRAL" else "OLT_" + ("HUAWEI_" if is_huawei else "UNM2000_")
