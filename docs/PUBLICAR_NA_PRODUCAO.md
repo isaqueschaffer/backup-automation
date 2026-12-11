@@ -78,14 +78,19 @@ Siga esta parte só se a publicação mexeu em `agent/`.
    ```powershell
    git fetch origin; git checkout producao; git pull
    Get-Process TrilanAgent* -ErrorAction SilentlyContinue | Stop-Process -Force
-   cd agent; ./build.ps1; & "C:\Program Files (x86)\Inno Setup 7\ISCC.exe" installer.iss
-   Get-FileHash dist\TrilanAgentService.exe,dist\TrilanAgentTray.exe,dist\TrilanAgentSetup.exe,dist\TrilanAgentLinux.tar.gz -Algorithm SHA256
+   cd agent; $iscc = "$env:LOCALAPPDATA\Programs\Inno Setup 7\ISCC.exe"   # ou C:\Program Files (x86)\Inno Setup 7\ISCC.exe
+   ./build.ps1; & $iscc installer.iss
+   ./build.ps1 -Win7; & $iscc /DWin7 installer.iss      # build do Windows 7 (desde 1.1.95; ver agent/README_WIN7.md)
+   Get-FileHash dist\*.exe,dist\TrilanAgentLinux.tar.gz -Algorithm SHA256
    ```
+   O `build.ps1 -Win7` baixa o Python do Windows 7 na primeira vez e para se algum binário usar função do Windows 8.
 3. **Release** (a tag é a versão, sem "v"; o alvo é o commit da `producao`):
    ```powershell
-   gh release create <versão> dist/TrilanAgentService.exe dist/TrilanAgentTray.exe dist/TrilanAgentSetup.exe dist/TrilanAgentLinux.tar.gz -R isaqueschaffer/backup-automation --title "v<versão>" --target "$(git rev-parse HEAD)" --notes "<resumo>"
-   gh release view <versão> -R isaqueschaffer/backup-automation --json assets --jq '.assets[] | "\(.name) \(.digest)"'
+   gh release create <versão> dist/TrilanAgentService.exe dist/TrilanAgentTray.exe dist/TrilanAgentSetup.exe dist/TrilanAgentLinux.tar.gz dist/TrilanAgentService-win7.exe dist/TrilanAgentTray-win7.exe dist/TrilanAgentSetup-win7.exe -R isaqueschaffer/backup-automation --title "v<versão>" --target "$(git rev-parse HEAD)" --notes-file notas.md
+   (gh release view <versão> -R isaqueschaffer/backup-automation --json assets | ConvertFrom-Json).assets | ForEach-Object { "$($_.name) $($_.digest)" }
    ```
+   As notas vão num arquivo (`--notes-file`), e a conferência usa `ConvertFrom-Json` em vez de `--jq`, porque o
+   PowerShell 5.1 tira as aspas de dentro dos argumentos e quebra o comando.
    Os `digest` precisam bater com os hashes do passo 2. Se o `agent/requirements-linux.txt` mudou, o Mikrotik precisa
    de uma imagem nova (`agent/README_MIKROTIK.md`), e a troca da imagem é feita pelo colega que cuida do roteador.
 4. **Cadastro** (libera a versão para todos os agentes de todos os clientes). Use o seu token de publicação, que vale
@@ -93,9 +98,10 @@ Siga esta parte só se a publicação mexeu em `agent/`.
    ```powershell
    $env:TRILAN_PUBLISH_TOKEN = "<seu token>"   # só nesta janela; nunca grave em arquivo do repositório
    $u = "https://github.com/isaqueschaffer/backup-automation/releases/download/<versão>"
-   ./publish_version.ps1 -Version <versão> -ServerUrl https://server.suportetrilan.com.br -Notes "<resumo>" -UrlService "$u/TrilanAgentService.exe" -UrlTray "$u/TrilanAgentTray.exe" -UrlLinux "$u/TrilanAgentLinux.tar.gz"
+   ./publish_version.ps1 -Version <versão> -ServerUrl https://server.suportetrilan.com.br -Notes "<resumo>" -UrlService "$u/TrilanAgentService.exe" -UrlTray "$u/TrilanAgentTray.exe" -UrlLinux "$u/TrilanAgentLinux.tar.gz" -UrlServiceWin7 "$u/TrilanAgentService-win7.exe" -UrlTrayWin7 "$u/TrilanAgentTray-win7.exe"
    ```
-   Sem `-UrlLinux`, o agente do Mikrotik não recebe a versão.
+   Sem `-UrlLinux`, o agente do Mikrotik não recebe a versão; sem `-UrlServiceWin7`, as máquinas com Windows 7 não
+   recebem. Máquinas sem acesso ao GitHub baixam pela cópia da API (a partir da 2ª oferta, em até 2 h).
 5. Os agentes atualizam sozinhos em até 1 hora. Para a conta Trilan atualizar na hora, use o reinício de todos os
    agentes no painel (você é ADMIN da conta).
 

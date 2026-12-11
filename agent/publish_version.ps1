@@ -11,12 +11,16 @@ param(
     [Parameter(Mandatory=$false)] [string]$Notes = "",
     [Parameter(Mandatory=$false)] [string]$UrlService = "",
     [Parameter(Mandatory=$false)] [string]$UrlTray = "",
-    [Parameter(Mandatory=$false)] [string]$UrlLinux = ""   # TrilanAgentLinux.tar.gz (agente do Mikrotik, >= 1.1.52)
+    [Parameter(Mandatory=$false)] [string]$UrlLinux = "",  # TrilanAgentLinux.tar.gz (agente do Mikrotik, >= 1.1.52)
+    [Parameter(Mandatory=$false)] [string]$UrlServiceWin7 = "",   # TrilanAgentService-win7.exe (build.ps1 -Win7, >= 1.1.95)
+    [Parameter(Mandatory=$false)] [string]$UrlTrayWin7 = ""       # TrilanAgentTray-win7.exe
 )
 
 $ServiceExe = ".\dist\TrilanAgentService.exe"
 $TrayExe    = ".\dist\TrilanAgentTray.exe"
 $LinuxPkg   = ".\dist\TrilanAgentLinux.tar.gz"
+$ServiceWin7 = ".\dist\TrilanAgentService-win7.exe"
+$TrayWin7    = ".\dist\TrilanAgentTray-win7.exe"
 
 # Verifica se os executáveis existem
 if (-not (Test-Path $ServiceExe)) {
@@ -45,6 +49,20 @@ if ($UrlLinux) {
     Write-Host "  TrilanAgentLinux.tar.gz: $HashLinux"
 }
 
+$HashServiceWin7 = $null
+$HashTrayWin7 = $null
+if ($UrlServiceWin7) {
+    if (-not (Test-Path $ServiceWin7)) {
+        Write-Error "Arquivo não encontrado: $ServiceWin7. Execute .\build.ps1 -Win7 primeiro."
+        exit 1
+    }
+    $HashServiceWin7 = (Get-FileHash $ServiceWin7 -Algorithm SHA256).Hash.ToLower()
+    Write-Host "  TrilanAgentService-win7.exe: $HashServiceWin7"
+    if ($UrlTrayWin7 -and (Test-Path $TrayWin7)) {
+        $HashTrayWin7 = (Get-FileHash $TrayWin7 -Algorithm SHA256).Hash.ToLower()
+        Write-Host "  TrilanAgentTray-win7.exe:    $HashTrayWin7"
+    }
+}
 Write-Host ""
 Write-Host "============================="
 Write-Host "SHA256 calculados:"
@@ -99,6 +117,8 @@ $Body = @{
 if ($UrlTray)  { $Body.url_tray    = $UrlTray }
 if ($HashTray) { $Body.sha256_tray = $HashTray }
 if ($UrlLinux -and $HashLinux) { $Body.url_linux = $UrlLinux; $Body.sha256_linux = $HashLinux }
+if ($UrlServiceWin7 -and $HashServiceWin7) { $Body.url_service_win7 = $UrlServiceWin7; $Body.sha256_service_win7 = $HashServiceWin7 }
+if ($UrlTrayWin7 -and $HashTrayWin7) { $Body.url_tray_win7 = $UrlTrayWin7; $Body.sha256_tray_win7 = $HashTrayWin7 }
 
 $Headers = $AuthHeaders
 $Headers["Content-Type"] = "application/json; charset=utf-8"

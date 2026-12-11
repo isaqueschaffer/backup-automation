@@ -66,7 +66,7 @@ pedir a senha na hora.
 
 1. Subir a versão nos três lugares (updater.py, installer.iss, package.json) e registrar no changelog (`docs/CHANGELOG.md`).
 2. Commit e push duplo (`origin isaque` e `isaque_repo isaque:integracao-equipamentos`). Se a rodada também mexeu em servidor ou painel (a versão do `package.json` conta: ela aparece no painel), rodar `./server/deploy_producao.ps1` (todo push em `producao` faz deploy automático, então mesmo rodada só de agente passa pelo script, que confere a `producao` e espera o deploy).
-3. Gerar os executáveis: `agent/build.ps1` e depois `ISCC.exe installer.iss` (Inno Setup 7). Encerrar antes processos `TrilanAgent*` abertos.
+3. Gerar os executáveis: `agent/build.ps1` e depois `ISCC.exe installer.iss` (Inno Setup 7). Encerrar antes processos `TrilanAgent*` abertos. Desde 1.1.95, também o build do Windows 7: `agent/build.ps1 -Win7` e `ISCC.exe /DWin7 installer.iss` (gera os três `-win7.exe`; ver `agent/README_WIN7.md`), que entram na release e no cadastro (`-UrlServiceWin7`/`-UrlTrayWin7`).
 4. Calcular os SHA-256 de `TrilanAgentService.exe`, `TrilanAgentTray.exe`, `TrilanAgentSetup.exe` e `TrilanAgentLinux.tar.gz`.
 5. Criar a release em `isaqueschaffer/backup-automation` (tag = versão, título `v<versão>`) com os quatro arquivos (Service, Tray, Setup e Linux) e conferir que os `digest` dos assets batem com os hashes. Se o `requirements-linux.txt` mudou, gerar também a imagem nova do Mikrotik (`agent/README_MIKROTIK.md`), porque a OTA do Linux recusa essa versão.
 6. Com os `digest` conferidos e os testes passando, seguir direto para o cadastro (autorização permanente de 04/12/2026; ver "Cadastro da versão no painel"). Informar no fim os links e os hashes.

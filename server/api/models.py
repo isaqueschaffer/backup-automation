@@ -441,6 +441,12 @@ class AgentVersion(Base):
     sha256_tray = Column(String(64), nullable=True)                  # hash SHA256 do tray exe
     url_linux = Column(Text, nullable=True)                          # URL do TrilanAgentLinux.tar.gz (código do agente Linux/Mikrotik, >= 1.1.52)
     sha256_linux = Column(String(64), nullable=True)                 # hash SHA256 do pacote Linux
+    # Build para Windows 7 / Server 2008 R2 (Python do projeto PythonVista; >= 1.1.95). Sem ele o Windows 7 fica na
+    # versão que tem: o executável comum não abre lá (a 1.1.94 comum derrubou o agente do CFTV 1 em 10/12/2026).
+    url_service_win7 = Column(Text, nullable=True)
+    sha256_service_win7 = Column(String(64), nullable=True)
+    url_tray_win7 = Column(Text, nullable=True)
+    sha256_tray_win7 = Column(String(64), nullable=True)
     active = Column(Boolean, default=True, nullable=False)           # se False, não será distribuída
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
