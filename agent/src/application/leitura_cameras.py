@@ -27,6 +27,11 @@ _VAGAS_STATUS = threading.BoundedSemaphore(4)
 
 MSG_EM_BACKUP = ("Backup em andamento nesta máquina: a lista de câmeras foi atualizada e as gravações chegam com o "
                  "relatório dele.")
+# Digifort: sem a primeira etapa (lista), a verificação é toda das pastas de gravação
+MSG_DIGIFORT_EM_BACKUP = ("Backup em andamento nesta máquina: a verificação das gravações do Digifort roda junto com ele "
+                          "e o resultado chega com o relatório.")
+MSG_DIGIFORT_EM_ANDAMENTO = ("Já há uma verificação de gravações em andamento nesta máquina (leva até 15 min na primeira "
+                             "vez). O resultado aparece quando ela terminar; não é preciso pedir de novo.")
 
 
 class _Falha(Exception):
@@ -113,10 +118,19 @@ def _ler_defense(eq: dict, enviar_lista: Callable[[list], None]) -> tuple:
 def _ler_digifort(eq: dict, conf: dict) -> tuple:
     from src.backup.file_manager.manager import FileManager
 
-    with _TRAVA_GRAVACAO, tempfile.TemporaryDirectory(prefix="trilan_leitura_") as pasta:
-        # A pasta temporária só recebe a cópia do CSV de quedas que a rotina do backup faz
-        resultados = FileManager(check_hash=False)._status_cameras_digifort(
-            eq, Path(pasta), conf, [], capturar_imagens=False)
+    # Cada pedido esperava a vez na trava e lia de novo por até 15 min: cliques repetidos viravam uma fila de
+    # horas disputando o disco com o backup. Agora o pedido que chega com outra verificação em curso volta na hora.
+    if estado.backup_em_andamento:
+        return None, MSG_DIGIFORT_EM_BACKUP
+    if not _TRAVA_GRAVACAO.acquire(blocking=False):
+        return None, MSG_DIGIFORT_EM_ANDAMENTO
+    try:
+        with tempfile.TemporaryDirectory(prefix="trilan_leitura_") as pasta:
+            # A pasta temporária só recebe a cópia do CSV de quedas que a rotina do backup faz
+            resultados = FileManager(check_hash=False)._status_cameras_digifort(
+                eq, Path(pasta), conf, [], capturar_imagens=False)
+    finally:
+        _TRAVA_GRAVACAO.release()
     if not resultados:
         raise _Falha("Nenhuma câmera encontrada no Digifort: importe a planilha das câmeras (ou configure o local de "
                      "gravação) e tente de novo.")

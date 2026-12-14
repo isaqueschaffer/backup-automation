@@ -10,6 +10,7 @@ import {
   PhysicalDisks,
   physicalLevel,
   setoresRuins,
+  smartContadoresFatos,
   TelemetryDisk,
 } from "../telemetry";
 
@@ -69,16 +70,7 @@ export function diskFacts(d: PhysicalDisk): string[] {
   if (d.temperatura !== null) fatos.push(`${Math.round(d.temperatura)} °C`);
   if (d.horasLigado !== null) fatos.push(`${fmtHoras(d.horasLigado)} ligado`);
   if (d.vidaRestante !== null) fatos.push(`vida útil restante ${Math.round(d.vidaRestante)}%`);
-  const ruins = setoresRuins(d);
-  if (ruins !== null) fatos.push(ruins === 0 ? "nenhum setor ruim" : `${ruins.toLocaleString("pt-BR")} setor(es) ruim(ns)`);
-  const contadores: [number | null, string][] = [
-    [d.errosCrc, "erro(s) de cabo (CRC)"],
-    [d.comandosExpirados, "comando(s) expirado(s)"],
-    [d.errosNaoCorrigidos, "erro(s) não corrigível(is)"],
-    [d.desligamentosBruscos, "desligamento(s) brusco(s)"],
-  ];
-  for (const [n, texto] of contadores) if (n) fatos.push(`${n.toLocaleString("pt-BR")} ${texto}`);
-  return fatos;
+  return [...fatos, ...smartContadoresFatos(d)];
 }
 
 export const LEGENDA_SMART =

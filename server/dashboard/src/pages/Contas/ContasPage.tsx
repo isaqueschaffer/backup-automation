@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   Building2,
   Calendar,
+  Edit2,
   LogIn,
   Plus,
   Search,
@@ -36,6 +37,7 @@ import PlanosModal from "./PlanosModal";
 function SuperAdminsSection() {
   const { toast } = useToast();
   const confirmar = useConfirm();
+  const { me, logout, recarregarMe } = useAuth();
   const [superAdmins, setSuperAdmins] = useState<Usuario[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -45,6 +47,13 @@ function SuperAdminsSection() {
   const [email, setEmail] = useState("");
   const [senha, setSenha] = useState("");
   const [saving, setSaving] = useState(false);
+
+  const [editingAdmin, setEditingAdmin] = useState<Usuario | null>(null);
+  const [editNome, setEditNome] = useState("");
+  const [editEmail, setEditEmail] = useState("");
+  const [editSenha, setEditSenha] = useState("");
+  const [editSaving, setEditSaving] = useState(false);
+
   const [togglingId, setTogglingId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -119,6 +128,64 @@ function SuperAdminsSection() {
       toast(apiErrorMessage(err, `Erro ao ${acao} administrador.`), "error");
     } finally {
       setTogglingId(null);
+    }
+  };
+
+  const abrirEditar = (u: Usuario) => {
+    setEditingAdmin(u);
+    setEditNome(u.nome);
+    setEditEmail(u.email);
+    setEditSenha("");
+  };
+
+  const handleEditar = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editingAdmin) return;
+    const nomeTrim = editNome.trim();
+    const emailTrim = editEmail.trim().toLowerCase();
+    if (!nomeTrim || !emailTrim) {
+      toast("Nome e e-mail são obrigatórios.", "error");
+      return;
+    }
+    const emailMudou = emailTrim !== editingAdmin.email.trim().toLowerCase();
+    const temNovaSenha = editSenha.trim().length > 0;
+    if (temNovaSenha && editSenha.length < 10) {
+      toast("A nova senha deve ter no mínimo 10 caracteres.", "error");
+      return;
+    }
+
+    const editouProprio = editingAdmin.id === me?.usuario.id;
+    setEditSaving(true);
+    try {
+      await updateSuperAdmin(editingAdmin.id, {
+        nome: nomeTrim,
+        email: emailMudou ? emailTrim : undefined,
+        senha: temNovaSenha ? editSenha : undefined,
+      });
+      if (editouProprio && (emailMudou || temNovaSenha)) {
+        toast(
+          emailMudou && !temNovaSenha
+            ? "Seu e-mail foi alterado e a senha redefinida para senha12345. Entre novamente."
+            : "Suas credenciais foram alteradas. Entre novamente.",
+          "success"
+        );
+        setEditingAdmin(null);
+        logout();
+        return;
+      }
+      toast(
+        emailMudou && !temNovaSenha
+          ? "Administrador atualizado. A senha foi redefinida para senha12345."
+          : "Administrador atualizado com sucesso.",
+        "success"
+      );
+      setEditingAdmin(null);
+      await load();
+      if (editouProprio) void recarregarMe();
+    } catch (err) {
+      toast(apiErrorMessage(err, "Erro ao atualizar administrador."), "error");
+    } finally {
+      setEditSaving(false);
     }
   };
 
@@ -198,7 +265,7 @@ function SuperAdminsSection() {
                 <th>E-mail</th>
                 <th>Situação</th>
                 <th>Último acesso</th>
-                <th style={{ width: 80 }}>Ações</th>
+                <th style={{ width: 96 }}>Ações</th>
               </tr>
             </thead>
             <tbody>
@@ -219,24 +286,34 @@ function SuperAdminsSection() {
                     {fmtDate(u.ultimo_login, { empty: "Nunca" })}
                   </td>
                   <td>
-                    <button
-                      type="button"
-                      className="btn-icon"
-                      title={u.ativo ? "Desativar administrador" : "Ativar administrador"}
-                      disabled={togglingId === u.id}
-                      onClick={() => handleToggleAtivo(u)}
-                      style={
-                        u.ativo
-                          ? { color: "var(--err)" }
-                          : { color: "var(--ok)" }
-                      }
-                    >
-                      {u.ativo ? (
-                        <UserX size={15} style={{ flexShrink: 0 }} />
-                      ) : (
-                        <UserCheck size={15} style={{ flexShrink: 0 }} />
-                      )}
-                    </button>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        className="btn-icon"
+                        title="Editar administrador"
+                        onClick={() => abrirEditar(u)}
+                      >
+                        <Edit2 size={15} style={{ flexShrink: 0 }} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-icon"
+                        title={u.ativo ? "Desativar administrador" : "Ativar administrador"}
+                        disabled={togglingId === u.id}
+                        onClick={() => handleToggleAtivo(u)}
+                        style={
+                          u.ativo
+                            ? { color: "var(--err)" }
+                            : { color: "var(--ok)" }
+                        }
+                      >
+                        {u.ativo ? (
+                          <UserX size={15} style={{ flexShrink: 0 }} />
+                        ) : (
+                          <UserCheck size={15} style={{ flexShrink: 0 }} />
+                        )}
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -313,6 +390,89 @@ function SuperAdminsSection() {
                   <span className="spinner spinner-sm" />
                 ) : (
                   "Criar administrador"
+                )}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {editingAdmin && (
+        <Modal
+          title="Editar administrador da plataforma"
+          onClose={() => {
+            if (!editSaving) setEditingAdmin(null);
+          }}
+          width={480}
+        >
+          <form onSubmit={handleEditar}>
+            <div className="form-group">
+              <label className="form-label">Nome *</label>
+              <input
+                type="text"
+                className="form-input"
+                placeholder="Nome completo"
+                value={editNome}
+                onChange={(e) => setEditNome(e.target.value)}
+                required
+              />
+            </div>
+            <div className="form-group">
+              <label className="form-label">E-mail *</label>
+              <input
+                type="email"
+                className="form-input"
+                placeholder="admin@empresa.com.br"
+                value={editEmail}
+                onChange={(e) => setEditEmail(e.target.value)}
+                required
+              />
+              {editEmail.trim().toLowerCase() !== editingAdmin.email.trim().toLowerCase() && (
+                <div className="text-xs" style={{ marginTop: 4, color: "var(--warn)" }}>
+                  Ao trocar o e-mail, a senha padrão passa a ser <strong>senha12345</strong> (ou a nova senha digitada abaixo). O usuário pode alterá-la depois em Minha conta.
+                </div>
+              )}
+            </div>
+            <div className="form-group">
+              <label className="form-label">Nova senha (opcional)</label>
+              <input
+                type="password"
+                className="form-input"
+                placeholder={
+                  editEmail.trim().toLowerCase() !== editingAdmin.email.trim().toLowerCase()
+                    ? "Vazio = senha padrão (senha12345)"
+                    : "Deixe em branco para não alterar"
+                }
+                value={editSenha}
+                onChange={(e) => setEditSenha(e.target.value)}
+              />
+              <div className="text-xs text-muted" style={{ marginTop: 4 }}>
+                {editEmail.trim().toLowerCase() !== editingAdmin.email.trim().toLowerCase()
+                  ? "Em branco aplica a senha padrão senha12345."
+                  : "Deixe em branco para não alterar."}
+              </div>
+            </div>
+            <div
+              className="flex gap-3 mt-4"
+              style={{ justifyContent: "flex-end" }}
+            >
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setEditingAdmin(null)}
+                disabled={editSaving}
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={editSaving}
+              >
+                {editSaving ? (
+                  <span className="spinner spinner-sm" />
+                ) : (
+                  "Salvar"
                 )}
               </button>
             </div>

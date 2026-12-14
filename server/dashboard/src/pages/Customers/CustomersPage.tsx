@@ -50,6 +50,8 @@ export default function CustomersPage() {
         description: form.description.trim() || undefined,
         ...camposDaAgenda(agendaDosCampos(form)),
         email_to: parseEmailList(form.email_to),
+        email_incluir_saude: form.email_incluir_saude,
+        backup_sob_demanda: form.backup_sob_demanda,
         active: true,
         zip_password: form.password_mode === "custom" && form.zip_password?.trim() ? form.zip_password.trim() : undefined,
       });

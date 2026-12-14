@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import Modal from "../../components/Modal";
+import SelecaoTodos from "./SelecaoTodos";
 import TelemetriaConfigEditor from "./TelemetriaConfigEditor";
 import { OpcoesDashboard, WidgetInstancia } from "./types";
 import { CampoWidget, definicaoDe } from "./widgets/registry";
@@ -59,6 +60,25 @@ export default function WidgetConfigModal({
     setConfig((c) => ({ ...c, [chave]: proximo }));
   };
 
+  // "Selecionar todos"/"Limpar" de uma lista: mexe só nos itens que ela mostra
+  const definirItens = (chave: string, ids: string[], marcar: boolean) => {
+    setConfig((c) => {
+      const atual = Array.isArray(c[chave]) ? (c[chave] as string[]) : [];
+      const fora = atual.filter((x) => !ids.includes(x));
+      return { ...c, [chave]: marcar ? [...fora, ...ids] : fora };
+    });
+  };
+
+  const barraTodos = (chave: string, ids: string[], marcados: string[], compacta?: boolean) => (
+    <SelecaoTodos
+      total={ids.length}
+      marcados={ids.filter((id) => marcados.includes(id)).length}
+      onTodos={() => definirItens(chave, ids, true)}
+      onLimpar={() => definirItens(chave, ids, false)}
+      compacta={compacta}
+    />
+  );
+
   const renderCampo = (campo: CampoWidget) => {
     if (campo.tipo === "maquinas") {
       if (!opcoes) {
@@ -73,6 +93,7 @@ export default function WidgetConfigModal({
         : [];
       return (
         <div>
+          {barraTodos(campo.chave, opcoes.maquinas.map((m) => m.id), marcadas)}
           <div
             style={{
               maxHeight: 180,
@@ -142,12 +163,12 @@ export default function WidgetConfigModal({
 
       const gruposMap = new Map<
         string,
-        { maquina: string; itens: typeof opcoes.equipamentos }
+        { chave: string; maquina: string; itens: typeof opcoes.equipamentos }
       >();
       for (const eq of eqsFiltrados) {
         const chave = eq.maquina_id || eq.maquina;
         if (!gruposMap.has(chave)) {
-          gruposMap.set(chave, { maquina: eq.maquina || "Sem máquina", itens: [] });
+          gruposMap.set(chave, { chave, maquina: eq.maquina || "Sem máquina", itens: [] });
         }
         gruposMap.get(chave)!.itens.push(eq);
       }
@@ -155,6 +176,7 @@ export default function WidgetConfigModal({
 
       return (
         <div>
+          {barraTodos(campo.chave, eqsFiltrados.map((eq) => eq.id), marcados)}
           <div
             style={{
               maxHeight: 220,
@@ -173,9 +195,13 @@ export default function WidgetConfigModal({
               </span>
             ) : (
               grupos.map((g) => (
-                <div key={g.maquina} style={{ marginBottom: 8 }}>
+                <div key={g.chave} style={{ marginBottom: 8 }}>
                   <div
                     style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 8,
                       fontSize: 12,
                       fontWeight: 600,
                       color: "var(--text-secondary)",
@@ -184,7 +210,8 @@ export default function WidgetConfigModal({
                       borderBottom: "1px solid var(--border)",
                     }}
                   >
-                    {g.maquina}
+                    <span>{g.maquina}</span>
+                    {g.itens.length > 1 && barraTodos(campo.chave, g.itens.map((eq) => eq.id), marcados, true)}
                   </div>
                   {g.itens.map((eq) => (
                     <label
@@ -235,6 +262,7 @@ export default function WidgetConfigModal({
         : [];
       return (
         <div>
+          {barraTodos(campo.chave, tiposDisponiveis, marcados)}
           <div
             style={{
               maxHeight: 180,
@@ -420,22 +448,30 @@ export default function WidgetConfigModal({
             {!opcoes ? (
               <span className="spinner" />
             ) : (
-              <div
-                style={{ maxHeight: 160, overflowY: "auto", border: "1px solid var(--border)", borderRadius: 6, padding: 8, background: "var(--surface)" }}
-              >
-                {(opcoes.clientes ?? []).map((c) => (
-                  <label key={c.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 0", cursor: "pointer", fontSize: 13 }}>
-                    <input
-                      type="checkbox"
-                      checked={clientes.includes(c.id)}
-                      onChange={() =>
-                        setClientes((a) => (a.includes(c.id) ? a.filter((x) => x !== c.id) : [...a, c.id]))
-                      }
-                    />
-                    <span>{c.nome}</span>
-                  </label>
-                ))}
-              </div>
+              <>
+                <SelecaoTodos
+                  total={(opcoes.clientes ?? []).length}
+                  marcados={(opcoes.clientes ?? []).filter((c) => clientes.includes(c.id)).length}
+                  onTodos={() => setClientes((opcoes.clientes ?? []).map((c) => c.id))}
+                  onLimpar={() => setClientes([])}
+                />
+                <div
+                  style={{ maxHeight: 160, overflowY: "auto", border: "1px solid var(--border)", borderRadius: 6, padding: 8, background: "var(--surface)" }}
+                >
+                  {(opcoes.clientes ?? []).map((c) => (
+                    <label key={c.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 0", cursor: "pointer", fontSize: 13 }}>
+                      <input
+                        type="checkbox"
+                        checked={clientes.includes(c.id)}
+                        onChange={() =>
+                          setClientes((a) => (a.includes(c.id) ? a.filter((x) => x !== c.id) : [...a, c.id]))
+                        }
+                      />
+                      <span>{c.nome}</span>
+                    </label>
+                  ))}
+                </div>
+              </>
             )}
             <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 4 }}>Nenhum marcado = todos.</div>
           </div>

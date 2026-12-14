@@ -247,6 +247,7 @@ No ambiente local (`docker-compose.local.yml`) o layout é outro: Nginx na porta
 | agenda_dia_mes | INTEGER | int | NULL | — (MENSAL: 1 a 28) |
 | zip_password | TEXT | str | NULL | — |
 | email_to | ARRAY(VARCHAR) | List[str] | NOT NULL | [] |
+| email_incluir_saude | BOOLEAN | bool | NOT NULL | FALSE (inclui dados de saúde da máquina/equipamentos no e-mail quando sem Cliente) |
 | active | BOOLEAN | bool | NOT NULL | TRUE |
 | last_seen | TIMESTAMP WITHOUT TIME ZONE | datetime naive | NULL | — |
 | last_backup_at | TIMESTAMP WITHOUT TIME ZONE | datetime naive | NULL | — |
@@ -273,6 +274,8 @@ No ambiente local (`docker-compose.local.yml`) o layout é outro: Nginx na porta
 | queue_active | BOOLEAN | bool | NOT NULL | FALSE (fila sequencial de backup em andamento) |
 | queue_current_index | INTEGER | int | NULL | — (posição atual na fila) |
 | email_to | ARRAY(VARCHAR) | List[str] | NOT NULL | [] (destinatários do e-mail único por rodada) |
+| email_incluir_saude | BOOLEAN | bool | NOT NULL | FALSE (inclui dados de saúde das máquinas/equipamentos no e-mail da rodada) |
+| backup_sob_demanda | BOOLEAN | bool | NOT NULL | FALSE ("Backup completo só quando pedido" aplicado a todos os equipamentos das máquinas do Cliente) |
 | zip_password | TEXT | str | NULL | — (Fernet; NULL = ZIP do Cliente sem senha) |
 | glpi_entidade_id / glpi_entidade_nome | INTEGER / VARCHAR(500) | int / str | NULL | — (entidade do GLPI ligada ao Cliente e o nome completo dela; NULL = sem vínculo) |
 | created_at | TIMESTAMP WITHOUT TIME ZONE | datetime naive | NOT NULL | utcnow() |
@@ -315,7 +318,7 @@ No ambiente local (`docker-compose.local.yml`) o layout é outro: Nginx na porta
 | nome | VARCHAR(255) | str | NOT NULL | — |
 | ip / username | VARCHAR(50) / VARCHAR(100) | str | NULL | Conexão RTSP individual (DIGIFORT e DEFENSE; NULL em NVR comum) |
 | password | TEXT | str | NULL | Fernet quando preenchida (REGRA-004) |
-| modelo | VARCHAR(50) | str | NULL | Hikvision, Intelbras, Grandstream, ONVIF, Motorola |
+| modelo | VARCHAR(50) | str | NULL | Hikvision, Intelbras, Grandstream, ONVIF, Motorola, Tecvoz (ou o modelo Tecvoz, ex.: THK-ICB13: o prefixo decide o caminho RTSP) |
 | canal_rtsp | INTEGER | int | NULL | Canal da câmera dentro do equipamento do IP; obrigatório na prática quando o mesmo IP é usado por 2 ou mais câmeras da Galeria (gravador/encoder com vários canais) |
 | pasta_gravacao | VARCHAR(255) | str | NULL | DIGIFORT: pasta de gravação da câmera (chave do vínculo; aprendida pelo nome igual no relatório; a câmera pode ser renomeada depois) |
 | perfect_image_base64 | TEXT | str | NULL | Imagem de referência |
@@ -484,7 +487,7 @@ A tabela nasce por `Base.metadata.create_all` (`main.py`), sem migração inline
 | senha_hash | VARCHAR(255) | str | NOT NULL | — (bcrypt) |
 | papel | VARCHAR(20) | str | NOT NULL | — (CheckConstraint: `papel IN ('SUPER_ADMIN', 'ADMIN', 'VISUALIZADOR', 'LEITURA')`) |
 | ativo | BOOLEAN | bool | NOT NULL | TRUE |
-| token_versao | INTEGER | int | NOT NULL | 1 (incrementa ao trocar senha/papel) |
+| token_versao | INTEGER | int | NOT NULL | 1 (incrementa ao trocar senha/e-mail/papel/ativo) |
 | ultimo_login | TIMESTAMP WITHOUT TIME ZONE | datetime naive | NULL | — |
 | criado_em | TIMESTAMP WITHOUT TIME ZONE | datetime naive | NOT NULL | utcnow() |
 
@@ -706,8 +709,13 @@ X-Dashboard-Token: dsh_<token>      (somente nas rotas /api/v1/public/dashboard/
 | POST | `/api/v1/agent/backup/report` | Agente reporta resultado do backup. Equipamento com `status` ERRO e `cameras` nulo ou vazio (agente >= 1.1.34 manda `null` quando o equipamento não informou câmeras; os antigos mandam `[]`) não apaga `last_recording_status`: as câmeras conhecidas ficam com `status_comunicacao`/`status_gravacao` = `NAO_VERIFICADO` e `online` nulo |
 | POST | `/api/v1/agent/backup/upload/{backup_id}` | Agente faz upload do ZIP (limite `MAX_UPLOAD_MB`, 413 acima) |
 | PUT | `/api/v1/agent/backup/upload-stream/{backup_id}` | Agente do Mikrotik envia o ZIP em pedaços (túnel, sem arquivo no agente); mesmas regras do upload; conexão caída não grava nada |
+| POST | `/api/v1/agent/backup-guardado/{equipamento_id}/envio` | Equipamento com "backup só quando pedido" (1.1.96): começa (ou retoma, mesmo nome/tamanho/SHA-256) o envio em partes do backup completo; devolve `{envio_id, recebido}`. 507 sem espaço (folga de 2 GB), 413 acima de 64 GB |
+| PUT | `/api/v1/agent/backup-guardado/{equipamento_id}/envio/{envio_id}?inicio=N` | Uma parte (corpo bruto, até 128 MB; o agente manda 32 MB), gravada em fluxo no arquivo parcial; `inicio` diferente do já recebido = 409 com `recebido`; conexão caída descarta só a parte |
+| POST | `/api/v1/agent/backup-guardado/{equipamento_id}/envio/{envio_id}/concluir` | Confere tamanho (409) e SHA-256 (422, apaga o parcial) e troca o guardado (só o último fica, em `/data/backups/<conta>/<cliente>/<máquina>/GUARDADO/<equipamento>_<id>/`); grava `nvrs.backup_guardado` |
+| PUT | `/api/v1/agent/backup-guardado/{equipamento_id}/fluxo?nome=...` | Envio em fluxo único (túnel do Mikrotik, sem arquivo em disco no roteador) do backup completo para guardar no servidor; grava `nvrs.backup_guardado` ao concluir (507 sem folga de 2 GB, 413 acima de 64 GB, erro/queda descarta parcial) |
 | POST | `/api/v1/agent/backup/{backup_id}/resultado` | Agente do Mikrotik corrige o status de um equipamento do relatório (o envio em túnel sai depois dele) |
-| GET | `/api/v1/agent/update-check` | Verifica se ha nova versao OTA (maior versao ativa). A mesma máquina recebe `has_update: true` no máximo 1 vez por hora (`INTERVALO_OFERTA_ATUALIZACAO`, em memória; reiniciar a API zera). Com `OTA_PILOTO_MAQUINAS` preenchido, só essas máquinas recebem. Para `current_version` < 1.1.35, `version` leva também os comandos que encerram o processo antigo (ver changelog de 30/10/2026). `plataforma=linux` (agente do Mikrotik, >= 1.1.52): só versões com `url_linux`/`sha256_linux`, e a resposta traz só esses campos |
+| GET | `/api/v1/agent/update-check` | Verifica se ha nova versao OTA (maior versao ativa). A mesma máquina recebe `has_update: true` no máximo 1 vez por hora (`INTERVALO_OFERTA_ATUALIZACAO`, em memória; reiniciar a API zera). Com `OTA_PILOTO_MAQUINAS` preenchido, só essas máquinas recebem. Para `current_version` < 1.1.35, `version` leva também os comandos que encerram o processo antigo (ver changelog de 30/10/2026). `plataforma=linux` (agente do Mikrotik, >= 1.1.52): só versões com `url_linux`/`sha256_linux`, e a resposta traz só esses campos. `plataforma=windows7` (>= 1.1.95, Windows 7 / Server 2008 R2): só versões com `url_service_win7`/`sha256_service_win7`, e `url_service`/`url_tray` saem com o build do Windows 7. Toda oferta Windows traz `url_service_espelho`/`url_tray_espelho` (cópia servida pela API, endereço assinado); a partir da 2ª oferta da mesma versão à mesma máquina (a 1ª não pegou), `url_service`/`url_tray` já saem com a cópia, para agentes < 1.1.95 |
+| GET | `/api/v1/agent/ota/{versao}/{arquivo}?m=&t=` | Cópia do executável de uma versão ativa (`TrilanAgentService.exe`, `TrilanAgentTray.exe` e as `-win7`), para máquina sem acesso ao GitHub (1.1.95). Sem cabeçalhos do agente: a autorização é a assinatura `t` (HMAC do `SECRET_KEY` sobre máquina, versão e arquivo) gerada no update-check; assinatura errada ou arquivo fora da lista = 404. Na primeira vez a API baixa da URL cadastrada, confere o SHA-256 (diferente = 502) e guarda na pasta temporária do container (só a versão em uso) |
 | POST | `/api/v1/agent/rtsp-result` | Agente devolve o resultado da tarefa RTSP do dashboard |
 | POST | `/api/v1/agent/conexao-progresso` | Agente (>= 1.1.44) envia o estado inteiro do "Testar conexão" a cada etapa: `{"task_id", "etapas": [...], "concluido", "ok", "mensagem"}`; ao concluir grava `nvrs.conexao_status` (só equipamento DA máquina). O pedido chega no ping como `conexao_task` (o equipamento como em `/agent/config` + `task_id`) e só para o agente que manda `"recursos": ["teste_conexao"]` no corpo do ping |
 | POST | `/api/v1/agent/cameras/leitura` | Agente (>= 1.1.78) envia as câmeras lidas a pedido do painel: `{"task_id", "etapa": "lista"\|"final"\|"status", "cameras", "concluido", "ok", "mensagem"}`. `status` (>= 1.1.79) responde aos pedidos "só online/offline" das consultas das IAs, que chegam juntos no ping em `status_cameras_tasks` para quem manda `"status_cameras"` em `recursos`. `lista` atualiza nomes e online/offline sem apagar a gravação conhecida; `final` substitui `last_recording_status` e grava `gravacao_lida_em` (não conta como backup). O pedido chega no ping como `cameras_task` (equipamento como em `/agent/config` + `task_id`), só para quem manda `"leitura_cameras"` em `recursos` |
@@ -728,13 +736,13 @@ Todas as rotas de dados abaixo (máquinas, equipamentos, Clientes/Setores, dashb
 | GET | `/api/v1/auth/me` | Usuário, conta (status, validade), `somente_leitura` e rótulos ("Cliente" ou "Setor") |
 | POST | `/api/v1/auth/trocar-senha` | Troca a própria senha (devolve token novo; vale com a conta bloqueada) |
 | GET | `/api/v1/conta` | Minha conta: plano, validade e histórico de renovações |
-| GET/POST/PUT | `/api/v1/conta/usuarios` · `/{id}` | Usuários da conta (só ADMIN da conta ou super admin com `X-Conta-ID`; 409 ao tirar o último ADMIN ativo) |
+| GET/POST/PUT | `/api/v1/conta/usuarios` · `/{id}` | Usuários da conta (só ADMIN da conta ou super admin com `X-Conta-ID`; 409 ao tirar o último ADMIN ativo ou e-mail duplicado; trocar o e-mail redefine a senha padrão para `senha12345` se não houver nova senha) |
 | GET/POST/PUT | `/api/v1/admin/planos` · `/{id}` | **(plataforma)** Planos (nome + dias); sem DELETE, desativar com `ativo=false` |
 | GET/POST | `/api/v1/admin/contas` | **(plataforma)** Listar contas (com status e totais) / criar conta com o primeiro ADMIN (validade = hoje + dias do plano) |
 | GET/PUT | `/api/v1/admin/contas/{id}` | **(plataforma)** Detalhe com histórico / editar dados e ajustar `expira_em` à mão |
 | POST | `/api/v1/admin/contas/{id}/renovar` · `/suspender` · `/reativar` | **(plataforma)** Renovar (maior entre agora e a validade atual + dias do plano) / suspender / reativar; 409 na conta da plataforma |
 | POST | `/api/v1/admin/clientes/{id}/mover-conta` | **(plataforma)** Move o Cliente/Setor e as máquinas dele para outra conta (409 com fila ativa) |
-| GET/POST/PUT | `/api/v1/admin/super-admins` · `/{id}` | **(plataforma)** Administradores da plataforma com e-mail e senha |
+| GET/POST/PUT | `/api/v1/admin/super-admins` · `/{id}` | **(plataforma)** Administradores da plataforma com e-mail e senha (trocar o e-mail redefine a senha padrão para `senha12345` se não houver nova senha) |
 | GET/POST | `/api/v1/machines` | Listar (filtros `customer_id`, `unassigned`) / criar máquina (`customer_id` opcional) |
 | GET/PUT/DELETE | `/api/v1/machines/{id}` | Detalhar/atualizar/deletar máquina |
 | POST | `/api/v1/machines/{id}/rotate-key` | Rotacionar API key |
@@ -744,6 +752,10 @@ Todas as rotas de dados abaixo (máquinas, equipamentos, Clientes/Setores, dashb
 | GET | `/api/v1/machines/{id}/logs` | Listar logs do agente (`incluir_pings=false` oculta os eventos `ping`; `nivel` = lista de `INFO,WARNING,ERROR`; `q` = busca no texto; `equipamento` = nome exato; `limit` 1 a 500, padrão 50) |
 | GET/POST | `/api/v1/machines/{id}/equipamentos` | Listar/criar equipamentos da máquina |
 | GET/PUT/DELETE | `/api/v1/machines/{id}/equipamentos/{eq_id}` | Gerenciar equipamento (`agenda`: objeto = agenda própria; `null` explícito = volta a seguir a da máquina; ausente = mantém) |
+| GET | `/api/v1/machines/{id}/equipamentos/{eq_id}/backup-guardado/link` | Link assinado (15 min) para baixar o backup completo guardado (404 sem guardado ou máquina de outra conta) |
+| GET | `/api/v1/backup-guardado/{eq_id}?e=&t=` | O arquivo guardado; sem login, vale a assinatura (HMAC do `SECRET_KEY`, expira em `e`); inválida/expirada = 403 |
+| GET | `/api/v1/machines/{id}/equipamentos/{eq_id}/backup/link` | Link assinado (15 min) para download individual de qualquer equipamento com backup (usa o guardado se existir ou extrai do último ZIP da máquina; 404 sem backup ou máquina de outra conta) |
+| GET | `/api/v1/backup-individual/{eq_id}?e=&t=` | ZIP individual extraído do último backup da máquina; sem login, vale a assinatura HMAC separada (expira em `e`; inválida/expirada = 403) |
 | POST | `/api/v1/machines/{id}/equipamentos/{eq_id}/trigger-backup` | Backup só deste equipamento, fora da agenda (400 para câmera/antena/inativo; agente < 1.1.75 faz a máquina inteira) |
 | POST | `/api/v1/machines/{id}/equipamentos/{eq_id}/test-rtsp` | Tarefa RTSP via agente (409 se já houver uma pendente) |
 | POST | `/api/v1/machines/{id}/equipamentos/{eq_id}/testar-conexao` | "Testar conexão": volta na hora com `{task_id, etapas, concluido, ok, mensagem, segundos}`; máquina offline = `concluido` com erro e `task_id` nulo; teste em andamento do mesmo equipamento é reaproveitado |
@@ -779,6 +791,7 @@ Todas as rotas de dados abaixo (máquinas, equipamentos, Clientes/Setores, dashb
 | POST | `/api/v1/visao-geral/dashboard/restore-default` | Volta a Visão Geral ao padrão |
 | GET/POST | `/api/v1/visao-geral/dashboard/data`, `/preview` | Dados dos widgets (salvos ou em rascunho), no escopo do usuário |
 | GET | `/api/v1/visao-geral/dashboard/opcoes` | Clientes, máquinas e equipamentos para configurar widgets |
+| GET | `/api/v1/visao-geral/pontos-atencao` | Pontos de atenção de cada equipamento ativo, por máquina do escopo (dados guardados, sem leitura na hora; sem IP nem senha): `destaque` (ex.: "14/16 câmeras online"), último backup, teste de conexão e `problemas` (os mesmos textos de `/consultas/visao-geral`). Usado pelo box "uma por linha" ao expandir |
 | GET | `/api/v1/dashboards/widgets` | Catálogo dos tipos de widget (rótulo, tamanho padrão, schema da config) |
 | GET/PUT | `/api/v1/clients/{id}/dashboard` | Ler (cria o padrão) / salvar o layout `{layout, version}` (409 = versão antiga; 422 = layout ou referência inválida) |
 | POST | `/api/v1/clients/{id}/dashboard/restore-default` · `/preview` | Restaurar o layout padrão / dados de um rascunho sem gravar |
@@ -843,6 +856,11 @@ Todas as rotas de dados abaixo (máquinas, equipamentos, Clientes/Setores, dashb
 **Sem update:** `{ "has_update": false }`
 
 `url_tray` e `sha256_tray` sao **opcionais** — o agente deve tolerar `null`.
+
+Desde 1.1.95 a resposta traz também `url_service_espelho` e `url_tray_espelho` (cópia na própria API, mesmo SHA-256;
+`null` quando o endereço da API não é https). O agente >= 1.1.95 tenta a URL principal e, se o download falhar, a cópia.
+`POST/PUT /api/v1/admin/agent-version` aceitam `url_service_win7`, `sha256_service_win7`, `url_tray_win7` e
+`sha256_tray_win7` (build do Windows 7, `build.ps1 -Win7`; `publish_version.ps1 -UrlServiceWin7 -UrlTrayWin7`).
 
 ---
 

@@ -186,6 +186,11 @@ export interface DadosTelemetriaEquipamentos {
       free_gb?: number | null;
       power_on_days?: number | null;
       temperature_c?: number | null;
+      setores_realocados?: number | null;
+      setores_pendentes?: number | null;
+      setores_incorrigiveis?: number | null;
+      erros_crc?: number | null;
+      desligamentos_bruscos?: number | null;
     }[];
     tem_problema: boolean;
   }[];

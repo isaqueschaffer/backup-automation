@@ -4,16 +4,17 @@ import { EqForm, TipoEquipamento } from "../../../../api/types";
 import Modal from "../../../../components/Modal";
 import AgendaBackupCampos from "../../../../components/AgendaBackupCampos";
 import { AgendaBackup, fmtAgenda } from "../../../../utils/agenda";
-import { TIPOS, TIPO_ICONE_EMOJI, USUARIO_SSH_PADRAO } from "../utils";
+import { TIPOS, TIPO_ICONE_EMOJI, USUARIO_SSH_PADRAO, eqFazBackup, ehTecvoz } from "../utils";
 import PlanilhaCamerasCampo from "./PlanilhaCamerasCampo";
 import { caminhoAbsoluto } from "../hooks/useCameraImport";
 
-export default function EquipamentoFormModal({ machineId, agenteTipo, agendaMaquina, agendaDoCliente, eqForm, setEqForm, editingEqId, saving, onSave, onClose, onErro }: {
+export default function EquipamentoFormModal({ machineId, agenteTipo, agendaMaquina, agendaDoCliente, sobDemandaDoCliente, eqForm, setEqForm, editingEqId, saving, onSave, onClose, onErro }: {
   machineId: string;
   agenteTipo?: "WINDOWS" | "MIKROTIK";
   // Agenda que o equipamento segue sem agenda própria (a da máquina; a do Cliente quando a máquina tem um)
   agendaMaquina?: AgendaBackup;
   agendaDoCliente?: boolean;
+  sobDemandaDoCliente?: boolean;
   eqForm: EqForm;
   setEqForm: React.Dispatch<React.SetStateAction<EqForm>>;
   editingEqId: string | null;
@@ -102,10 +103,11 @@ export default function EquipamentoFormModal({ machineId, agenteTipo, agendaMaqu
           {eqForm.tipo === "CAMERA" && (
             <div className="form-group" style={{ marginTop: 12 }}>
               <label className="form-label">Modelo / Fabricante</label>
-              <select className="form-input" value={eqForm.modelo || "Hikvision"} onChange={e => setEqForm({ ...eqForm, modelo: e.target.value })}>
+              <select className="form-input" value={ehTecvoz(eqForm.modelo) ? "Tecvoz" : eqForm.modelo || "Hikvision"} onChange={e => setEqForm({ ...eqForm, modelo: e.target.value })}>
                 <option value="Hikvision">Hikvision / Outro</option>
                 <option value="Intelbras">Intelbras</option>
                 <option value="Grandstream">Grandstream</option>
+                <option value="Tecvoz">Tecvoz</option>
                 <option value="ONVIF">ONVIF Genérico</option>
                 <option value="Motorola">Motorola (ONVIF)</option>
               </select>
@@ -385,7 +387,7 @@ export default function EquipamentoFormModal({ machineId, agenteTipo, agendaMaqu
       )}
       {eqForm.tipo !== "CAMERA" && eqForm.tipo !== "ANTENA" && (
         <AgendaEquipamentoCampos eqForm={eqForm} setEqForm={setEqForm} agendaMaquina={agendaMaquina}
-          agendaDoCliente={agendaDoCliente} />
+          agendaDoCliente={agendaDoCliente} sobDemandaDoCliente={sobDemandaDoCliente} />
       )}
       <div className="flex gap-3 mt-4" style={{ justifyContent: "flex-end" }}>
         <button className="btn btn-secondary" onClick={onClose}>Cancelar</button>
@@ -399,11 +401,12 @@ export default function EquipamentoFormModal({ machineId, agenteTipo, agendaMaqu
 
 // Agenda do backup do equipamento: segue a da máquina (padrão) ou tem a própria (ex.: HikCentral mensal, OLT semanal).
 // Em cada horário o agente faz só os equipamentos agendados nele; os do mesmo horário saem no mesmo e-mail.
-function AgendaEquipamentoCampos({ eqForm, setEqForm, agendaMaquina, agendaDoCliente }: {
+function AgendaEquipamentoCampos({ eqForm, setEqForm, agendaMaquina, agendaDoCliente, sobDemandaDoCliente }: {
   eqForm: EqForm;
   setEqForm: React.Dispatch<React.SetStateAction<EqForm>>;
   agendaMaquina?: AgendaBackup;
   agendaDoCliente?: boolean;
+  sobDemandaDoCliente?: boolean;
 }) {
   const propria = !!eqForm.agenda_propria;
   const origem = agendaDoCliente ? "do cliente" : "da máquina";
@@ -438,6 +441,28 @@ function AgendaEquipamentoCampos({ eqForm, setEqForm, agendaMaquina, agendaDoCli
       <span style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 8, display: "block" }}>
         Em cada horário o agente faz o backup só dos equipamentos agendados nele; os do mesmo horário vão juntos no mesmo e-mail.
       </span>
+      {eqFazBackup(eqForm.tipo) && (
+        <>
+          <label style={{
+            display: "flex", alignItems: "center", gap: 8, fontSize: 13, fontWeight: 600,
+            cursor: sobDemandaDoCliente ? "not-allowed" : "pointer", marginTop: 12,
+            opacity: sobDemandaDoCliente ? 0.85 : 1,
+          }}>
+            <input
+              type="checkbox"
+              checked={!!sobDemandaDoCliente || !!eqForm.backup_sob_demanda}
+              disabled={!!sobDemandaDoCliente}
+              onChange={e => setEqForm(f => ({ ...f, backup_sob_demanda: e.target.checked }))}
+            />
+            Backup completo só quando pedido
+          </label>
+          <span style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 4, display: "block" }}>
+            {sobDemandaDoCliente
+              ? "Definido pelo cliente: todos os equipamentos das máquinas deste cliente usam o modo \"só quando pedido\". Para alterar, edite o cliente."
+              : "O agente envia o backup completo uma vez (em partes para pastas grandes, ou via coleta/dump) e ele fica guardado no servidor para baixar no card. Nos horários da agenda ele só verifica a conectividade e se a origem continua acessível (e as câmeras/gravações/saúde, quando aplicável). Para gerar um novo backup guardado, use \"Fazer backup só deste\"."}
+          </span>
+        </>
+      )}
     </div>
   );
 }

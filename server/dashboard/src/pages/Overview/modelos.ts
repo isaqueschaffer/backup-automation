@@ -123,7 +123,8 @@ export const MODELOS: Modelo[] = [
   {
     id: "linhas",
     nome: "Uma máquina por linha",
-    descricao: "Cada máquina numa faixa da largura da tela, com situação, último backup, CPU, RAM, disco e rede lado a lado.",
+    descricao:
+      "Cada máquina numa faixa da largura da tela: online ou offline, backup, pontos de atenção, CPU, RAM e disco. Expandir mostra os pontos de cada equipamento.",
     aplicar: (l) =>
       montar(l, [bloco("numeros", "visao_numeros", 5)], "linha", {
         ordem: "cliente",

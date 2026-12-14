@@ -11,6 +11,7 @@ import {
   OpcoesDashboard,
   TipoWidgetCatalogo,
 } from "../pages/Dashboards/types";
+import { PontosAtencao } from "./types";
 
 // ── Cliente administrativo (usa JWT já configurado) ───────────────────
 
@@ -118,3 +119,6 @@ export const fetchVisaoGeralPreview = (layout: DashboardLayout): Promise<DadosDa
 
 export const fetchVisaoGeralOptions = (): Promise<OpcoesDashboard> =>
   api.get("/visao-geral/dashboard/opcoes").then((r) => r.data);
+
+export const fetchVisaoGeralPontos = (): Promise<PontosAtencao> =>
+  api.get("/visao-geral/pontos-atencao").then((r) => r.data);

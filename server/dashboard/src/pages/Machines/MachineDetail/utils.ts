@@ -61,6 +61,7 @@ export function emptyEqForm(overrides: Partial<EqForm> = {}): EqForm {
     api_senha_definida: false,
     agenda_propria: false,
     agenda: normalizarAgenda({ hora: 2, minuto: 0 }),
+    backup_sob_demanda: false,
     ...overrides,
   };
 }
@@ -118,6 +119,7 @@ export function eqToForm(eq: NVR): EqForm {
     api_senha_definida: !!cfg?.api_senha_definida,
     agenda_propria: !!eq.agenda,
     agenda: normalizarAgenda(eq.agenda ?? { hora: 2, minuto: 0 }),
+    backup_sob_demanda: !!eq.backup_sob_demanda,
   };
 }
 
@@ -130,7 +132,11 @@ export interface EqPayload {
   config_extra: EquipamentoConfig | null;
   // Agenda própria; null = segue a da Máquina/Cliente
   agenda?: AgendaBackup | null;
+  backup_sob_demanda?: boolean;
 }
+
+// Câmeras e antenas são só monitoramento: não entram no backup
+export const eqFazBackup = (tipo: string) => tipo !== "CAMERA" && tipo !== "ANTENA";
 
 // Acesso remoto à máquina do cliente (UNM2000 / Digifort / Defense com agente no MikroTik). Devolve a mensagem de erro, se houver.
 function aplicarAcessoRemoto(cfg: EquipamentoConfig, eqForm: EqForm, agenteTipo?: "WINDOWS" | "MIKROTIK", editando?: boolean, ipPadrao?: string): string | null {
@@ -177,13 +183,17 @@ function aplicarLeituraHikCentral(cfg: EquipamentoConfig, eqForm: EqForm, agente
 export function buildEqPayload(
   eqForm: EqForm,
   editingEqId: string | null,
-  agenteTipo?: "WINDOWS" | "MIKROTIK"
+  agenteTipo?: "WINDOWS" | "MIKROTIK",
+  sobDemandaHerdado?: boolean,
 ): { error?: string; payload?: EqPayload } {
   if (!eqForm.name.trim()) return { error: "Preencha o nome do equipamento." };
   const payload: EqPayload = { tipo: eqForm.tipo, name: eqForm.name.trim(), ip: "", username: "", password: "", config_extra: null };
   // Câmeras e antenas não fazem backup: sem agenda
-  const comBackup = eqForm.tipo !== "CAMERA" && eqForm.tipo !== "ANTENA";
+  const comBackup = eqFazBackup(eqForm.tipo);
   payload.agenda = comBackup && eqForm.agenda_propria && eqForm.agenda ? normalizarAgenda(eqForm.agenda) : null;
+  if (!(editingEqId && sobDemandaHerdado)) {
+    payload.backup_sob_demanda = comBackup && !sobDemandaHerdado && !!eqForm.backup_sob_demanda;
+  }
 
   if (eqForm.tipo === "NVR" || eqForm.tipo === "PABX" || eqForm.tipo === "MIKROTIK" || eqForm.tipo === "CAMERA" || eqForm.tipo === "ANTENA") {
     if (!eqForm.ip || (!editingEqId && (!eqForm.username || !eqForm.password))) return { error: `Para ${eqForm.tipo}, preencha IP/Host, usuário e senha.` };
@@ -281,3 +291,6 @@ export function buildEqPayload(
 
 // "a@x.com, b@x.com" -> ["a@x.com", "b@x.com"]
 export const parseEmails = (s: string) => s.split(",").map(e => e.trim()).filter(Boolean);
+
+// Câmera Tecvoz: pela marca ou pelo prefixo do modelo (o agente escolhe o caminho RTSP pelo prefixo)
+export const ehTecvoz = (modelo?: string | null) => /TECVOZ|THK-|HLC-/i.test(modelo || "");

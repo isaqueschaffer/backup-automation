@@ -27,7 +27,7 @@ import {
 import { ROTULOS_ORDEM } from "../Overview/ordenacao";
 import { estiloDosBoxes, trocarEstiloBoxes } from "../Overview/modelos";
 import ModalModelos from "../Overview/ModalModelos";
-import { DefinicaoWidget, definicaoDe } from "./widgets/registry";
+import { DefinicaoWidget, alturaAutomaticaDe, definicaoDe } from "./widgets/registry";
 import { linhasDoConteudo } from "./medirConteudo";
 import { useDashboardDraft } from "./useDashboardDraft";
 import { EdicaoWidgetContext } from "./edicaoWidget";
@@ -283,7 +283,7 @@ export default function DashboardWorkspace({
       const widget = draft.widgets.find((w) => w.id === id);
       if (!widget) return;
       const def = definicaoDe(widget.tipo);
-      if (def?.alturaFluida || def?.alturaAutomatica) return;
+      if (def?.alturaFluida || alturaAutomaticaDe(widget)) return;
 
       const linhas = linhasDoConteudo(item);
       if (linhas === null || linhas === widget.altura) return;

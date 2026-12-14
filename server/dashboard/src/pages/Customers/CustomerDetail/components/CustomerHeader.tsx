@@ -97,6 +97,10 @@ export default function CustomerHeader({ customer, busy, onBack, onAction, onDas
           <div className="text-xs text-muted">Último backup</div>
           <div style={{ fontWeight: 600 }}>{fmtDate(c.last_backup_at, { empty: "Nunca" })}</div>
         </div>
+        <div>
+          <div className="text-xs text-muted">Backup dos equipamentos</div>
+          <div style={{ fontWeight: 600 }}>{c.backup_sob_demanda ? "Só quando pedido" : "Automático"}</div>
+        </div>
       </div>
     </>
   );

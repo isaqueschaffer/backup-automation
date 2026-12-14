@@ -130,6 +130,10 @@ def preparar_backup_huawei_texto(equipamento: dict, limite_memoria: int) -> dict
         esperar([">"])
         shell.send("enable\n")
         esperar(["#"])
+        if equipamento.get("_somente_verificar"):
+            motivo = "Só verificação: OLT Huawei acessível por SSH; o completo fica guardado no servidor e é refeito quando pedido no painel."
+            logging.info(f"[HUAWEI] {motivo}")
+            return {"nome": nome, "status": "OK", "cameras": None, "motivo": motivo}
         for cmd in ("screen-length 0 temporary", "undo smart"):     # sem paginação (o que a OLT aceitar)
             shell.send(cmd + "\n")
             time.sleep(1)

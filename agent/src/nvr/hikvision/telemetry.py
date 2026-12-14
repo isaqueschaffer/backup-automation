@@ -1,5 +1,6 @@
 import logging
 
+from src.nvr.smart_comum import extrair_contadores_smart
 from src.utils.xml_parser import parse_xml_seguro, detectar_namespace, texto
 from src.utils.http import fazer_get
 
@@ -28,8 +29,8 @@ def _numero(texto_bruto):
 
 
 def _coletar_smart_disco(nvr_ip, usuario, senha, hdd_id):
-    """Le idade (dias ligado) e temperatura de um disco pelo SMART do ISAPI.
-    Retorna (power_on_days, temperature_c); (None, None) se o NVR nao expuser o endpoint."""
+    """Le idade (dias ligado), temperatura e contadores SMART ATA de um disco pelo ISAPI.
+    Retorna (power_on_days, temperature_c, smart_contadores); valores None se o NVR nao expuser o endpoint."""
     try:
         resp = fazer_get(
             f"http://{nvr_ip}/ISAPI/ContentMgmt/Storage/hdd/{hdd_id}/SMARTTest/status",
@@ -38,7 +39,7 @@ def _coletar_smart_disco(nvr_ip, usuario, senha, hdd_id):
             timeout=5,
         )
         if resp.status_code != 200:
-            return None, None
+            return None, None, {}
         root = parse_xml_seguro(resp.content)
         ns = detectar_namespace(root)
         dias_raw = texto(root, ".//hik:powerOnDay" if ns else ".//powerOnDay", ns)
@@ -47,10 +48,20 @@ def _coletar_smart_disco(nvr_ip, usuario, senha, hdd_id):
         temp = _numero(temp_raw)
         power_on_days = dias if dias is not None and dias >= 0 else None
         temperature_c = temp if temp is not None and -20 <= temp <= 120 else None
-        return power_on_days, temperature_c
+
+        ns_map = {"hik": ns} if ns else None
+        resultados = root.findall(".//hik:TestResult" if ns else ".//TestResult", ns_map)
+        atributos = []
+        for item in resultados:
+            aid = texto(item, "hik:attributeID" if ns else "attributeID", ns)
+            raw = texto(item, "hik:rawValue" if ns else "rawValue", ns)
+            st = texto(item, "hik:status" if ns else "status", ns)
+            atributos.append((aid, raw, st))
+        contadores = extrair_contadores_smart(atributos) if atributos else {}
+        return power_on_days, temperature_c, contadores
     except Exception:
         logging.debug(f"Falha ao ler SMART do disco {hdd_id} no NVR {nvr_ip}.", exc_info=True)
-        return None, None
+        return None, None, {}
 
 
 def _calcular_ram(mem_uso_raw, mem_disp_raw=None):
@@ -128,13 +139,13 @@ def coletar_telemetria_hikvision(nvr_ip, usuario, senha):
                     if capacidade_mb:
                         percent = round((capacidade_mb - livre_mb) / capacidade_mb * 100, 1)
 
-                power_on_days, temperature_c = (
+                power_on_days, temperature_c, smart_contadores = (
                     _coletar_smart_disco(nvr_ip, usuario, senha, hdd_id)
                     if hdd_id
-                    else (None, None)
+                    else (None, None, {})
                 )
 
-                discos.append({
+                disco_item = {
                     "device": f"HDD{hdd_id}" if hdd_id else "HDD",
                     "status": _status_hdd(status_bruto),
                     "percent": percent,
@@ -142,7 +153,9 @@ def coletar_telemetria_hikvision(nvr_ip, usuario, senha):
                     "free_gb": free_gb,
                     "power_on_days": power_on_days,
                     "temperature_c": temperature_c,
-                })
+                }
+                disco_item.update(smart_contadores)
+                discos.append(disco_item)
 
             telemetria["disks"] = discos
             teve_sucesso = True

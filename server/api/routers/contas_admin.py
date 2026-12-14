@@ -27,6 +27,7 @@ from routers.conta import montar_conta_detalhe as _montar_conta_detalhe
 from services import senhas
 from services.contas import (
     ajustar_validade,
+    atualizar_credenciais_usuario,
     contagens_por_conta,
     obter_conta_plataforma_id,
     renovar_conta,
@@ -407,12 +408,19 @@ def atualizar_super_admin(
             detail="Você não pode desativar o próprio usuário.",
         )
 
-    if body.senha:
-        usuario.senha_hash = senhas.gerar_hash(body.senha)
-        usuario.token_versao += 1
+    mudou_seguranca = atualizar_credenciais_usuario(
+        db,
+        usuario,
+        email_informado="email" in body.model_fields_set,
+        novo_email=body.email,
+        nova_senha=body.senha,
+    )
 
     if body.ativo is not None and body.ativo != usuario.ativo:
         usuario.ativo = body.ativo
+        mudou_seguranca = True
+
+    if mudou_seguranca:
         usuario.token_versao += 1
 
     if "nome" in body.model_fields_set and body.nome is not None:

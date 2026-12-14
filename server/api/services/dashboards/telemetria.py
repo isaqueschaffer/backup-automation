@@ -122,10 +122,20 @@ def discos_fisicos_publicos(raw: Any) -> Optional[Dict[str, Any]]:
     return saida
 
 
+def setores_ruins(d: Dict[str, Any]) -> Optional[float]:
+    """Soma realocados+pendentes+incorrigíveis (SMART do HD do gravador); None se o firmware não informou nenhum."""
+    valores = [numero(d.get(k)) for k in ("setores_realocados", "setores_pendentes", "setores_incorrigiveis")]
+    presentes = [v for v in valores if v is not None]
+    return sum(presentes) if presentes else None
+
+
 def disco_com_problema(d: Dict[str, Any]) -> bool:
-    """HD de gravador com defeito ou sumido. Disco cheio não conta: gravador com sobrescrita vive cheio."""
+    """HD de gravador com defeito/sumido ou com setor ruim. Disco cheio não conta: gravador com sobrescrita vive
+    cheio. CRC e desligamentos bruscos são só informativos (contador desde a fábrica, como no disco do servidor)."""
     status = str(d.get("status") or "").upper()
-    return bool(status and status not in STATUS_DISCO_OK)
+    if status and status not in STATUS_DISCO_OK:
+        return True
+    return (setores_ruins(d) or 0) > 0
 
 
 def telemetria_equipamento_publica(raw: Any) -> Optional[Dict[str, Any]]:
@@ -148,7 +158,11 @@ def telemetria_equipamento_publica(raw: Any) -> Optional[Dict[str, Any]]:
                 item_d["device"] = str(d["device"])[:40]
             st = d.get("status")
             item_d["status"] = str(st).upper()[:30] if st is not None else None
-            for nk in ("percent", "total_gb", "free_gb", "power_on_days", "temperature_c"):
+            for nk in (
+                "percent", "total_gb", "free_gb", "power_on_days", "temperature_c",
+                "setores_realocados", "setores_pendentes", "setores_incorrigiveis",
+                "erros_crc", "desligamentos_bruscos",
+            ):
                 item_d[nk] = numero(d.get(nk))
             disks_out.append(item_d)
 

@@ -10,6 +10,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from services.agenda import TIPOS_SEM_BACKUP
 from services.contas import TIPOS_CONTA
 from services.galeria_vms import com_nomes_da_galeria
 from services.segredos_config import mascarar_segredos, tem_segredos
@@ -44,6 +45,8 @@ class NVRBase(BaseModel):
     active: bool = True
     # Agenda própria do backup; null = segue a da Máquina/Cliente
     agenda: Optional[AgendaEquipamento] = None
+    # Backup completo só quando pedido: no agendado só verifica; o arquivo fica guardado até um pedido manual
+    backup_sob_demanda: bool = False
 
 
 class NVRCreate(NVRBase):
@@ -60,6 +63,15 @@ class NVRUpdate(BaseModel):
     active: Optional[bool] = None
     # Ausente = mantém; null explícito = volta a seguir a agenda da Máquina/Cliente
     agenda: Optional[AgendaEquipamento] = None
+    backup_sob_demanda: Optional[bool] = None
+
+
+class BackupGuardadoInfo(BaseModel):
+    """Backup completo guardado no servidor (equipamento com backup só quando pedido)."""
+    arquivo: str
+    tamanho: int
+    sha256: str
+    recebido_em: datetime  # UTC naive
 
 
 class NVRResponse(NVRBase):
@@ -73,8 +85,19 @@ class NVRResponse(NVRBase):
     last_telemetry_status: Optional[Any] = None
     conexao_status: Optional[Any] = None
     updated_at: Optional[datetime] = None
+    # Backup completo só quando pedido: herdado do Cliente (quando o tipo faz backup)
+    backup_sob_demanda_herdado: bool = False
+    backup_guardado: Optional[BackupGuardadoInfo] = None
+    # Envio em partes em andamento: {nome, tamanho, recebido}
+    backup_guardado_envio: Optional[Dict[str, Any]] = None
 
     model_config = {"from_attributes": True}
+
+    @field_validator("backup_sob_demanda", mode="before")
+    @classmethod
+    def _sob_demanda_nula(cls, v):
+        # Equipamento ainda não gravado (ou linha anterior à migração) chega com None
+        return bool(v)
 
     @model_validator(mode="before")
     @classmethod
@@ -83,11 +106,24 @@ class NVRResponse(NVRBase):
         de gravação), mesmo antes do próximo backup. Qualquer tipo: as senhas do config_extra nunca saem do servidor."""
         if isinstance(data, dict):
             return data
-        digifort = (getattr(data, "tipo", None) or "").upper() == "DIGIFORT"
+        tipo = (getattr(data, "tipo", None) or "").upper()
+        digifort = tipo == "DIGIFORT"
         config = getattr(data, "config_extra", None)
-        if not digifort and not tem_segredos(config):
+        maquina = getattr(data, "machine", None)
+        cliente = getattr(maquina, "customer", None) if maquina is not None else None
+        herdado = bool(
+            cliente is not None
+            and getattr(cliente, "backup_sob_demanda", False)
+            and tipo not in TIPOS_SEM_BACKUP
+        )
+        if not digifort and not tem_segredos(config) and not herdado:
             return data
-        campos = {nome: getattr(data, nome, None) for nome in cls.model_fields}
+        campos = {
+            nome: getattr(data, nome, None)
+            for nome in cls.model_fields
+            if nome != "backup_sob_demanda_herdado"
+        }
+        campos["backup_sob_demanda_herdado"] = herdado
         campos["config_extra"] = mascarar_segredos(config)
         if digifort:
             campos["last_recording_status"] = com_nomes_da_galeria(
@@ -223,6 +259,7 @@ class MachineBase(BaseModel):
     agenda_dia_semana: Optional[int] = Field(None, ge=0, le=6)
     agenda_dia_mes: Optional[int] = Field(None, ge=1, le=28)
     email_to: List[str] = []
+    email_incluir_saude: bool = False
     active: bool = True
     # Onde o agente roda: na própria máquina (WINDOWS) ou no MikroTik (acessa cada equipamento pelo IP)
     agente_tipo: Literal["WINDOWS", "MIKROTIK"] = "WINDOWS"
@@ -243,6 +280,7 @@ class MachineUpdate(BaseModel):
     agenda_dia_semana: Optional[int] = Field(None, ge=0, le=6)
     agenda_dia_mes: Optional[int] = Field(None, ge=1, le=28)
     email_to: Optional[List[str]] = None
+    email_incluir_saude: Optional[bool] = None
     active: Optional[bool] = None
     zip_password: Optional[str] = None
     agente_tipo: Optional[Literal["WINDOWS", "MIKROTIK"]] = None
@@ -279,6 +317,11 @@ class MachineResponse(MachineBase):
     queue_order: int = 0
 
     model_config = {"from_attributes": True}
+
+    @field_validator("email_incluir_saude", mode="before")
+    @classmethod
+    def _email_incluir_saude_nulo(cls, v):
+        return bool(v)
 
 
 class MachineWithKey(MachineResponse):
@@ -360,6 +403,9 @@ class AgentEquipamento(BaseModel):
     # Agente >= 1.1.75: id do equipamento (backup só de alguns) e a agenda que vale para ele (própria ou herdada)
     id: Optional[str] = None
     agenda: Optional[Dict[str, Any]] = None
+    # Agente >= 1.1.96: backup completo só quando pedido, e quando o servidor recebeu o último (UTC; null = nenhum)
+    backup_sob_demanda: bool = False
+    backup_guardado_em: Optional[datetime] = None
 
 
 class AgentConfigResponse(BaseModel):
@@ -886,6 +932,11 @@ class AgentVersionCreate(BaseModel):
     sha256_tray: Optional[str] = None
     url_linux: Optional[str] = None          # pacote do agente Linux/Mikrotik (>= 1.1.52)
     sha256_linux: Optional[str] = None
+    # Build para Windows 7 / Server 2008 R2 (>= 1.1.95); sem ele as máquinas com Windows 7 não recebem a versão
+    url_service_win7: Optional[str] = None
+    sha256_service_win7: Optional[str] = None
+    url_tray_win7: Optional[str] = None
+    sha256_tray_win7: Optional[str] = None
 
     @field_validator("version")
     @classmethod
@@ -897,12 +948,12 @@ class AgentVersionCreate(BaseModel):
     def _check_sha256_service(cls, v):
         return _validate_sha256(v, obrigatorio=True)
 
-    @field_validator("sha256_tray", "sha256_linux")
+    @field_validator("sha256_tray", "sha256_linux", "sha256_service_win7", "sha256_tray_win7")
     @classmethod
     def _check_sha256_tray(cls, v):
         return _validate_sha256(v)
 
-    @field_validator("url_tray", "url_linux")
+    @field_validator("url_tray", "url_linux", "url_service_win7", "url_tray_win7")
     @classmethod
     def _check_url_tray(cls, v):
         return _blank_to_none(v)
@@ -916,18 +967,22 @@ class AgentVersionUpdate(BaseModel):
     sha256_tray: Optional[str] = None
     url_linux: Optional[str] = None
     sha256_linux: Optional[str] = None
+    url_service_win7: Optional[str] = None
+    sha256_service_win7: Optional[str] = None
+    url_tray_win7: Optional[str] = None
+    sha256_tray_win7: Optional[str] = None
 
     @field_validator("version")
     @classmethod
     def _check_version(cls, v):
         return _validate_version(v)
 
-    @field_validator("sha256_service", "sha256_tray", "sha256_linux")
+    @field_validator("sha256_service", "sha256_tray", "sha256_linux", "sha256_service_win7", "sha256_tray_win7")
     @classmethod
     def _check_sha256(cls, v):
         return _validate_sha256(v)
 
-    @field_validator("url_tray", "url_linux")
+    @field_validator("url_tray", "url_linux", "url_service_win7", "url_tray_win7")
     @classmethod
     def _check_url_tray(cls, v):
         return _blank_to_none(v)
@@ -943,6 +998,10 @@ class AgentVersionResponse(BaseModel):
     sha256_tray: Optional[str]
     url_linux: Optional[str] = None
     sha256_linux: Optional[str] = None
+    url_service_win7: Optional[str] = None
+    sha256_service_win7: Optional[str] = None
+    url_tray_win7: Optional[str] = None
+    sha256_tray_win7: Optional[str] = None
     active: bool
     created_at: datetime
 
@@ -960,6 +1019,10 @@ class UpdateCheckResponse(BaseModel):
     url_linux: Optional[str] = None      # só para o agente Linux (plataforma=linux)
     sha256_linux: Optional[str] = None
     notes: Optional[str] = None
+    # Cópia dos executáveis servida pela própria API (>= 1.1.95), para máquinas que não alcançam o GitHub.
+    # O agente tenta a URL principal e, se o download falhar, esta; o SHA-256 é o mesmo.
+    url_service_espelho: Optional[str] = None
+    url_tray_espelho: Optional[str] = None
 
 
 # ─────────────────────────────────────────────
@@ -975,6 +1038,8 @@ class CustomerBase(BaseModel):
     agenda_frequencia: FrequenciaBackup = "DIARIA"
     agenda_dia_semana: Optional[int] = Field(None, ge=0, le=6)
     agenda_dia_mes: Optional[int] = Field(None, ge=1, le=28)
+    email_incluir_saude: bool = False
+    backup_sob_demanda: bool = False
 
 
 _EMAIL_RE = re.compile(r"^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$")
@@ -1019,6 +1084,8 @@ class CustomerUpdate(BaseModel):
     agenda_dia_semana: Optional[int] = Field(None, ge=0, le=6)
     agenda_dia_mes: Optional[int] = Field(None, ge=1, le=28)
     email_to: Optional[List[str]] = None
+    email_incluir_saude: Optional[bool] = None
+    backup_sob_demanda: Optional[bool] = None
     # Senha do ZIP do cliente (plaintext); "" ou null remove a senha
     zip_password: Optional[str] = None
 
@@ -1052,6 +1119,16 @@ class CustomerResponse(CustomerBase):
     machines: List[MachineResponse] = []  # ordenadas por queue_order
 
     model_config = {"from_attributes": True}
+
+    @field_validator("email_incluir_saude", mode="before")
+    @classmethod
+    def _email_incluir_saude_nulo(cls, v):
+        return bool(v)
+
+    @field_validator("backup_sob_demanda", mode="before")
+    @classmethod
+    def _backup_sob_demanda_nulo(cls, v):
+        return bool(v)
 
 
 class CustomerQueueOrder(BaseModel):
@@ -1306,6 +1383,7 @@ class UsuarioCreate(BaseModel):
 
 class UsuarioUpdate(BaseModel):
     nome: Optional[str] = None
+    email: Optional[str] = None
     papel: Optional[str] = None
     ativo: Optional[bool] = None
     senha: Optional[str] = None
@@ -1323,6 +1401,13 @@ class UsuarioUpdate(BaseModel):
     @classmethod
     def _check_nome(cls, v: Optional[str]) -> Optional[str]:
         return _validar_nome(v, obrigatorio=False, max_len=255)
+
+    @field_validator("email")
+    @classmethod
+    def _check_email(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        return _validar_email_usuario(v, obrigatorio=True)
 
     @field_validator("papel")
     @classmethod
@@ -1373,6 +1458,7 @@ class SuperAdminCreate(BaseModel):
 
 class SuperAdminUpdate(BaseModel):
     nome: Optional[str] = None
+    email: Optional[str] = None
     ativo: Optional[bool] = None
     senha: Optional[str] = None
 
@@ -1380,6 +1466,13 @@ class SuperAdminUpdate(BaseModel):
     @classmethod
     def _check_nome(cls, v: Optional[str]) -> Optional[str]:
         return _validar_nome(v, obrigatorio=False, max_len=255)
+
+    @field_validator("email")
+    @classmethod
+    def _check_email(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        return _validar_email_usuario(v, obrigatorio=True)
 
     @field_validator("senha")
     @classmethod

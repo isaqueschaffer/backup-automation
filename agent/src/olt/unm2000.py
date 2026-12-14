@@ -44,6 +44,7 @@ def realizar_backup_olt(equipamento: dict, pasta_destino: Path, conf: dict = Non
     
     if (
         trigger == "manual"
+        and not equipamento.get("_somente_verificar")
         and tipo_parser == "UNM2000"
         and (equipamento.get("tipo") or "").upper() == "OLT"
     ):

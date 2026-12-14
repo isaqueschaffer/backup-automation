@@ -18,6 +18,7 @@ from database import encerrar_transacao
 from models import NVR, NVRCamera, Setting
 from services.camera_offline import formatar_offline_ha, segundos_offline
 from services.galeria_vms import canal_int as _canal_int, parear_cameras
+from services.saude_email import montar_saude_email
 
 logger = logging.getLogger(__name__)
 
@@ -557,6 +558,7 @@ def send_backup_report(
     base_url: Optional[str] = None,
     public_url: Optional[str] = None,
     machine_id=None,
+    incluir_saude: bool = False,
 ) -> bool:
     """Send backup report email (máquina sem Cliente). Returns True on success.
 
@@ -636,6 +638,11 @@ def send_backup_report(
     elif zip_path and not attach:
         body += f"\n  Arquivado no servidor: {zip_path.name}\n"
 
+    # ── Saúde dos Equipamentos ──
+    if incluir_saude:
+        body += montar_saude_email(db, machine_id, nvr_results, numero)
+        numero += 1
+
     # ── Resultado do Serviço ──
     body += _build_result_section(nvr_results, numero)
 
@@ -696,6 +703,7 @@ def send_customer_report(
     public_url: Optional[str] = None,
     base_url: Optional[str] = None,
     manual_machine_name: Optional[str] = None,
+    incluir_saude: bool = False,
 ) -> bool:
     """Envia o e-mail único da rodada do Cliente. Retorna True em caso de sucesso.
 
@@ -767,6 +775,9 @@ def send_customer_report(
             body += _build_camera_section(nvr_results, numero)
             numero += 1
         body += _build_backup_section(nvr_results, _overall_status(nvr_results), numero)
+        numero += 1
+        if incluir_saude:
+            body += montar_saude_email(db, e.get("machine_id"), nvr_results, numero)
 
     # ── Imagens de referência das câmeras offline (todas as máquinas) ──
     offline_images = _collect_offline_images(

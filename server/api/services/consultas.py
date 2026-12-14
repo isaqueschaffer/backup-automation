@@ -446,6 +446,58 @@ def visao_geral_cliente(db: Session, ctx: Contexto, cliente: str) -> Dict[str, A
     }
 
 
+def _destaque(item: Dict[str, Any]) -> Optional[str]:
+    """Linha curta com o estado do equipamento (ex.: "14/16 câmeras online"), para a Visão Geral."""
+    cams = item.get("cameras")
+    if isinstance(cams, dict) and cams.get("total"):
+        texto = f"{cams['online']}/{cams['total']} câmeras online"
+        return texto + (f" · {cams['sem_gravacao']} sem gravação" if cams.get("sem_gravacao") else "")
+    onus = item.get("onus")
+    if isinstance(onus, dict) and onus.get("total"):
+        fora = onus.get("offline", 0) + onus.get("falha", 0) + onus.get("sem_energia", 0)
+        return f"{onus['total'] - fora}/{onus['total']} ONUs no ar"
+    antenas = item.get("antenas")
+    if isinstance(antenas, dict) and antenas.get("total"):
+        return f"{antenas['online']}/{antenas['total']} antenas online"
+    pabx = item.get("pabx")
+    if isinstance(pabx, dict) and pabx.get("ramais"):
+        return f"{pabx['ramais'] - pabx['ramais_offline']}/{pabx['ramais']} ramais online"
+    alarmes = item.get("centrais_alarme")
+    if isinstance(alarmes, dict) and alarmes.get("centrais"):
+        return f"{alarmes['centrais']} central(is) de alarme · {alarmes['armadas']}/{alarmes['particoes']} partições armadas"
+    hik = (item.get("hikcentral") or {}).get("cameras")
+    if isinstance(hik, dict) and hik.get("total"):
+        return f"{hik['total'] - (hik.get('offline') or 0)}/{hik['total']} câmeras online"
+    return None
+
+
+def pontos_de_atencao(db: Session, ctx: Contexto) -> Dict[str, Any]:
+    """Pontos de atenção de cada equipamento ativo, por máquina, para o box "uma por linha" da Visão Geral. Dados
+    guardados (sem pedir leitura na hora aos agentes); sem IP nem senha. Câmeras avulsas (tipo CAMERA) só entram na
+    contagem: o status delas vem do gravador da máquina."""
+    agora = datetime.utcnow()
+    maquinas: Dict[str, Any] = {}
+    for m in _maquinas(db, ctx):
+        equipamentos, avulsas = [], 0
+        for e in m.equipamentos:
+            if not e.active:
+                continue
+            if _tipo(e) == "CAMERA":
+                avulsas += 1
+                continue
+            item, problemas = resumo_equipamento(e, agora)
+            conexao = item.get("ultimo_teste_conexao") or {}
+            equipamentos.append({
+                "id": item["equipamento_id"], "nome": item["equipamento"], "tipo": item["tipo"],
+                "destaque": _destaque(item), "ultimo_backup_em": item["ultimo_backup_em"],
+                "conexao_ok": conexao.get("ok"), "problemas": problemas,
+            })
+        # Os com problema primeiro, depois por nome
+        equipamentos.sort(key=lambda x: (not x["problemas"], x["nome"].lower()))
+        maquinas[str(m.id)] = {"equipamentos": equipamentos, "cameras_avulsas": avulsas}
+    return {"maquinas": maquinas, "consultado_em": _iso(agora)}
+
+
 def panorama(db: Session, ctx: Contexto, somente_com_problemas: bool = False) -> Dict[str, Any]:
     """Um resumo por Cliente (e um grupo 'Sem Cliente'), com contagens e problemas."""
     maquinas = _maquinas(db, ctx)

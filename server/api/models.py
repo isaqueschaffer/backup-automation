@@ -134,8 +134,11 @@ class Customer(Base):
     queue_current_index = Column(Integer, nullable=True)
     # Destinatários do e-mail único por rodada de backup do Cliente
     email_to = Column(ARRAY(String).with_variant(JSON, "sqlite"), default=[], nullable=False)
+    email_incluir_saude = Column(Boolean, default=False, server_default="false", nullable=False)
     # Senha do ZIP do cliente (Fernet-encrypted); None = sem senha
     zip_password = Column(Text, nullable=True)
+    # Backup completo só quando pedido para todos os equipamentos das máquinas do Cliente (11/12/2026)
+    backup_sob_demanda = Column(Boolean, default=False, server_default="false", nullable=False)
     # Entidade do GLPI ligada a este Cliente (services/glpi.py): id na API do GLPI e o nome completo guardado no
     # vínculo (para mostrar sem consultar o GLPI). None = sem vínculo.
     glpi_entidade_id = Column(Integer, nullable=True)
@@ -226,6 +229,7 @@ class Machine(Base):
     agenda_dia_mes = Column(Integer, nullable=True)
     zip_password = Column(Text, nullable=True)  # Fernet-encrypted
     email_to = Column(ARRAY(String).with_variant(JSON, "sqlite"), default=[], nullable=False)
+    email_incluir_saude = Column(Boolean, default=False, server_default="false", nullable=False)
     active = Column(Boolean, default=True, nullable=False)
     last_seen = Column(DateTime, nullable=True)
     last_backup_at = Column(DateTime, nullable=True)
@@ -294,6 +298,13 @@ class NVR(Base):
     ultimo_backup_em = Column(DateTime, nullable=True)
     # Quando a gravação em last_recording_status foi verificada (backup ou leitura pelo painel; UTC naive)
     gravacao_lida_em = Column(DateTime, nullable=True)
+    # Backup completo só quando pedido (11/12/2026): no agendado o agente só verifica (câmeras, gravações e a data do
+    # backup mais recente na origem) e o arquivo grande fica guardado no servidor até um pedido manual (ou a 1ª vez).
+    backup_sob_demanda = Column(Boolean, default=False, nullable=False)
+    # Arquivo guardado (services/backup_guardado.py): {arquivo, tamanho, sha256, recebido_em (UTC naive ISO)}
+    backup_guardado = Column(JSON, nullable=True)
+    # Envio em partes em andamento: {id, nome, tamanho, sha256, iniciado_em}; a parte já recebida fica no disco
+    backup_guardado_envio = Column(JSON, nullable=True)
     active = Column(Boolean, default=True, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -445,6 +456,12 @@ class AgentVersion(Base):
     sha256_tray = Column(String(64), nullable=True)                  # hash SHA256 do tray exe
     url_linux = Column(Text, nullable=True)                          # URL do TrilanAgentLinux.tar.gz (código do agente Linux/Mikrotik, >= 1.1.52)
     sha256_linux = Column(String(64), nullable=True)                 # hash SHA256 do pacote Linux
+    # Build para Windows 7 / Server 2008 R2 (Python do projeto PythonVista; >= 1.1.95). Sem ele o Windows 7 fica na
+    # versão que tem: o executável comum não abre lá (a 1.1.94 comum derrubou o agente do CFTV 1 em 10/12/2026).
+    url_service_win7 = Column(Text, nullable=True)
+    sha256_service_win7 = Column(String(64), nullable=True)
+    url_tray_win7 = Column(Text, nullable=True)
+    sha256_tray_win7 = Column(String(64), nullable=True)
     active = Column(Boolean, default=True, nullable=False)           # se False, não será distribuída
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 

@@ -4,7 +4,7 @@ import Modal from "../../../../components/Modal";
 import StatusBadge from "../../../../components/StatusBadge";
 import RingGauge from "../../../Overview/RingGauge";
 import Thermometer from "../../../Overview/Thermometer";
-import { fmtGb, fmtIdade, fmtMbps, fmtUptime } from "../telemetry";
+import { fmtGb, fmtIdade, fmtMbps, fmtUptime, smartContadoresFatos } from "../telemetry";
 
 const SEM_DISCO = ["SEM_DISCO", "NOTEXIST"];
 
@@ -253,18 +253,47 @@ export default function NVRTelemetryModal({ nvrName, telemetry, onClose, onMarca
                           style={{
                             display: "flex",
                             flexDirection: "column",
-                            fontSize: 11,
-                            color: "var(--text-muted)",
-                            gap: 2,
+                            gap: 8,
                           }}
                         >
                           <div>
-                            {`Capacidade: ${fmtGb(d.total_gb ?? null)}`}
-                            {d.free_gb != null && ` · ${fmtGb(d.free_gb)} livres`}
+                            <div style={{ fontSize: 10, color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.5px" }}>
+                              Capacidade
+                            </div>
+                            <div style={{ fontSize: 15, fontWeight: 700, color: "var(--text-primary)", lineHeight: 1.2 }}>
+                              {fmtGb(d.total_gb ?? null)}
+                            </div>
+                            {d.free_gb != null && (
+                              <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+                                {fmtGb(d.free_gb)} livres
+                              </div>
+                            )}
                           </div>
+
                           <div>
-                            {`Idade: ${fmtIdade(d.power_on_days ?? null)}`}
+                            <div style={{ fontSize: 10, color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.5px" }}>
+                              Idade do disco
+                            </div>
+                            <div style={{ fontSize: 15, fontWeight: 700, color: "var(--text-primary)", lineHeight: 1.2 }}>
+                              {fmtIdade(d.power_on_days ?? null)}
+                            </div>
                           </div>
+
+                          {(() => {
+                            const fatosSmart = smartContadoresFatos({
+                              setoresRealocados: d.setores_realocados ?? null,
+                              setoresPendentes: d.setores_pendentes ?? null,
+                              setoresIncorrigiveis: d.setores_incorrigiveis ?? null,
+                              errosCrc: d.erros_crc ?? null,
+                              desligamentosBruscos: d.desligamentos_bruscos ?? null,
+                            });
+                            if (fatosSmart.length === 0) return null;
+                            return (
+                              <div style={{ fontSize: 11, color: "var(--text-muted)", lineHeight: 1.35 }}>
+                                {fatosSmart.join(" · ")}
+                              </div>
+                            );
+                          })()}
                         </div>
                       )}
 

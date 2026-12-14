@@ -14,8 +14,9 @@ from config import settings
 from database import Base, SessionLocal, engine, get_db
 from models import Backup, Customer, Machine, Plano
 from routers import (
-    agent, auditoria, auth_router, backups, consultas, conta, contas_admin, customers, dashboards, equipamentos,
-    glpi, historico, machines, notificacoes, nvrs, public_dashboard, settings_router, storage_admin, visao_geral,
+    agent, auditoria, auth_router, backup_guardado, backups, consultas, conta, contas_admin, customers, dashboards,
+    equipamentos, glpi, historico, machines, notificacoes, nvrs, public_dashboard, settings_router, storage_admin,
+    visao_geral,
 )
 from routers.agent_update import admin_router as update_admin_router, agent_router as update_agent_router
 from schemas import StatsResponse
@@ -199,6 +200,10 @@ _MIGRACOES_COLUNAS = [
     ("clients", "agente_tipo", "ALTER TABLE clients ADD COLUMN agente_tipo VARCHAR(20) NOT NULL DEFAULT 'WINDOWS';"),
     ("agent_versions", "url_linux", "ALTER TABLE agent_versions ADD COLUMN url_linux TEXT;"),
     ("agent_versions", "sha256_linux", "ALTER TABLE agent_versions ADD COLUMN sha256_linux VARCHAR(64);"),
+    ("agent_versions", "url_service_win7", "ALTER TABLE agent_versions ADD COLUMN url_service_win7 TEXT;"),
+    ("agent_versions", "sha256_service_win7", "ALTER TABLE agent_versions ADD COLUMN sha256_service_win7 VARCHAR(64);"),
+    ("agent_versions", "url_tray_win7", "ALTER TABLE agent_versions ADD COLUMN url_tray_win7 TEXT;"),
+    ("agent_versions", "sha256_tray_win7", "ALTER TABLE agent_versions ADD COLUMN sha256_tray_win7 VARCHAR(64);"),
     ("clients", "group_id", "ALTER TABLE clients ADD COLUMN group_id UUID REFERENCES client_groups(id) ON DELETE SET NULL;"),
     ("clients", "queue_order", "ALTER TABLE clients ADD COLUMN queue_order INTEGER NOT NULL DEFAULT 0;"),
     ("nvrs", "last_recording_status", "ALTER TABLE nvrs ADD COLUMN last_recording_status JSON;"),
@@ -264,7 +269,15 @@ _MIGRACOES_COLUNAS = [
     ("nvrs", "ultimo_backup_em", "ALTER TABLE nvrs ADD COLUMN ultimo_backup_em TIMESTAMP WITHOUT TIME ZONE;"),
     # Câmeras e gravações sem backup (02/12/2026)
     ("nvrs", "gravacao_lida_em", "ALTER TABLE nvrs ADD COLUMN gravacao_lida_em TIMESTAMP WITHOUT TIME ZONE;"),
+    ("nvrs", "backup_sob_demanda", "ALTER TABLE nvrs ADD COLUMN backup_sob_demanda BOOLEAN NOT NULL DEFAULT FALSE;"),
+    ("nvrs", "backup_guardado", "ALTER TABLE nvrs ADD COLUMN backup_guardado JSON;"),
+    ("nvrs", "backup_guardado_envio", "ALTER TABLE nvrs ADD COLUMN backup_guardado_envio JSON;"),
     ("customer_backup_runs", "agendado_para", "ALTER TABLE customer_backup_runs ADD COLUMN agendado_para TIMESTAMP WITHOUT TIME ZONE;"),
+    # Dados de saúde dos equipamentos no e-mail do relatório (configurável por Cliente ou Máquina avulsa)
+    ("client_groups", "email_incluir_saude", "ALTER TABLE client_groups ADD COLUMN email_incluir_saude BOOLEAN NOT NULL DEFAULT FALSE;"),
+    ("clients", "email_incluir_saude", "ALTER TABLE clients ADD COLUMN email_incluir_saude BOOLEAN NOT NULL DEFAULT FALSE;"),
+    # Backup completo só quando pedido por Cliente (11/12/2026)
+    ("client_groups", "backup_sob_demanda", "ALTER TABLE client_groups ADD COLUMN backup_sob_demanda BOOLEAN NOT NULL DEFAULT FALSE;"),
     # Integração com o GLPI: entidade ligada ao Cliente (14/12/2026)
     ("client_groups", "glpi_entidade_id", "ALTER TABLE client_groups ADD COLUMN glpi_entidade_id INTEGER;"),
     ("client_groups", "glpi_entidade_nome", "ALTER TABLE client_groups ADD COLUMN glpi_entidade_nome VARCHAR(500);"),
@@ -461,6 +474,8 @@ app.include_router(agent.router)
 app.include_router(settings_router.router)
 app.include_router(update_agent_router)   # OTA: /api/v1/agent/update-check
 app.include_router(update_admin_router)   # OTA: /api/v1/admin/agent-version
+app.include_router(backup_guardado.agent_router)    # Backup guardado (envio em partes): /api/v1/agent/backup-guardado
+app.include_router(backup_guardado.painel_router)   # Backup guardado: link e download assinado
 app.include_router(storage_admin.router)  # Armazenamento admin: /api/v1/admin/storage
 app.include_router(notificacoes.router)   # Notificações: /api/v1/notificacoes
 app.include_router(auditoria.router)      # Auditoria: /api/v1/auditoria

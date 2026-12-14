@@ -28,6 +28,8 @@ function graficosDe(serie: HistoricoEquipamento["series"][number]): Grafico[] {
       { titulo: "Gravador: CPU e RAM", formato: pct, yMax: 100, series: [s("cpu", "CPU"), s("ram", "RAM")] },
       { titulo: "Gravador: uso dos HDs", formato: pct, yMax: 100, series: seriesPorPrefixo(p, "disco:") },
       { titulo: "Gravador: temperatura dos HDs", formato: (v) => `${numeroBr(v, 0)} °C`, series: seriesPorPrefixo(p, "temp:") },
+      { titulo: "Gravador: setores ruins (SMART)", formato: inteiro, contagem: true, series: seriesPorPrefixo(p, "setores:") },
+      { titulo: "Gravador: erros de CRC (SMART)", formato: inteiro, contagem: true, series: seriesPorPrefixo(p, "crc:") },
     ],
     OLT: () => [
       { titulo: `ONUs da OLT ${serie.rotulo ?? ""}`, formato: inteiro, contagem: true, series: [s("online", "Online"), s("fora", "Fora do ar"), s("sinal_ruim", "Sinal ruim")] },

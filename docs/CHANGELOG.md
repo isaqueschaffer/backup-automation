@@ -9,6 +9,14 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-14] — Merge da `producao` no `isaque` (publicações da Helena até 1.1.99)
+
+- **O que entrou**: os 16 commits que a Helena publicou pela `producao` (agente 1.1.94 a 1.1.99: backup completo sob demanda e guardado no servidor, saúde dos equipamentos no e-mail, build do Windows 7, troca de e-mail do usuário, câmeras Tecvoz e ajustes do painel).
+- **Auditoria**: compose e nginx sem mudança; nenhuma data com fuso gravada no banco (os `datetime.now()` novos estão só em teste do agente, para nome de arquivo); nenhum segredo nas linhas novas (só senhas fictícias de teste); rotas novas com `obter_maquina`/`get_contexto`. O download do backup guardado busca o equipamento só pelo id, mas exige o link assinado de 15 min gerado numa rota com escopo de conta. Nada bloqueado.
+- **Conflitos**: só de texto, mantidos os dois lados (`main.py` imports e migrações, `models.py` colunas do `Customer`, este changelog).
+
+---
+
 ### [2026-12-14] — Integração com o GLPI, etapa 1: vínculo Cliente x entidade e histórico de chamados
 
 - **Pedido**: integrar com o GLPI da Trilan (`glpi.orquestre.com`) para mapear os nossos Clientes às entidades de lá, ver o histórico de chamados do Cliente e abrir chamados. Decisões do usuário: vínculo pelo id da entidade (lista buscada do GLPI), abertura de chamado por botão manual, histórico numa aba do Cliente e a integração com o usuário GLPI dele.
@@ -20,6 +28,112 @@ nova entrada que cite a antiga.
   - Testes: `tests/test_glpi.py` e dois casos em `test_isolamento_contas.py`.
 - **Falta**: tela (aba Chamados no Cliente e escolha da entidade) e o botão de abrir chamado (etapa 2); as variáveis GLPI_* no Backend do Dokploy.
 - **Arquivos**: `server/api/config.py`, `models.py`, `main.py`, `schemas.py`, `routers/customers.py`, `routers/glpi.py`, `services/glpi.py`, `tests/test_glpi.py`, `tests/test_isolamento_contas.py`, `PROJECT_SPEC.md`. Sem breaking change. Ramo `isaque`.
+
+---
+
+### [2026-12-14] — Agente 1.1.99: câmeras Tecvoz, opção no painel e caminho RTSP pelo modelo
+
+- **Painel**: opção **Tecvoz** em "Modelo" (edição da câmera na galeria e câmera avulsa). A importação de planilha mantém o modelo Tecvoz como veio (ex.: `THK-ICB13`).
+- **Agente** (`rtsp_client.py`): `HLC-` usa `/`, `THK-ICB` usa `/Streaming/Channels/1`, `THK-IDM` usa `/cam1/onvif-h264`; só "Tecvoz" tenta os três nessa ordem. Câmera com canal de gravador segue as URLs com canal.
+- **Origem dos caminhos**: camlytics/iSpyConnect (não oficiais) e, para os sem caminho publicado, informação do usuário. Não testado em câmera real.
+- **Painel (junto)**: o botão "Editar RTSP" da galeria passou a se chamar "Editar Câmera".
+- **Versão**: agente e painel 1.1.99.
+
+### [2026-12-14] — Troca de e-mail de acesso (apenas ADMIN/SUPER_ADMIN) com senha padrão `senha12345`
+
+- **Alteração**: permitida a alteração de `email` de usuários da conta em `PUT /api/v1/conta/usuarios/{id}` (`exigir_admin_conta` — apenas `ADMIN` ou `SUPER_ADMIN`) e de administradores da plataforma em `PUT /api/v1/admin/super-admins/{id}` (`exigir_super_admin` — apenas `SUPER_ADMIN`), mantendo `VISUALIZADOR` e `LEITURA` sem permissão de alterar o próprio e-mail.
+- **Senha padrão e sessão**: helper compartilhado `atualizar_credenciais_usuario` (`services/contas.py`) + `SENHA_PADRAO_TROCA_EMAIL = "senha12345"` (`services/senhas.py`). Ao trocar para um e-mail diferente, valida unicidade (`409` se em uso), aplica `senha12345` automaticamente quando nenhuma senha nova é informada e incrementa `token_versao` para invalidar sessões antigas; o usuário continua podendo trocar sua senha livremente em **Minha conta**.
+- **Painel**: campo **E-mail** adicionado no modal de edição em `UsuariosSection.tsx`, modal de edição adicionado para administradores da plataforma em `ContasPage.tsx` (ambos com aviso de redefinição para `senha12345` e logout automático ao editar o próprio acesso) e exibição informativa do e-mail em modo leitura em `MinhaConta.tsx`.
+- **Arquivos**: `server/api/{services/senhas.py, services/contas.py, schemas.py, routers/conta.py, routers/contas_admin.py, tests/test_usuario_troca_email.py}`; `server/dashboard/src/{api/contas.ts, pages/Contas/UsuariosSection.tsx, pages/Contas/ContasPage.tsx, pages/MinhaConta.tsx}`; `PROJECT_SPEC.md`.
+- **Sem breaking change**: sem migração de banco; agente inalterado. Ramo: `helena`.
+
+### [2026-12-11] — Agente 1.1.98: SMART dos HDs de gravador Hikvision/Motorola no widget, histórico e e-mail
+
+- **Complemento do corte mínimo anterior** (coleta SMART no agente + whitelist + modal do NVR, já no código da 1.1.97 sem release própria): o agente ganha versão própria para levar a coleta aos gravadores.
+- **Agente**: `smart_comum.py` extrai de `SMARTTest/status` (Hikvision, com/sem namespace `hik:`) e de `queryDiskSmartInfo` (Motorola) os contadores `setores_realocados` (5), `setores_pendentes` (197), `setores_incorrigiveis` (198), `erros_crc` (199) e `desligamentos_bruscos` (174/192), ignorando ID 0/`illegal`, preservando 0 e descartando >= 1_000_000.
+- **Widget "Telemetria dos gravadores"**: nova métrica `disco_smart` (`widgets.py`, `Dashboards/types.ts`, `TelemetriaConfigEditor.tsx`, `TelemetriaEquipamentosWidget.tsx`) que projeta os 5 campos e mostra a linha SMART formatada por `smartContadoresFatos` (mesma do servidor); quem não tem SMART (Intelbras/agente antigo) não ganha coluna.
+- **Histórico**: `registrar_gravador` grava `setores:<HD>` (soma dos três contadores de setor, só quando o firmware informa algum) e `crc:<HD>`; gráficos "setores ruins" e "erros de CRC" em `SecaoEquipamentos.tsx` (GRAVADOR).
+- **E-mail de saúde**: `_linhas_nvr` inclui `N setor(es) ruim(ns) (SMART)` quando > 0 e `erros de cabo (CRC)` quando > 0.
+- **Alerta**: `disco_com_problema` passa a marcar problema quando a soma de setores ruins > 0 (selo Atenção, filtro "apenas problemas" e resumo contam); CRC/desligamentos seguem só informativos, como no disco do servidor.
+- **Arquivos**: `server/api/services/{dashboards/telemetria.py, dashboards/widgets.py, historico.py, saude_email.py}`, `server/api/tests/{test_discos_gravador.py, test_email_saude.py}`, `server/dashboard/src/pages/Dashboards/{types.ts, TelemetriaConfigEditor.tsx, widgets/TelemetriaEquipamentosWidget.tsx}`, `server/dashboard/src/pages/Machines/MachineDetail/historico/SecaoEquipamentos.tsx`, `agent/{src/application/updater.py, installer.iss}`, `server/dashboard/package.json`.
+- **Falta validar em campo**: o formato real de `<rawValue>` num Hikvision e num Motorola (os testes usam XML mockado).
+
+### [2026-12-11] — Agente 1.1.97: "Backup completo só quando pedido" para todos os equipamentos, por Cliente e download individual
+
+- **Alteração**: estendida a opção `backup_sob_demanda` para **todos os tipos de equipamento com backup** (`NVR`, `OLT`, `PABX`, `MIKROTIK`, `DIGIFORT`, `DEFENSE` e `HIKCENTRAL`), adicionada a mesma opção no cadastro de **Cliente** (`client_groups.backup_sob_demanda`, herdada por todos os equipamentos das máquinas vinculadas) e adicionado o botão individual **Baixar** para qualquer equipamento no painel.
+- **Herança por Cliente e trava**: quando `Customer.backup_sob_demanda=True`, `GET /api/v1/agent/config` envia `backup_sob_demanda=True` para todos os equipamentos que fazem backup do cliente; `NVRResponse` informa `backup_sob_demanda_herdado` e `PUT /api/v1/machines/{id}/equipamentos/{eq_id}` bloqueia alteração direta de `backup_sob_demanda` com HTTP `400`.
+- **Download individual unificado**: novas rotas `GET /api/v1/machines/{id}/equipamentos/{eq_id}/backup/link` e `GET /api/v1/backup-individual/{eq_id}?e=&t=` (`routers/backup_guardado.py`, `services/backup_guardado.py`) — entrega o arquivo guardado quando existe ou extrai apenas a pasta daquele equipamento do último ZIP da máquina (abrindo ZIPs encriptados com a senha da máquina e `backup.zip` aninhados), mantendo as rotas `/backup-guardado/*` compatíveis.
+- **Agente 1.1.97** (`backup_job.py`, `vsol.py`, `huawei_active.py`, `huawei_texto.py`, `issabel.py`, `routeros.py`, `defense.py`, `manager.py`, `tunel.py`, `tunel_preparo.py`): no agendado já com backup guardado (`_somente_verificar=True`), nenhum equipamento baixa/exporta arquivos de backup — apenas verifica conectividade/pasta e coleta câmeras, gravações e telemetria normalmente; no modo `"completo"`, aceita `OK`/`PARCIAL` com arquivos e inclui planilha do NVR no ZIP guardado.
+- **Painel**: checkbox `"Backup completo só quando pedido"` em `CustomerFormModal` e resumo em `CustomerHeader`; checkbox liberado em `EquipamentoFormModal` para todo equipamento que faz backup (travado com aviso quando herdado do cliente); botão individual **Baixar** em `.eq-acoes` no `EqCard` para todo equipamento que faz backup.
+- **Banco**: migração inline em `server/api/main.py` (`client_groups.backup_sob_demanda BOOLEAN NOT NULL DEFAULT FALSE`).
+- **Arquivos**: `server/api/{models.py, main.py, schemas.py, routers/customers.py, routers/equipamentos.py, routers/agent.py, routers/backup_guardado.py, services/backup_guardado.py, tests/test_backup_guardado.py, tests/test_isolamento_contas.py}`; `agent/{src/application/backup_job.py, src/application/updater.py, installer.iss, src/backup/file_manager/manager.py, src/backup/tunel.py, src/backup/tunel_preparo.py, src/olt/unm2000.py, src/olt/vsol.py, src/olt/huawei_active.py, src/olt/huawei_texto.py, src/pabx/issabel.py, src/mikrotik/routeros.py, src/vms/defense.py, tests/test_backup_guardado.py}`; `server/dashboard/src/{api/types.ts, api/client.ts, pages/Customers/..., pages/Machines/...}`; `PROJECT_SPEC.md`.
+- **Sem breaking change**: padrão `False` preserva o comportamento anterior; agentes antigos ignoram `_somente_verificar` se não atualizado. Versão `1.1.97`. Ramo: `helena`.
+
+### [2026-12-11] — Dados de saúde dos equipamentos no e-mail de relatório (por Máquina ou Cliente)
+
+- **Alteração**: adicionada a opção `email_incluir_saude` (booleano, padrão `FALSE`) no cadastro de **Cliente** (`client_groups.email_incluir_saude`) e de **Máquina** (`clients.email_incluir_saude`), seguindo a mesma regra de herança de `email_to` e agenda: máquina avulsa usa a própria opção; máquina vinculada a um Cliente herda a do Cliente (e o `PUT /api/v1/machines/{id}` bloqueia alteração direta com HTTP `400`).
+- **E-mail**: quando `email_incluir_saude=True`, `send_backup_report` e `send_customer_report` (`services/email_service.py`, via `services/saude_email.py`) incluem a seção **Saúde dos Equipamentos** com dados do servidor (`Machine.telemetry` + alertas SMART) e de cada equipamento compatível (NVR/DVR via `last_telemetry_status`/`telemetria`, HikCentral, PABX, OLT, Antena e Defense), mantendo o corpo inalterado quando `False`.
+- **Painel**: checkbox **"Incluir dados de saúde dos equipamentos no e-mail"** em `CustomerFormModal`, `NewMachineModal` e `EditMachineModal` (travado com indicação do Cliente quando vinculada) e exibição no card de configuração em `MachineInfoCards.tsx`.
+- **Banco**: migrações inline em `server/api/main.py` (`client_groups.email_incluir_saude`, `clients.email_incluir_saude`).
+- **Arquivos**: `server/api/{models.py, main.py, schemas.py, routers/customers.py, routers/machines.py, routers/agent.py, routers/backups.py, services/backup_runs.py, services/email_service.py, services/saude_email.py, tests/test_email_saude.py}`; `server/dashboard/src/{api/types.ts, api/client.ts, pages/Customers/..., pages/Machines/...}`; `PROJECT_SPEC.md`.
+- **Sem breaking change**: padrão `False` preserva o comportamento anterior; agente inalterado. Ramo: `helena`.
+
+### [2026-12-11] — Agente 1.1.96: "Backup completo só quando pedido", guardado no servidor e enviado em partes
+
+- **Problema** (Quinta do Golfe, conta Cliente Teste, 10/12/2026): o Digifort copia a pasta datada inteira (2,2 a 8,3 GB). O ZIP da máquina ia num POST único: o CFTV 2 levou 413 (`MAX_UPLOAD_MB` = 1024) e o CFTV 1 e o CFTV 4 tiveram a conexão abortada (10053). Repetir esse envio todo dia não faz sentido.
+- **Opção por equipamento** `nvrs.backup_sob_demanda` (Digifort, OLT e HikCentral; caixa "Backup completo só quando pedido" no formulário, junto da agenda):
+  - O primeiro backup (ou qualquer pedido manual: "Fazer backup só deste" ou o backup da máquina pelo painel) copia a pasta, cria um ZIP só do equipamento (com a senha da máquina, fora do ZIP da máquina) e o envia em partes de 32 MB.
+  - O agendado, com um backup já guardado, **só verifica**: confere que a origem tem backup de hoje (senão BACKUP_ANTIGO, como antes) e lê as câmeras e gravações do Digifort; não copia nem envia. Fica OK, com o motivo "Só verificação" no relatório.
+  - Só o último fica guardado: um envio concluído substitui o anterior.
+- **Envio em partes que retoma** (`routers/backup_guardado.py`, `services/backup_guardado.py`, agente `api_client.enviar_backup_guardado`): o servidor grava cada parte em fluxo num arquivo parcial e responde quanto já recebeu; parte fora de ordem = 409 com `recebido`, e o agente continua dali. Falha de rede: até 5 novas tentativas por parte (10 s a 5 min). Se desistir, o ZIP fica na pasta do agente, em `backup_guardado\<id do equipamento>\`, e a rodada seguinte retoma de onde parou. No fim o servidor confere o SHA-256 (diferente = descarta e o agente recomeça na próxima).
+- **Painel**: o card do equipamento mostra "Guardado em <data> · <tamanho>" e o botão **Baixar** (link assinado de 15 min, o navegador baixa direto do servidor) e avisa quando um novo está chegando.
+- **Banco**: `nvrs.backup_sob_demanda` (BOOLEAN, padrão FALSE), `nvrs.backup_guardado` e `nvrs.backup_guardado_envio` (JSON), por migração inline. `GET /agent/config` manda `backup_sob_demanda` e `backup_guardado_em`.
+- **Disco**: o servidor recusa o envio sem 2 GB de folga além do tamanho (507); limite de 64 GB por arquivo. Na máquina, o ZIP fica até o servidor confirmar (precisa de espaço para a cópia e o ZIP).
+- **Arquivos**: `server/api/{models.py, main.py, schemas.py, routers/backup_guardado.py, services/backup_guardado.py, routers/agent.py, routers/equipamentos.py}`, testes `server/api/tests/test_backup_guardado.py` e `test_isolamento_contas.py`; `agent/src/application/{api_client.py, backup_job.py}`, `agent/src/backup/file_manager/manager.py`, `agent/tests/test_backup_guardado.py`; painel `EqCard.tsx`, `EquipamentoFormModal.tsx`, `utils.ts`, `types.ts`, `client.ts`.
+- **Compatibilidade**: agente antigo ignora os campos novos e segue como antes. Versão 1.1.96 (updater, installer, package.json). Ramo `helena`.
+
+### [2026-12-11] — Agente 1.1.95: build separado do Windows 7, download pela API quando o GitHub está bloqueado e volta à versão anterior
+
+- **Problemas** (conta Cliente Teste, 10/12/2026):
+  - O CFTV 1 (Windows 7) rodava um build de teste e recebeu a 1.1.94 comum pela atualização automática. O executável comum não abre no Windows 7, e o agente ficou offline sem volta.
+  - O CFTV 3 não alcança o GitHub e nunca atualiza.
+- **Windows 7 separado**:
+  - O agente informa `plataforma=windows7` no Windows 7 / Server 2008 R2 (`updater.plataforma()`).
+  - O servidor oferece a essa plataforma só versões cadastradas com o build próprio (`agent_versions.url_service_win7`, `sha256_service_win7`, `url_tray_win7`, `sha256_tray_win7`, migração inline) e manda as URLs dele.
+  - Build: `agent/build.ps1 -Win7` usa o mesmo script e a mesma lista de módulos do build comum. Ele baixa o Python 3.14 do PythonVista (versão e SHA-256 fixos), cria o `venv-win7`, fixa `cryptography==42.0.8` e `bcrypt==4.1.2` (as versões em Rust usam funções do Windows 8), roda os testes e confere os binários com `agent/checar_win7.py` (para se algum importar função exclusiva do Windows 8).
+  - O instalador ganhou a variante `ISCC.exe /DWin7 installer.iss` (`TrilanAgentSetup-win7.exe`). O `publish_version.ps1` ganhou `-UrlServiceWin7`/`-UrlTrayWin7`.
+  - Guia: `agent/README_WIN7.md`, com as atualizações KB2533623/KB3063858 e KB2999226 exigidas.
+- **Download pela API** (`GET /api/v1/agent/ota/{versao}/{arquivo}`):
+  - Na primeira vez, a API baixa o executável da URL cadastrada e confere o SHA-256. Depois serve a cópia guardada na pasta temporária do container (não em `/data/backups`, que vai para o OneDrive).
+  - O endereço é assinado (HMAC do `SECRET_KEY`), gerado no `update-check`, que manda `url_service_espelho`/`url_tray_espelho` em toda oferta Windows. O agente >= 1.1.95 tenta o GitHub e, se falhar, a cópia; o SHA-256 é conferido nas duas.
+  - Agentes antigos só conhecem a `url_service`: a partir da 2ª oferta da mesma versão à mesma máquina (a 1ª não pegou), a `url_service` já sai com a cópia. Assim o CFTV 3 atualiza sozinho em até 2 h.
+- **Volta à versão anterior**: o `apply_update.bat` guarda os executáveis atuais antes da troca. Se o serviço novo não subir, ou subir e cair nos 15 s seguintes, ele restaura os anteriores e inicia de novo (registrado em `logs\atualizacao.log`).
+- **Script de publicação**: o `tools/publicar_producao.ps1` parava ao acompanhar o PR porque o PowerShell 5.1 tira as aspas internas do `--jq`. Agora usa `ConvertFrom-Json`. O `docs/PUBLICAR_NA_PRODUCAO.md` traz os passos do Windows 7 e a conferência dos hashes sem `--jq`.
+- **Diagnóstico registrado** (a corrigir à parte): os ZIPs do CFTV 2 (2,2 GB), CFTV 4 (8,3 GB) e CFTV 1 (6,7 GB) não chegam ao servidor. O resultado foi `413 Payload Too Large`, porque o limite é de 1 GB, ou conexão cortada. O agente copia a pasta inteira do dia gerada pelo Digifort, que nesses servidores leva muito mais que a configuração.
+- Testes: `server/api/tests/test_ota_windows7_espelho.py` e `agent/tests/test_ota_windows.py`.
+- **Atenção na publicação**: o build de teste do Windows 7 que está no CFTV 1 (1.1.94) se apresenta como `windows` e receberia o executável comum. Ele precisa ser trocado à mão pela 1.1.95 do Windows 7 antes do cadastro.
+- Sem breaking change: agentes antigos continuam recebendo os mesmos campos. Ramo: `helena`.
+
+---
+
+### [2026-12-10] — Agente 1.1.94: verificação de gravações do Digifort mais rápida e sem leituras repetidas
+
+- **Problema** (conta "Cliente Teste", 3 servidores Digifort com 32 câmeras): toda leitura de câmeras levava os 15 min do limite e devolvia 31 de 32 câmeras como `NAO_VERIFICADO`. A leitura ia câmera por câmera, do dia mais antigo ao de hoje, então o tempo acabava na primeira câmera. Cada clique em "Ler câmeras" entrava numa fila (6 cliques = 6 leituras de 15 min seguidas), a leitura corria ao mesmo tempo que o backup (que também lê os índices) e os dois gravavam o mesmo temporário do cache.
+- **Correção** (`agent/src/vms/digifort_gravacoes.py`): lê primeiro o dia de hoje de todas as câmeras e depois os dias anteriores, do mais novo para o mais antigo. Se o tempo acabar, a câmera sai com o que já foi lido; os dias que faltam aparecem como "·" (sem histórico, nunca "não gravou") e entram no campo novo `dias_pendentes`. O cache guarda o que foi lido e a próxima execução continua de onde parou. Câmera sem o dia de hoje lido continua `NAO_VERIFICADO`. O índice (`.dix`) é lido inteiro de uma vez, e não por saltos no arquivo (acima de 64 MB, por mapeamento em memória). Uma verificação de cada vez na máquina (`TRAVA_CALCULO`), com temporário do cache único por processo/thread.
+- **Ler câmeras** (`agent/src/application/leitura_cameras.py`): no Digifort, com backup em andamento, responde na hora que a verificação sai junto com o backup. Com outra verificação rodando, responde na hora em vez de entrar na fila. Nos dois casos não manda lista de câmeras (o painel mantém as que já tinha).
+- **Log**: o backup do Digifort aparece como `[DIGIFORT]`, e não `[OLT] Tipo=...` (`application/backup_job.py`, `backup/file_manager/manager.py`).
+- Testes: `agent/tests/test_digifort_gravacoes.py` (hoje de todas as câmeras antes dos dias antigos, continuação pelo cache, pasta que some, uma verificação de cada vez, leitura por mapeamento igual à leitura inteira) e `agent/tests/test_leitura_cameras.py` (backup em andamento, pedido repetido, trava liberada).
+- Sem breaking change (o servidor ignora `dias_pendentes` se não usar). Ramo: `helena`.
+
+---
+
+### [2026-12-10] — Personalização: "Selecionar todos" nas listas e box "uma por linha" com online, backup e pontos de atenção
+
+- **Selecionar todos**: no "Configurar" dos componentes, as listas de Clientes, máquinas, equipamentos (também por máquina) e tipos e a de discos da telemetria ganharam "Selecionar todos" e "Limpar", com a contagem de marcados (`Dashboards/SelecaoTodos.tsx`). Nenhum marcado continua valendo "todos", inclusive os cadastrados depois; todos marcados fixa a lista de agora.
+- **Uma por linha** (`Overview/MaquinaLinha.tsx`, saiu de `MaquinaResumida.tsx`): mostra Online/Offline/Desativada, a situação e o último backup, e "N pontos de atenção" (agente offline, sem backup no horário, último backup com erro ou parcial, CPU/RAM/disco acima de 75%, SMART, mais os problemas de cada equipamento; a lista vai na dica). "Expandir" abre embaixo os pontos da máquina e um cartão por equipamento ativo (destaque, último backup, teste de conexão e problemas). A máquina aberta continua aberta quando os boxes trocam de lugar; na edição o box não expande.
+- **Grade**: `alturaAutomatica` do registro aceita uma função da config; o `visao_maquina` com estilo `linha` acompanha o conteúdo (cresce ao expandir e empurra os de baixo). Os demais estilos não mudam.
+- **API**: `GET /api/v1/visao-geral/pontos-atencao` (`services/consultas.pontos_de_atencao`, reaproveita `resumo_equipamento`), escopo por conta e máquinas liberadas (REGRA-010); o painel só busca enquanto há box "uma por linha" na tela, a cada 30 s. Testes: `tests/test_consultas.py` e caso novo em `tests/test_isolamento_contas.py`.
+- Sem breaking change. Ramo: `helena`.
 
 ---
 

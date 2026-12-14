@@ -159,11 +159,13 @@ class FileManager:
         
         config_extra = equipamento.get("config_extra", {})
         pasta_origem_str = config_extra.get("pasta_origem", "")
-        
-        logging.info(f"\n{'='*50}\n{nome_original} [{tipo_parser}]\n{'='*50}")
+        # O Digifort usa a rotina de pasta do UNM2000, mas o log mostra o tipo real (antes saía "[UNM2000]")
+        rotulo = "DIGIFORT" if (equipamento.get("tipo") or "").upper() == "DIGIFORT" else tipo_parser
+
+        logging.info(f"\n{'='*50}\n{nome_original} [{rotulo}]\n{'='*50}")
 
         if not pasta_origem_str:
-            logging.error(f"  [{tipo_parser}] config_extra.pasta_origem não informado.")
+            logging.error(f"  [{rotulo}] config_extra.pasta_origem não informado.")
             return {"nome": nome_original, "status": BackupStatus.ERRO.value, "cameras": None}
 
         # Detecção de acesso remoto via SMB
@@ -248,7 +250,7 @@ class FileManager:
 
         parser = self._get_parser(tipo_parser)
         if not parser:
-            logging.error(f"  [{tipo_parser}] Parser não suportado.")
+            logging.error(f"  [{rotulo}] Parser não suportado.")
             return {"nome": nome_original, "status": BackupStatus.ERRO.value, "cameras": None}
 
         # 1. Busca Backups (já ordenados do mais recente para o mais antigo)
@@ -256,7 +258,7 @@ class FileManager:
         grupos = parser.find_backups(origem_busca)
         
         if not grupos:
-            logging.error(f"  [{tipo_parser}] Nenhum backup encontrado em: "
+            logging.error(f"  [{rotulo}] Nenhum backup encontrado em: "
                           f"{getattr(origem_busca, 'unc_path', None) or getattr(origem_busca, 'raiz', None) or origem_busca}")
             return {"nome": nome_original, "status": BackupStatus.NAO_ENCONTRADO.value, "cameras": None}
 
@@ -273,6 +275,16 @@ class FileManager:
         if not sucesso_validacao:
             logging.warning(f"  Ação: Cópia ignorada. Motivo: {status_validacao.value}")
             return {"nome": nome_original, "status": status_validacao.value, "cameras": None}
+
+        # Equipamento com "backup só quando pedido" no backup agendado (1.1.96): o completo já está guardado no
+        # servidor; aqui só confere que a origem continua gerando backup (o status das câmeras segue normal).
+        if equipamento.get("_somente_verificar"):
+            data_txt = grupo_recente.date.strftime('%d/%m/%Y')
+            logging.info(f"  Só verificação: backup de {data_txt} encontrado na origem "
+                         f"({grupo_recente.total_size_mb:.0f} MB). O completo fica guardado no servidor.")
+            return {"nome": nome_original, "status": BackupStatus.OK.value, "cameras": None,
+                    "motivo": f"Só verificação: backup de {data_txt} na origem; o completo fica guardado no "
+                              f"servidor e é refeito quando pedido no painel."}
 
         # 3. Verifica duplicidade (já foi copiado?)
         # O nome do arquivo destino deve conter a identificação do equipamento
@@ -476,7 +488,7 @@ class FileManager:
                 _capturar_imagens_noite(nome_original, cameras_para_captura, conf, status_cameras)
 
             arquivo_log = get_caminho_csv(caminho_log)
-            if os.path.isfile(arquivo_log):
+            if not equipamento.get("_somente_verificar") and os.path.isfile(arquivo_log):
                 caminho_csv = pasta_eq / "quedas_cameras.csv"
                 shutil.copy2(arquivo_log, caminho_csv)
                 arquivos_copiados.append("quedas_cameras.csv")

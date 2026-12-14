@@ -5,10 +5,12 @@ from datetime import datetime, timedelta
 from typing import Optional, Tuple
 from uuid import UUID
 
+from fastapi import HTTPException, status
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from models import Conta, ContaRenovacao, Customer, Machine, Plano, Setting, Usuario
+from services import senhas
 from services.datas import para_utc_naive
 
 logger = logging.getLogger("trilan.contas")
@@ -178,4 +180,44 @@ def ajustar_validade(db: Session, conta: Conta, nova: datetime, feito_por: Optio
 def maquina_bloqueada(machine) -> bool:
     """A conta da máquina está vencida ou suspensa (backups parados)."""
     return machine.conta is not None and conta_bloqueada(machine.conta)
+
+
+def atualizar_credenciais_usuario(
+    db: Session,
+    usuario: Usuario,
+    *,
+    email_informado: bool,
+    novo_email: Optional[str],
+    nova_senha: Optional[str],
+) -> bool:
+    """Atualiza e-mail e/ou senha de um usuário e informa se alguma credencial mudou (para invalidar tokens).
+
+    Ao alterar o e-mail sem informar uma senha personalizada, redefine a senha para `SENHA_PADRAO_TROCA_EMAIL`
+    para que o usuário entre com o novo e-mail e altere a senha depois se quiser.
+    """
+    mudou_email = False
+    mudou_seguranca = False
+
+    if email_informado:
+        email_limpo = (novo_email or "").strip().lower()
+        if not email_limpo:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Informe um e-mail válido.",
+            )
+        if email_limpo != usuario.email:
+            if db.query(Usuario.id).filter(Usuario.email == email_limpo, Usuario.id != usuario.id).first():
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="E-mail já cadastrado.")
+            usuario.email = email_limpo
+            mudou_email = True
+            mudou_seguranca = True
+
+    if nova_senha:
+        usuario.senha_hash = senhas.gerar_hash(nova_senha)
+        mudou_seguranca = True
+    elif mudou_email:
+        usuario.senha_hash = senhas.gerar_hash(senhas.SENHA_PADRAO_TROCA_EMAIL)
+        mudou_seguranca = True
+
+    return mudou_seguranca
 
