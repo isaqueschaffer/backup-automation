@@ -101,10 +101,11 @@ jobs:
         env:
           TRILAN_TESTE_ISOLAMENTO: "1"
           DATABASE_URL: postgresql://trilan:trilan_ci@localhost:5432/trilan_teste
-          SECRET_KEY: ci_secret_key_1234567890123456789012
           ADMIN_PASSWORD: senha_de_teste_ci
         run: |
           set -o pipefail
+          # Chaves geradas na hora (uma chave literal aqui seria apontada pelo gitleaks)
+          export SECRET_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
           export FERNET_KEY="$(python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')"
           python -m pytest tests/test_isolamento_contas.py -q -p no:cacheprovider -rs | tee isolamento.txt
           # Pulado = prova nada: o passo tem de falhar se o teste não rodou e passou
