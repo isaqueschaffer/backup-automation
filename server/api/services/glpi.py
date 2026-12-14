@@ -9,6 +9,7 @@ import logging
 import threading
 import time
 from datetime import datetime
+from html.parser import HTMLParser
 from typing import Any, Optional
 
 import requests
@@ -244,3 +245,161 @@ def sugerir_chamado(cliente: str, problemas: list, maquina: Optional[str] = None
         onde = " > ".join(x for x in (p.get("maquina"), p.get("equipamento")) if x)
         linhas.append(f"- {onde}: {p['problema']}" if onde else f"- {p['problema']}")
     return {"titulo": titulo[:250], "descricao": "\n".join(linhas)}
+
+
+# ── Conteúdo do chamado: descrição, linha do tempo e anexos ─────────────────────────────────────
+
+_BLOCOS = {"p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "table", "ul", "ol"}
+_MAX_ANEXOS_LIDOS = 40          # nomes de anexos buscados por chamado (uma consulta cada)
+TAMANHO_MAX_ANEXO = 50 * 1024 * 1024
+
+# Tipo do item da linha do tempo no GLPI -> rótulo do painel
+TIPOS_LINHA = {"Followup": "ACOMPANHAMENTO", "Task": "TAREFA", "Solution": "SOLUCAO",
+               "Document": "ANEXO", "Validation": "VALIDACAO"}
+
+
+class _ExtratorTexto(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.partes: list = []
+        self._ignorar = 0  # dentro de <script>/<style>: o conteúdo não é texto
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("script", "style"):
+            self._ignorar += 1
+        if tag in _BLOCOS:
+            self.partes.append("\n")
+        if tag == "li":
+            self.partes.append("- ")
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style") and self._ignorar:
+            self._ignorar -= 1
+        if tag in _BLOCOS:
+            self.partes.append("\n")
+
+    def handle_data(self, data):
+        if not self._ignorar:
+            self.partes.append(data)
+
+
+def html_para_texto(conteudo: Optional[str]) -> str:
+    """HTML do GLPI em texto simples (o painel não renderiza HTML de fora): parágrafos e quebras viram linhas."""
+    if not conteudo:
+        return ""
+    ext = _ExtratorTexto()
+    ext.feed(html.unescape(conteudo) if "&lt;" in conteudo and "<" not in conteudo else conteudo)
+    ext.close()
+    texto = "".join(ext.partes).replace("\xa0", " ")
+    linhas = [l.rstrip() for l in texto.splitlines()]
+    saida: list = []
+    for l in linhas:
+        if not l.strip() and (not saida or not saida[-1].strip()):
+            continue  # no máximo uma linha em branco seguida
+        saida.append(l)
+    return "\n".join(saida).strip()
+
+
+def obter_chamado(chamado_id: int) -> dict:
+    """Resumo do chamado mais a descrição em texto e o id da entidade (para conferir a quem pertence)."""
+    t = _get(f"/Assistance/Ticket/{int(chamado_id)}")
+    resumo = _resumo_chamado(t)
+    resumo["descricao"] = html_para_texto(t.get("content"))
+    resumo["entidade_id"] = (t.get("entity") or {}).get("id")
+    resumo["urgencia"] = t.get("urgency")
+    resumo["tipo"] = "REQUISICAO" if t.get("type") == 2 else "INCIDENTE"
+    resumo["observadores"] = [m.get("display_name") or m.get("name") for m in (t.get("team") or [])
+                              if m.get("role") == "observer"]
+    resumo["_nomes"] = {m.get("name"): m.get("display_name") or m.get("name") for m in (t.get("team") or [])
+                        if "/user." in (m.get("href") or "")}
+    return resumo
+
+
+# Nome de exibição por id de usuário do GLPI (técnicos mudam pouco; vale até o servidor reiniciar)
+_nomes_usuarios: dict = {}
+
+
+def _nome_usuario(usuario_id: int, login: str) -> str:
+    if usuario_id not in _nomes_usuarios:
+        try:
+            u = _get(f"/Administration/User/{int(usuario_id)}")
+            nome = " ".join(x for x in (u.get("firstname"), u.get("realname")) if x).strip()
+            _nomes_usuarios[usuario_id] = nome or login
+        except GlpiErro:
+            return login  # sem permissão ou fora do ar: tenta de novo na próxima vez
+    return _nomes_usuarios[usuario_id]
+
+
+def _autor(item: dict, nomes: dict) -> Optional[str]:
+    """Nome de quem escreveu: pela equipe do chamado; se não estiver nela, pelo cadastro do usuário no GLPI."""
+    u = item.get("user")
+    if not isinstance(u, dict) or not u.get("name"):
+        return None
+    login = u["name"]
+    if login in nomes:
+        return nomes[login]
+    return _nome_usuario(u["id"], login) if u.get("id") else login
+
+
+def linha_do_tempo(chamado_id: int, nomes: Optional[dict] = None) -> list:
+    """Acompanhamentos, tarefas, soluções, validações e anexos do chamado, do mais antigo ao mais novo."""
+    nomes = nomes or {}
+    itens = _get(f"/Assistance/Ticket/{int(chamado_id)}/Timeline")
+    saida = []
+    anexos_lidos = 0
+    for x in itens if isinstance(itens, list) else []:
+        tipo_glpi, it = x.get("type"), x.get("item") or {}
+        tipo = TIPOS_LINHA.get(tipo_glpi)
+        if tipo is None:
+            continue
+        registro = {"tipo": tipo, "id": it.get("id"), "autor": _autor(it, nomes), "privado": bool(it.get("is_private")),
+                    "data": _data(it.get("date") or it.get("date_creation")), "texto": html_para_texto(it.get("content")),
+                    "anexo": None}
+        if tipo == "ANEXO":
+            doc_id = it.get("documents_id")
+            registro["texto"] = ""
+            anexo = {"id": doc_id, "nome": f"Documento {doc_id}", "mime": None}
+            if doc_id and anexos_lidos < _MAX_ANEXOS_LIDOS:
+                anexos_lidos += 1
+                try:
+                    d = _get(f"/Management/Document/{int(doc_id)}")
+                    anexo.update(nome=d.get("filename") or d.get("name") or anexo["nome"], mime=d.get("mime"))
+                    registro["data"] = _data(d.get("date_creation"))
+                    registro["autor"] = _autor(d, nomes)
+                except GlpiErro:
+                    pass  # sem os detalhes, o anexo segue com o nome genérico
+            registro["anexo"] = anexo
+        if tipo == "SOLUCAO":
+            registro["status"] = it.get("status")  # 2 aguardando aprovação, 3 aprovada, 4 recusada
+        saida.append(registro)
+    saida.sort(key=lambda r: (r["data"] is None, r["data"] or datetime.min))
+    return saida
+
+
+def baixar_anexo(documento_id: int) -> tuple:
+    """(conteúdo, mime, nome do arquivo) de um documento do GLPI."""
+    if not configurado():
+        raise GlpiNaoConfigurado()
+    info = _get(f"/Management/Document/{int(documento_id)}")
+    url = f"{_base()}/api.php/v2/Management/Document/{int(documento_id)}/Download"
+    for tentativa in range(2):
+        token = _token_atual(renovar=tentativa > 0)
+        try:
+            r = requests.get(url, headers={"Authorization": f"Bearer {token}", "User-Agent": USER_AGENT},
+                             timeout=60, stream=True)
+        except requests.RequestException as e:
+            raise GlpiErro("Não foi possível falar com o GLPI. Tente de novo em instantes.") from e
+        if r.status_code == 401 and tentativa == 0:
+            continue
+        if r.status_code != 200:
+            raise GlpiErro(f"O GLPI não entregou o anexo (HTTP {r.status_code}).")
+        partes, total = [], 0
+        for bloco in r.iter_content(64 * 1024):
+            total += len(bloco)
+            if total > TAMANHO_MAX_ANEXO:
+                r.close()
+                raise GlpiErro("Anexo grande demais para baixar pelo painel. Abra o chamado no GLPI.")
+            partes.append(bloco)
+        nome = info.get("filename") or info.get("name") or f"anexo-{documento_id}"
+        return b"".join(partes), info.get("mime") or "application/octet-stream", nome
+    raise GlpiErro("O GLPI recusou o login da integração. Confira o usuário e a senha nas variáveis GLPI_*.")

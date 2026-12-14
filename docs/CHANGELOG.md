@@ -9,6 +9,24 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-14] — Integração com o GLPI: conteúdo do chamado (descrição, mensagens e anexos)
+
+- **Pedido**: ver no painel o conteúdo dos chamados e as mensagens.
+- **Painel**: clicar num chamado da seção "Chamados do GLPI" abre um modal com:
+  - status, tipo, urgência, categoria, datas, requerente, técnicos e observadores;
+  - a descrição;
+  - o andamento do mais antigo ao mais novo: acompanhamentos, tarefas, solução (com o estado da aprovação), validações e anexos, cada item com autor, data e a marca "privado";
+  - anexos com botão de download.
+  O número do chamado continua abrindo direto no GLPI.
+- **Servidor**: `GET /api/v1/clients/{id}/chamados/{chamado_id}` e `.../anexos/{documento_id}`.
+  - Só abre chamado da entidade ligada ao Cliente (outro = 404), e o anexo precisa estar na linha do tempo daquele chamado.
+  - O HTML do GLPI vira texto simples no servidor (`html_para_texto`, sem `<script>`/`<style>`): o painel nunca renderiza HTML de fora.
+  - Anexo sai sempre como download (`octet-stream` + `nosniff`), até 50 MB.
+  - Nome do autor: pela equipe do chamado ou pelo cadastro do usuário no GLPI (guardado em memória).
+- **Arquivos**: `server/api/services/glpi.py`, `routers/glpi.py`, `tests/test_glpi.py`; painel `src/api/glpi.ts`, `src/components/glpi/ChamadoDetalheModal.tsx`, `pages/Customers/CustomerDetail/components/ChamadosGlpi.tsx`; `PROJECT_SPEC.md`.
+
+---
+
 ### [2026-12-14] — Integração com o GLPI, etapa 2: tela de chamados e abertura de chamado
 
 - **Painel**: seção **Chamados do GLPI** na tela do Cliente, aberta por padrão. Ela mostra:

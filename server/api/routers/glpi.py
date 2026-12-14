@@ -7,9 +7,10 @@ fica em services/glpi.py.
 import logging
 from datetime import datetime
 from typing import List, Literal, Optional
+from urllib.parse import quote
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -242,3 +243,87 @@ def abrir_chamado_cliente(
         registrar_alteracao(db, maquina_id, ctx.feito_por, f"abriu o chamado #{novo['id']} no GLPI: {body.titulo.strip()}")
         db.commit()
     return novo
+
+
+# ── Conteúdo do chamado: descrição, mensagens e anexos ──────────────────────────────────────────
+
+class GlpiAnexo(BaseModel):
+    id: Optional[int] = None
+    nome: str
+    mime: Optional[str] = None
+
+
+class GlpiItemLinhaDoTempo(BaseModel):
+    tipo: str  # ACOMPANHAMENTO | TAREFA | SOLUCAO | VALIDACAO | ANEXO
+    id: Optional[int] = None
+    autor: Optional[str] = None
+    data: Optional[datetime] = None
+    privado: bool = False
+    texto: str = ""
+    anexo: Optional[GlpiAnexo] = None
+    status: Optional[int] = None  # só SOLUCAO: 2 aguardando aprovação, 3 aprovada, 4 recusada
+
+
+class GlpiChamadoDetalheResponse(GlpiChamadoResponse):
+    descricao: str = ""
+    tipo: str = "INCIDENTE"
+    urgencia: Optional[int] = None
+    observadores: List[str] = []
+    linha_do_tempo: List[GlpiItemLinhaDoTempo] = []
+
+
+def _chamado_do_cliente(db: Session, ctx: Contexto, customer_id: UUID, chamado_id: int) -> dict:
+    """Chamado do GLPI, só se for da entidade ligada ao Cliente (senão 404: não abre chamado de outro cliente)."""
+    cliente = obter_cliente(db, ctx, customer_id)
+    entidade_id = cliente.glpi_entidade_id
+    db.close()  # não segura conexão do pool enquanto espera o GLPI
+    if entidade_id is None:
+        raise HTTPException(status_code=404, detail="Chamado não encontrado neste cliente.")
+    try:
+        chamado = _chamar_glpi(glpi.obter_chamado, chamado_id)
+    except HTTPException as e:
+        if e.status_code == 502 and "não encontrado" in str(e.detail):
+            raise HTTPException(status_code=404, detail="Chamado não encontrado neste cliente.")
+        raise
+    if chamado.get("entidade_id") != entidade_id:
+        raise HTTPException(status_code=404, detail="Chamado não encontrado neste cliente.")
+    return chamado
+
+
+@router.get("/api/v1/clients/{customer_id}/chamados/{chamado_id:int}", response_model=GlpiChamadoDetalheResponse)
+def detalhar_chamado_cliente(
+    customer_id: UUID,
+    chamado_id: int,
+    db: Session = Depends(get_db),
+    ctx: Contexto = Depends(exigir_equipe_plataforma),
+):
+    """Conteúdo de um chamado do GLPI do Cliente: descrição e linha do tempo (mensagens, tarefas, solução e anexos)."""
+    chamado = _chamado_do_cliente(db, ctx, customer_id, chamado_id)
+    nomes = chamado.pop("_nomes", {})
+    chamado["linha_do_tempo"] = _chamar_glpi(glpi.linha_do_tempo, chamado_id, nomes)
+    return chamado
+
+
+@router.get("/api/v1/clients/{customer_id}/chamados/{chamado_id:int}/anexos/{documento_id:int}")
+def baixar_anexo_chamado(
+    customer_id: UUID,
+    chamado_id: int,
+    documento_id: int,
+    db: Session = Depends(get_db),
+    ctx: Contexto = Depends(exigir_equipe_plataforma),
+):
+    """Baixa um anexo de um chamado do GLPI do Cliente (sempre como download, nunca aberto no navegador)."""
+    _chamado_do_cliente(db, ctx, customer_id, chamado_id)
+    itens = _chamar_glpi(glpi.linha_do_tempo, chamado_id)
+    if not any(i["tipo"] == "ANEXO" and (i.get("anexo") or {}).get("id") == documento_id for i in itens):
+        raise HTTPException(status_code=404, detail="Anexo não encontrado neste chamado.")
+    conteudo, _mime, nome = _chamar_glpi(glpi.baixar_anexo, documento_id)
+    nome_ascii = "".join(c if c.isascii() and c not in '"\\\r\n' else "_" for c in nome) or "anexo"
+    return Response(
+        content=conteudo,
+        media_type="application/octet-stream",
+        headers={
+            "Content-Disposition": f"attachment; filename=\"{nome_ascii}\"; filename*=UTF-8''{quote(nome)}",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )

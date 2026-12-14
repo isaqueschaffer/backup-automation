@@ -789,6 +789,8 @@ Todas as rotas de dados abaixo (máquinas, equipamentos, Clientes/Setores, dashb
 | GET | `/api/v1/glpi/categorias` | Categorias de chamado `[{id, nome}]` (sem permissão no GLPI para a lista, usa as dos últimos chamados) |
 | GET | `/api/v1/clients/{id}/chamados/sugestao?machine_id=` | Título e descrição sugeridos com os problemas atuais do Cliente (ou só da máquina dele), mais a entidade ligada |
 | POST | `/api/v1/clients/{id}/chamados` | Abre chamado no GLPI na entidade ligada (cabeçalho `GLPI-Entity`): `{titulo, descricao, tipo: INCIDENTE\|REQUISICAO, urgencia 1-5, categoria_id?, machine_id?}` → 201 `{id, link}`; 409 sem entidade, 400 se a máquina não é do Cliente; com `machine_id`, registra na Auditoria da máquina |
+| GET | `/api/v1/clients/{id}/chamados/{chamado_id}` | Conteúdo do chamado: dados, `descricao` e `linha_do_tempo` (ACOMPANHAMENTO, TAREFA, SOLUCAO, VALIDACAO, ANEXO; autor, data, `privado`, texto) do mais antigo ao mais novo. O HTML do GLPI chega como texto simples. 404 se o chamado não for da entidade ligada ao Cliente |
+| GET | `/api/v1/clients/{id}/chamados/{chamado_id}/anexos/{documento_id}` | Baixa um anexo do chamado (sempre `application/octet-stream` + `attachment`; até 50 MB); 404 se o anexo não for daquele chamado |
 | GET | `/api/v1/clients/{id}/chamados?limite=50&so_abertos=false` | Chamados do GLPI da entidade ligada, do mais novo ao mais antigo (datas em UTC sem fuso; `link` abre o chamado no GLPI); sem vínculo, lista vazia |
 | GET/PUT | `/api/v1/visao-geral/dashboard` | Visão Geral do usuário conectado (layout e versão; 409 em conflito) |
 | POST | `/api/v1/visao-geral/dashboard/restore-default` | Volta a Visão Geral ao padrão |

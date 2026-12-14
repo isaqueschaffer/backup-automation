@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, ExternalLink, Link2, Plus, RefreshCw, Ticket } from "lucide-react";
 import { fetchChamadosCliente, GlpiChamado } from "../../../../api/glpi";
 import AbrirChamadoModal from "../../../../components/glpi/AbrirChamadoModal";
+import ChamadoDetalheModal from "../../../../components/glpi/ChamadoDetalheModal";
+import { propsClicavel } from "../../../../utils/clicavel";
 import VincularEntidadeModal from "../../../../components/glpi/VincularEntidadeModal";
 import { fmtDate } from "../../../../utils/date";
 import { apiErrorMessage } from "../../../../utils/errors";
@@ -31,6 +33,7 @@ export default function ChamadosGlpi({ customerId, customerName, entidadeId, ent
   const [carregando, setCarregando] = useState(false);
   const [vincular, setVincular] = useState(false);
   const [abrir, setAbrir] = useState(false);
+  const [detalheId, setDetalheId] = useState<number | null>(null);
   const seq = useRef(0);
 
   const carregar = useCallback(async () => {
@@ -122,9 +125,11 @@ export default function ChamadosGlpi({ customerId, customerName, entidadeId, ent
                 </thead>
                 <tbody>
                   {chamados.map((c) => (
-                    <tr key={c.id}>
+                    <tr key={c.id} {...propsClicavel(() => setDetalheId(c.id))} style={{ cursor: "pointer" }}
+                      title="Ver a descrição e as mensagens do chamado">
                       <td>
                         <a href={c.link} target="_blank" rel="noopener noreferrer" title="Abrir no GLPI"
+                          onClick={(e) => e.stopPropagation()}
                           style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
                           {c.id} <ExternalLink size={12} />
                         </a>
@@ -151,6 +156,9 @@ export default function ChamadosGlpi({ customerId, customerName, entidadeId, ent
           onSalvo={onVinculoMudou}
           onClose={() => setVincular(false)}
         />
+      )}
+      {detalheId !== null && (
+        <ChamadoDetalheModal customerId={customerId} chamadoId={detalheId} onClose={() => setDetalheId(null)} />
       )}
       {abrir && (
         <AbrirChamadoModal customerId={customerId} onAberto={carregar} onClose={() => setAbrir(false)} />

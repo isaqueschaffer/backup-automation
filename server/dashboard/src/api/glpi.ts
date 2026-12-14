@@ -1,4 +1,5 @@
 import api from "./client";
+import { saveBlob } from "../utils/download";
 
 // Integração com o GLPI (helpdesk da Trilan). Só a equipe da plataforma usa: para as outras contas o servidor
 // responde 403 e o painel esconde tudo. As datas vêm em UTC sem fuso (formatar com fmtDate).
@@ -86,3 +87,37 @@ export const fetchSugestaoChamado = (customerId: string, machineId?: string | nu
 
 export const abrirChamadoGlpi = (customerId: string, dados: GlpiNovoChamado): Promise<{ id: number; link: string }> =>
   api.post(`/clients/${customerId}/chamados`, dados).then((r) => r.data);
+
+// ── Conteúdo do chamado ──────────────────────────────────────────────────────
+
+export type GlpiTipoItem = "ACOMPANHAMENTO" | "TAREFA" | "SOLUCAO" | "VALIDACAO" | "ANEXO";
+
+export interface GlpiItemLinhaDoTempo {
+  tipo: GlpiTipoItem;
+  id: number | null;
+  autor: string | null;
+  data: string | null;
+  privado: boolean;
+  texto: string; // texto simples (o servidor converte o HTML do GLPI)
+  anexo: { id: number | null; nome: string; mime: string | null } | null;
+  status: number | null; // só SOLUCAO: 2 aguardando aprovação, 3 aprovada, 4 recusada
+}
+
+export interface GlpiChamadoDetalhe extends GlpiChamado {
+  descricao: string;
+  tipo: GlpiTipoChamado;
+  urgencia: number | null;
+  observadores: string[];
+  linha_do_tempo: GlpiItemLinhaDoTempo[];
+}
+
+export const fetchChamadoDetalhe = (customerId: string, chamadoId: number): Promise<GlpiChamadoDetalhe> =>
+  api.get(`/clients/${customerId}/chamados/${chamadoId}`).then((r) => r.data);
+
+// Anexo sempre baixado como arquivo. Erros vêm dentro do blob: use extractBlobError.
+export const baixarAnexoChamado = async (
+  customerId: string, chamadoId: number, documentoId: number, nome: string,
+): Promise<void> => {
+  const res = await api.get(`/clients/${customerId}/chamados/${chamadoId}/anexos/${documentoId}`, { responseType: "blob" });
+  saveBlob(res.data, nome, "application/octet-stream");
+};

@@ -190,3 +190,59 @@ def test_abrir_chamado_da_maquina_vai_para_a_auditoria():
     assert criar.call_args.args[0] == 16 and "Aberto pelo painel Trilan Backups por teste" in criar.call_args.args[2]
     assert auditoria.call_args.args[1] == maquina.id and "#99" in auditoria.call_args.args[3]
     db.commit.assert_called_once()
+
+
+def test_html_do_glpi_vira_texto():
+    html_glpi = "<p>Linha 1<br>Linha 2</p><p>&nbsp;</p><p></p><ul><li>item</li></ul><script>x</script>"
+    assert glpi.html_para_texto(html_glpi) == "Linha 1\nLinha 2\n\n- item"
+    assert glpi.html_para_texto("&lt;p&gt;escapado&lt;/p&gt;") == "escapado"
+    assert glpi.html_para_texto(None) == ""
+
+
+def test_linha_do_tempo_em_ordem_com_autor_e_anexo(glpi_configurado):
+    linha = [
+        {"type": "Task", "item": {"id": 2, "content": "<p>tarefa</p>", "is_private": True,
+                                  "date": "2026-11-12T16:00:00-03:00", "user": {"id": 95, "name": "jose.lopez"}}},
+        {"type": "Document", "item": {"id": 9, "documents_id": 1763}},
+        {"type": "Followup", "item": {"id": 3, "content": "<p>resposta</p>", "date": "2026-11-10T10:00:00-03:00",
+                                      "user": {"id": 2, "name": "cliente"}}},
+    ]
+    respostas = {
+        "/Assistance/Ticket/882/Timeline": linha,
+        "/Management/Document/1763": {"filename": "foto.png", "mime": "image/png",
+                                      "date_creation": "2026-11-11T10:00:00-03:00"},
+        "/Administration/User/95": {"firstname": "Jose", "realname": "Lopez"},
+    }
+    glpi._nomes_usuarios.clear()
+    with patch.object(glpi, "_get", side_effect=lambda caminho, params=None: respostas[caminho]):
+        itens = glpi.linha_do_tempo(882, {"cliente": "Cliente Final"})
+    assert [i["tipo"] for i in itens] == ["ACOMPANHAMENTO", "ANEXO", "TAREFA"]
+    assert itens[0]["autor"] == "Cliente Final" and itens[0]["texto"] == "resposta"
+    assert itens[1]["anexo"] == {"id": 1763, "nome": "foto.png", "mime": "image/png"}
+    assert itens[2]["autor"] == "Jose Lopez" and itens[2]["privado"] is True
+    assert itens[2]["data"] == datetime(2026, 11, 12, 19, 0)  # UTC sem fuso (REGRA-001)
+
+
+def test_chamado_de_outra_entidade_da_404():
+    cliente = SimpleNamespace(id=uuid4(), glpi_entidade_id=16)
+    with patch.object(rotas, "obter_cliente", return_value=cliente), \
+         patch.object(rotas.glpi, "obter_chamado", return_value={"id": 5, "entidade_id": 99}), \
+         pytest.raises(HTTPException) as e:
+        rotas.detalhar_chamado_cliente(cliente.id, 5, db=MagicMock(), ctx=_ctx(True))
+    assert e.value.status_code == 404
+
+
+def test_anexo_so_se_for_do_chamado():
+    cliente = SimpleNamespace(id=uuid4(), glpi_entidade_id=16)
+    linha = [{"tipo": "ANEXO", "anexo": {"id": 1763, "nome": "a.png", "mime": "image/png"}}]
+    with patch.object(rotas, "obter_cliente", return_value=cliente), \
+         patch.object(rotas.glpi, "obter_chamado", return_value={"id": 5, "entidade_id": 16}), \
+         patch.object(rotas.glpi, "linha_do_tempo", return_value=linha), \
+         patch.object(rotas.glpi, "baixar_anexo", return_value=(b"PNG", "image/png", "foto ção.png")) as baixar:
+        with pytest.raises(HTTPException) as e:
+            rotas.baixar_anexo_chamado(cliente.id, 5, 1, db=MagicMock(), ctx=_ctx(True))
+        assert e.value.status_code == 404
+        r = rotas.baixar_anexo_chamado(cliente.id, 5, 1763, db=MagicMock(), ctx=_ctx(True))
+    baixar.assert_called_once_with(1763)
+    assert r.body == b"PNG" and r.media_type == "application/octet-stream"
+    assert r.headers["content-disposition"].startswith('attachment; filename="foto __o.png"')
