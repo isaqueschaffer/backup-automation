@@ -15,7 +15,7 @@ from database import Base, SessionLocal, engine, get_db
 from models import Backup, Customer, Machine, Plano
 from routers import (
     agent, auditoria, auth_router, backups, consultas, conta, contas_admin, customers, dashboards, equipamentos,
-    historico, machines, notificacoes, nvrs, public_dashboard, settings_router, storage_admin, visao_geral,
+    glpi, historico, machines, notificacoes, nvrs, public_dashboard, settings_router, storage_admin, visao_geral,
 )
 from routers.agent_update import admin_router as update_admin_router, agent_router as update_agent_router
 from schemas import StatsResponse
@@ -265,6 +265,9 @@ _MIGRACOES_COLUNAS = [
     # Câmeras e gravações sem backup (02/12/2026)
     ("nvrs", "gravacao_lida_em", "ALTER TABLE nvrs ADD COLUMN gravacao_lida_em TIMESTAMP WITHOUT TIME ZONE;"),
     ("customer_backup_runs", "agendado_para", "ALTER TABLE customer_backup_runs ADD COLUMN agendado_para TIMESTAMP WITHOUT TIME ZONE;"),
+    # Integração com o GLPI: entidade ligada ao Cliente (14/12/2026)
+    ("client_groups", "glpi_entidade_id", "ALTER TABLE client_groups ADD COLUMN glpi_entidade_id INTEGER;"),
+    ("client_groups", "glpi_entidade_nome", "ALTER TABLE client_groups ADD COLUMN glpi_entidade_nome VARCHAR(500);"),
 ]
 
 _colunas_cache: dict = {}
@@ -463,6 +466,7 @@ app.include_router(notificacoes.router)   # Notificações: /api/v1/notificacoes
 app.include_router(auditoria.router)      # Auditoria: /api/v1/auditoria
 app.include_router(consultas.router)      # Consultas consolidadas (IA/MCP): /api/v1/consultas
 app.include_router(historico.router)      # Histórico por máquina: /api/v1/machines/{machine_id}/historico
+app.include_router(glpi.router)           # GLPI (equipe da Trilan): /api/v1/glpi e /api/v1/clients/{id}/chamados
 
 # MCP: IA (Claude, ChatGPT, Gemini) usando o sistema em nome de um administrador. /mcp, OAuth e /api/v1/mcp/tokens
 from mcp_server import oauth as mcp_oauth, servidor as mcp_servidor  # noqa: E402

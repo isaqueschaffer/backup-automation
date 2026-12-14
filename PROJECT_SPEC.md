@@ -274,6 +274,7 @@ No ambiente local (`docker-compose.local.yml`) o layout é outro: Nginx na porta
 | queue_current_index | INTEGER | int | NULL | — (posição atual na fila) |
 | email_to | ARRAY(VARCHAR) | List[str] | NOT NULL | [] (destinatários do e-mail único por rodada) |
 | zip_password | TEXT | str | NULL | — (Fernet; NULL = ZIP do Cliente sem senha) |
+| glpi_entidade_id / glpi_entidade_nome | INTEGER / VARCHAR(500) | int / str | NULL | — (entidade do GLPI ligada ao Cliente e o nome completo dela; NULL = sem vínculo) |
 | created_at | TIMESTAMP WITHOUT TIME ZONE | datetime naive | NOT NULL | utcnow() |
 | conta_id | UUID | uuid.UUID | NULL | — (FK `contas.id` ON DELETE RESTRICT; conta dona do Cliente/Setor) |
 
@@ -770,6 +771,10 @@ Todas as rotas de dados abaixo (máquinas, equipamentos, Clientes/Setores, dashb
 | GET | `/api/v1/clients/{id}/runs/{run_id}/download` | ZIP unificado da rodada (uma pasta por máquina) |
 | POST | `/api/v1/clients/{id}/runs/{run_id}/resend-email` | Reenviar e-mail da rodada (409 se aberta) |
 | GET | `/api/v1/clients/{id}/download-latest` | ZIP unificado do último backup do Cliente |
+| GET | `/api/v1/glpi/status` | Integração com o GLPI configurada? `{configurado, url}` (glpi.py; esta e as três abaixo são só da equipe da plataforma: super admin ou usuário da conta da plataforma, senão 403) |
+| GET | `/api/v1/glpi/entidades?busca=` | Entidades do GLPI `[{id, nome, nome_completo}]` para vincular a um Cliente (503 sem configuração, 502 se o GLPI falhar) |
+| PUT | `/api/v1/clients/{id}/glpi-entidade` | Liga o Cliente a uma entidade do GLPI `{entidade_id}` (null desfaz); grava o id e o nome completo |
+| GET | `/api/v1/clients/{id}/chamados?limite=50&so_abertos=false` | Chamados do GLPI da entidade ligada, do mais novo ao mais antigo (datas em UTC sem fuso; `link` abre o chamado no GLPI); sem vínculo, lista vazia |
 | GET/PUT | `/api/v1/visao-geral/dashboard` | Visão Geral do usuário conectado (layout e versão; 409 em conflito) |
 | POST | `/api/v1/visao-geral/dashboard/restore-default` | Volta a Visão Geral ao padrão |
 | GET/POST | `/api/v1/visao-geral/dashboard/data`, `/preview` | Dados dos widgets (salvos ou em rascunho), no escopo do usuário |
@@ -1015,6 +1020,7 @@ Historico: o merge de 06/10 (`538600f`) levou datas com fuso (ADR-006), compose 
 | `SMTP_EMAIL` | None | E-mail remetente |
 | `SMTP_PASSWORD` | None | Senha do e-mail |
 | `PUBLISH_TOKEN` | `""` (desativado) | Token só para registrar versões do agente (`POST /api/v1/admin/agent-version`), enviado em `X-Publish-Token`; não dá acesso ao painel (REGRA-003) |
+| `GLPI_URL`, `GLPI_CLIENT_ID`, `GLPI_CLIENT_SECRET`, `GLPI_USUARIO`, `GLPI_SENHA` | `""` (desligada) | Integração com o GLPI (API v2, OAuth2 grant `password`): raiz do GLPI, cliente OAuth e o usuário GLPI com que o sistema consulta. Faltando qualquer uma, as rotas do GLPI respondem 503 |
 | `MAX_UPLOAD_MB` | `1024` | Tamanho máximo do ZIP enviado pelo agente (413 acima) |
 | `RUN_DEADLINE_HOURS` | `2` | Prazo da rodada de backup do Cliente, a partir do início (horas) |
 | `RUN_MAX_HOURS` | `6` | Limite absoluto: passado o prazo, a rodada espera até este total as máquinas que ainda estão em backup (agente >= 1.1.8 informa `backup_em_andamento` no ping) |

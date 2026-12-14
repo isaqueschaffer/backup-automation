@@ -143,6 +143,8 @@ def _to_response(customer: Customer, db: Session, commit: bool = True, ctx: Opti
         queue_active=customer.queue_active,
         queue_current_index=customer.queue_current_index,
         has_zip_password=bool(customer.zip_password),
+        glpi_entidade_id=customer.glpi_entidade_id,
+        glpi_entidade_nome=customer.glpi_entidade_nome,
         machines=machines_resp,
     )
 

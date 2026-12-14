@@ -136,6 +136,10 @@ class Customer(Base):
     email_to = Column(ARRAY(String).with_variant(JSON, "sqlite"), default=[], nullable=False)
     # Senha do ZIP do cliente (Fernet-encrypted); None = sem senha
     zip_password = Column(Text, nullable=True)
+    # Entidade do GLPI ligada a este Cliente (services/glpi.py): id na API do GLPI e o nome completo guardado no
+    # vínculo (para mostrar sem consultar o GLPI). None = sem vínculo.
+    glpi_entidade_id = Column(Integer, nullable=True)
+    glpi_entidade_nome = Column(String(500), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     # Conta dona do Cliente/Setor (obrigatória; preenchida no startup para dados antigos)
     conta_id = Column(UUID(as_uuid=True), ForeignKey("contas.id", ondelete="RESTRICT"), nullable=False, index=True)

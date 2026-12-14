@@ -1,0 +1,157 @@
+"""Integração com o GLPI (helpdesk da Trilan): entidades, vínculo Cliente x entidade e histórico de chamados.
+
+O GLPI é da Trilan, então só a equipe da plataforma usa estas rotas: o super admin ou os usuários da conta da
+plataforma. Contas de integradores e clientes finais recebem 403 (não veem chamados da Trilan). O cliente HTTP
+fica em services/glpi.py.
+"""
+import logging
+from datetime import datetime
+from typing import List, Optional
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from auth import Contexto, get_contexto
+from config import settings
+from database import get_db
+from services import glpi
+from services.contas import obter_conta_plataforma_id
+from services.escopo import obter_cliente
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(tags=["GLPI"])
+
+
+class GlpiStatusResponse(BaseModel):
+    configurado: bool
+    url: Optional[str] = None
+
+
+class GlpiEntidadeResponse(BaseModel):
+    id: int
+    nome: str
+    nome_completo: str
+
+
+class GlpiVinculoRequest(BaseModel):
+    # null desfaz o vínculo
+    entidade_id: Optional[int] = Field(None, ge=0)
+
+
+class GlpiVinculoResponse(BaseModel):
+    customer_id: UUID
+    glpi_entidade_id: Optional[int] = None
+    glpi_entidade_nome: Optional[str] = None
+
+
+class GlpiChamadoResponse(BaseModel):
+    id: int
+    titulo: str
+    status_id: Optional[int] = None
+    status: str
+    aberto: bool
+    prioridade: Optional[int] = None
+    categoria: Optional[str] = None
+    entidade: Optional[str] = None
+    aberto_em: Optional[datetime] = None
+    atualizado_em: Optional[datetime] = None
+    solucionado_em: Optional[datetime] = None
+    fechado_em: Optional[datetime] = None
+    tecnicos: List[str] = []
+    grupos: List[str] = []
+    requerentes: List[str] = []
+    link: str
+
+
+class GlpiChamadosResponse(BaseModel):
+    customer_id: UUID
+    glpi_entidade_id: Optional[int] = None
+    glpi_entidade_nome: Optional[str] = None
+    chamados: List[GlpiChamadoResponse] = []
+
+
+def exigir_equipe_plataforma(ctx: Contexto = Depends(get_contexto), db: Session = Depends(get_db)) -> Contexto:
+    """Só o super admin e os usuários da conta da plataforma (a Trilan) usam o GLPI."""
+    if ctx.super_admin:
+        return ctx
+    plataforma = obter_conta_plataforma_id(db)
+    if plataforma is None or ctx.conta_id != plataforma:
+        raise HTTPException(status_code=403, detail="A integração com o GLPI é só da equipe da Trilan.")
+    return ctx
+
+
+def _chamar_glpi(funcao, *args, **kwargs):
+    """Executa uma consulta ao GLPI traduzindo os erros para HTTP (503 sem configuração, 502 se o GLPI falhar)."""
+    try:
+        return funcao(*args, **kwargs)
+    except glpi.GlpiNaoConfigurado:
+        raise HTTPException(status_code=503, detail="A integração com o GLPI não está configurada (variáveis GLPI_* no servidor).")
+    except glpi.GlpiErro as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+@router.get("/api/v1/glpi/status", response_model=GlpiStatusResponse)
+def status_glpi(ctx: Contexto = Depends(exigir_equipe_plataforma)):
+    """Diz se a integração com o GLPI está configurada no servidor."""
+    if not glpi.configurado():
+        return GlpiStatusResponse(configurado=False)
+    return GlpiStatusResponse(configurado=True, url=settings.GLPI_URL.rstrip("/"))
+
+
+@router.get("/api/v1/glpi/entidades", response_model=List[GlpiEntidadeResponse])
+def listar_entidades_glpi(
+    busca: Optional[str] = Query(None, max_length=100, description="Parte do nome da entidade"),
+    ctx: Contexto = Depends(exigir_equipe_plataforma),
+):
+    """Lista as entidades do GLPI (clientes do helpdesk) para vincular a um Cliente; aceita busca por nome."""
+    entidades = _chamar_glpi(glpi.listar_entidades)
+    if busca:
+        termo = busca.strip().lower()
+        entidades = [e for e in entidades if termo in e["nome_completo"].lower()]
+    return entidades
+
+
+@router.put("/api/v1/clients/{customer_id}/glpi-entidade", response_model=GlpiVinculoResponse)
+def vincular_entidade_glpi(
+    customer_id: UUID,
+    body: GlpiVinculoRequest,
+    db: Session = Depends(get_db),
+    ctx: Contexto = Depends(exigir_equipe_plataforma),
+):
+    """Liga o Cliente a uma entidade do GLPI (entidade_id null desfaz o vínculo)."""
+    cliente = obter_cliente(db, ctx, customer_id)
+    if body.entidade_id is None:
+        cliente.glpi_entidade_id = None
+        cliente.glpi_entidade_nome = None
+    else:
+        entidade = _chamar_glpi(glpi.obter_entidade, body.entidade_id)
+        cliente.glpi_entidade_id = entidade["id"]
+        cliente.glpi_entidade_nome = (entidade["nome_completo"] or entidade["nome"])[:500]
+    db.commit()
+    logger.info("GLPI: Cliente %s ligado à entidade %s por %s", cliente.id, cliente.glpi_entidade_id, ctx.feito_por)
+    return GlpiVinculoResponse(customer_id=cliente.id, glpi_entidade_id=cliente.glpi_entidade_id,
+                               glpi_entidade_nome=cliente.glpi_entidade_nome)
+
+
+@router.get("/api/v1/clients/{customer_id}/chamados", response_model=GlpiChamadosResponse)
+def listar_chamados_cliente(
+    customer_id: UUID,
+    limite: int = Query(50, ge=1, le=200),
+    so_abertos: bool = Query(False, description="Só chamados ainda não solucionados"),
+    db: Session = Depends(get_db),
+    ctx: Contexto = Depends(exigir_equipe_plataforma),
+):
+    """Histórico de chamados do GLPI do Cliente (da entidade ligada a ele), do mais novo para o mais antigo."""
+    cliente = obter_cliente(db, ctx, customer_id)
+    resposta = GlpiChamadosResponse(customer_id=cliente.id, glpi_entidade_id=cliente.glpi_entidade_id,
+                                    glpi_entidade_nome=cliente.glpi_entidade_nome)
+    if cliente.glpi_entidade_id is None:
+        return resposta
+    # Fecha a transação antes de esperar o GLPI (até 20 s): não segura conexão do pool parada (24/11/2026)
+    entidade_id = cliente.glpi_entidade_id
+    db.close()
+    resposta.chamados = _chamar_glpi(glpi.listar_chamados, entidade_id, limite=limite, so_abertos=so_abertos)
+    return resposta

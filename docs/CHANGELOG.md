@@ -9,6 +9,20 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-14] — Integração com o GLPI, etapa 1: vínculo Cliente x entidade e histórico de chamados
+
+- **Pedido**: integrar com o GLPI da Trilan (`glpi.orquestre.com`) para mapear os nossos Clientes às entidades de lá, ver o histórico de chamados do Cliente e abrir chamados. Decisões do usuário: vínculo pelo id da entidade (lista buscada do GLPI), abertura de chamado por botão manual, histórico numa aba do Cliente e a integração com o usuário GLPI dele.
+- **Feito (só servidor)**:
+  - `services/glpi.py`: cliente da API v2 (OAuth2 grant `password`; token em memória, renovado sozinho e após 401). Datas convertidas para UTC sem fuso (REGRA-001). Manda `User-Agent` próprio porque o Cloudflare na frente do GLPI barra o `python-requests` com 403.
+  - `routers/glpi.py`: `GET /api/v1/glpi/status`, `GET /api/v1/glpi/entidades`, `PUT /api/v1/clients/{id}/glpi-entidade` e `GET /api/v1/clients/{id}/chamados`. Só a equipe da plataforma (super admin ou usuário da conta da plataforma) usa: os chamados são da Trilan, então integradores e clientes finais recebem 403. A rota dos chamados fecha a sessão do banco antes de esperar o GLPI.
+  - `client_groups.glpi_entidade_id` / `glpi_entidade_nome` (migração inline) e os dois campos no `CustomerResponse`.
+  - Variáveis `GLPI_URL`, `GLPI_CLIENT_ID`, `GLPI_CLIENT_SECRET`, `GLPI_USUARIO`, `GLPI_SENHA` (vazias = desligada, rotas em 503).
+  - Testes: `tests/test_glpi.py` e dois casos em `test_isolamento_contas.py`.
+- **Falta**: tela (aba Chamados no Cliente e escolha da entidade) e o botão de abrir chamado (etapa 2); as variáveis GLPI_* no Backend do Dokploy.
+- **Arquivos**: `server/api/config.py`, `models.py`, `main.py`, `schemas.py`, `routers/customers.py`, `routers/glpi.py`, `services/glpi.py`, `tests/test_glpi.py`, `tests/test_isolamento_contas.py`, `PROJECT_SPEC.md`. Sem breaking change. Ramo `isaque`.
+
+---
+
 ### [2026-12-10] — Helena publica na produção em um comando, sem aprovação
 
 - **Pedido**: o usuário quer que a Helena tenha o máximo de autonomia e não precise da aprovação dele para ir à produção; se houver aprovação, que seja automática.
