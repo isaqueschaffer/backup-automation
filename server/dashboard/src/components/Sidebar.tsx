@@ -87,7 +87,7 @@ export default function Sidebar({ aberta = false, onFechar, onOcultar }: Sidebar
           </div>
           <div className="sidebar-logo-text">
             <span className="sidebar-logo-title">Trilan</span>
-            <span className="sidebar-logo-sub">Backups</span>
+            <span className="sidebar-logo-sub">Integrations</span>
           </div>
         </div>
         <button type="button" className="menu-ocultar" onClick={onOcultar} title="Ocultar o menu" aria-label="Ocultar o menu">

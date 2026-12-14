@@ -21,6 +21,7 @@ nova entrada que cite a antiga.
 - **Medido na produção**: Postgres 18.7 pela etiqueta móvel `postgres:18` (3.3), API conectando como `postgres`, superusuário (11.18), porta 5432 não publicada.
 - **Documento**: `docs/fundacao/dados-pessoais.md` (9.8: inventário, retenção real, responsáveis a confirmar).
 - **Nome**: o produto passa a se chamar **Trilan Integrations** (painel, login, MCP, GLPI, documentos, título da API). Ficam o id técnico `trilan-backups` do servidor MCP, o usuário SSH `trilan_backup` e os nomes de repositório e banco.
+- **Nome no menu lateral** (correção do mesmo dia): o logo do menu ainda dizia "Trilan / Backups"; agora "Trilan / Integrations" (`components/Sidebar.tsx`).
 
 ---
 
