@@ -1113,6 +1113,9 @@ class CustomerResponse(CustomerBase):
     queue_current_index: Optional[int] = None
     # Informa ao frontend se o cliente tem senha no ZIP (sem expor a senha)
     has_zip_password: bool = False
+    # Entidade do GLPI ligada ao Cliente (None = sem vínculo)
+    glpi_entidade_id: Optional[int] = None
+    glpi_entidade_nome: Optional[str] = None
     machines: List[MachineResponse] = []  # ordenadas por queue_order
 
     model_config = {"from_attributes": True}

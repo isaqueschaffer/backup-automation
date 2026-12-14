@@ -37,6 +37,8 @@ import HikCentralModal from "./components/HikCentralModal";
 import PabxModal from "./components/PabxModal";
 import HistoricoAba from "./historico/HistoricoAba";
 import { usePodeTestar, useSomenteLeitura } from "../../../contexts/AuthContext";
+import AbrirChamadoModal from "../../../components/glpi/AbrirChamadoModal";
+import { useGlpiAtivo } from "../../../components/glpi/useGlpiAtivo";
 
 // Teto do "Ver mais" dos Eventos do Agente (mesmo limite do GET /machines/{id}/logs)
 const LIMITE_MAX_LOGS = 1000;
@@ -44,6 +46,8 @@ const LIMITE_MAX_LOGS = 1000;
 export default function MachineDetail() {
   const somenteLeitura = useSomenteLeitura();
   const podeTestar = usePodeTestar();
+  const glpiAtivo = useGlpiAtivo();
+  const [abrirChamado, setAbrirChamado] = useState(false);
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   // Aba na URL (?aba=historico): dá para recarregar a página ou mandar o link direto para o histórico
@@ -466,6 +470,7 @@ export default function MachineDetail() {
         machine={machine} isAgentOnline={isAgentOnline} nextPingStr={nextPingStr}
         onBack={() => navigate(machine.customer_id ? `/clientes/${machine.customer_id}` : "/maquinas")} onEdit={openEditMachine} onRotateKey={handleRotateKey}
         onTriggerBackup={handleTriggerBackup} onRestartAgent={handleRestartAgent}
+        onAbrirChamado={glpiAtivo && machine.customer_id ? () => setAbrirChamado(true) : undefined}
       />
 
       <div className="segmentado" role="tablist" aria-label="Visão da máquina" style={{ marginBottom: 16 }}>
@@ -618,6 +623,11 @@ export default function MachineDetail() {
           emailCustomerName={machine.email_from_customer ? (machine.customer_name || "vinculado") : null}
           saving={saving} onSave={handleEditSave} onClose={() => setShowEditModal(false)}
         />
+      )}
+
+      {/* ── Modal: abrir chamado no GLPI (máquina de um Cliente) ── */}
+      {abrirChamado && machine.customer_id && (
+        <AbrirChamadoModal customerId={machine.customer_id} machineId={machine.id} onClose={() => setAbrirChamado(false)} />
       )}
 
       {/* ── Modal: nova chave do agente ── */}

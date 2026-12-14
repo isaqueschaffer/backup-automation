@@ -15,6 +15,61 @@ nova entrada que cite a antiga.
 - **Dados**: nenhuma câmera avulsa (tipo `CAMERA`) foi apagada. Elas continuam no banco, no "Sincronizar da Máquina" e no apoio do Digifort sem galeria, mas não aparecem mais na tela.
 - **Arquivos**: `server/dashboard/src/pages/Machines/MachineDetail/{index.tsx, hooks/useCameraImport.ts, components/NVRCamerasGalleryModal.tsx}`; removidos `components/CamerasSection.tsx`, `components/ImportCamerasModal.tsx` e `hooks/useRtspTest.ts`.
 
+---
+
+### [2026-12-14] — Integração com o GLPI: conteúdo do chamado (descrição, mensagens e anexos)
+
+- **Pedido**: ver no painel o conteúdo dos chamados e as mensagens.
+- **Painel**: clicar num chamado da seção "Chamados do GLPI" abre um modal com:
+  - status, tipo, urgência, categoria, datas, requerente, técnicos e observadores;
+  - a descrição;
+  - o andamento do mais antigo ao mais novo: acompanhamentos, tarefas, solução (com o estado da aprovação), validações e anexos, cada item com autor, data e a marca "privado";
+  - anexos com botão de download.
+  O número do chamado continua abrindo direto no GLPI.
+- **Servidor**: `GET /api/v1/clients/{id}/chamados/{chamado_id}` e `.../anexos/{documento_id}`.
+  - Só abre chamado da entidade ligada ao Cliente (outro = 404), e o anexo precisa estar na linha do tempo daquele chamado.
+  - O HTML do GLPI vira texto simples no servidor (`html_para_texto`, sem `<script>`/`<style>`): o painel nunca renderiza HTML de fora.
+  - Anexo sai sempre como download (`octet-stream` + `nosniff`), até 50 MB.
+  - Nome do autor: pela equipe do chamado ou pelo cadastro do usuário no GLPI (guardado em memória).
+- **Arquivos**: `server/api/services/glpi.py`, `routers/glpi.py`, `tests/test_glpi.py`; painel `src/api/glpi.ts`, `src/components/glpi/ChamadoDetalheModal.tsx`, `pages/Customers/CustomerDetail/components/ChamadosGlpi.tsx`; `PROJECT_SPEC.md`.
+
+---
+
+### [2026-12-14] — Integração com o GLPI, etapa 2: tela de chamados e abertura de chamado
+
+- **Painel**: seção **Chamados do GLPI** na tela do Cliente, aberta por padrão. Ela mostra:
+  - a entidade ligada, com os botões "Vincular entidade"/"Trocar" (lista do GLPI com busca) e "Abrir chamado";
+  - o histórico em tabela: número com link para o GLPI, título, status em selo, data, técnicos e categoria;
+  - o filtro "Só os não solucionados" e o botão de atualizar.
+  Na tela da Máquina, "Mais ações" ganhou **Abrir chamado no GLPI** (só se a máquina tem Cliente). O modal vem preenchido com os problemas que o painel vê agora (os mesmos da consulta `visao_geral_cliente`) e tem tipo, urgência e categoria. Tudo some para quem não é da equipe da plataforma ou com a integração desligada (`GET /glpi/status`).
+- **Servidor**: `GET /api/v1/glpi/categorias`, `GET /api/v1/clients/{id}/chamados/sugestao` e `POST /api/v1/clients/{id}/chamados`. O chamado vai para a entidade pelo cabeçalho `GLPI-Entity` (o campo `entity` do GLPI é só leitura; conferido que o cabeçalho restringe à entidade) e leva no fim "Aberto pelo painel Trilan Backups por <e-mail>". Aberto de uma máquina, fica na Auditoria dela. Status "Aprovação" (10) passou a contar como aberto. O perfil Técnico II não lê a lista de categorias do GLPI (403): o servidor usa então as categorias dos últimos chamados.
+- **Não testado contra o GLPI real**: a criação do chamado (evitei abrir chamado de teste num cliente). Os testes cobrem o pedido enviado.
+- **Arquivos**: `server/api/services/glpi.py`, `services/consultas.py` (`problemas_das_maquinas`), `routers/glpi.py`, `tests/test_glpi.py`, `tests/test_isolamento_contas.py`; painel `src/api/glpi.ts`, `src/api/types.ts`, `src/components/glpi/` (`useGlpiAtivo`, `VincularEntidadeModal`, `AbrirChamadoModal`), `pages/Customers/CustomerDetail/components/ChamadosGlpi.tsx` e `index.tsx`, `pages/Machines/MachineDetail/index.tsx` e `components/MachineHeader.tsx`; `PROJECT_SPEC.md`.
+
+---
+
+### [2026-12-14] — Merge da `producao` no `isaque` (publicações da Helena até 1.1.99)
+
+- **O que entrou**: os 16 commits que a Helena publicou pela `producao` (agente 1.1.94 a 1.1.99: backup completo sob demanda e guardado no servidor, saúde dos equipamentos no e-mail, build do Windows 7, troca de e-mail do usuário, câmeras Tecvoz e ajustes do painel).
+- **Auditoria**: compose e nginx sem mudança; nenhuma data com fuso gravada no banco (os `datetime.now()` novos estão só em teste do agente, para nome de arquivo); nenhum segredo nas linhas novas (só senhas fictícias de teste); rotas novas com `obter_maquina`/`get_contexto`. O download do backup guardado busca o equipamento só pelo id, mas exige o link assinado de 15 min gerado numa rota com escopo de conta. Nada bloqueado.
+- **Conflitos**: só de texto, mantidos os dois lados (`main.py` imports e migrações, `models.py` colunas do `Customer`, este changelog).
+
+---
+
+### [2026-12-14] — Integração com o GLPI, etapa 1: vínculo Cliente x entidade e histórico de chamados
+
+- **Pedido**: integrar com o GLPI da Trilan (`glpi.orquestre.com`) para mapear os nossos Clientes às entidades de lá, ver o histórico de chamados do Cliente e abrir chamados. Decisões do usuário: vínculo pelo id da entidade (lista buscada do GLPI), abertura de chamado por botão manual, histórico numa aba do Cliente e a integração com o usuário GLPI dele.
+- **Feito (só servidor)**:
+  - `services/glpi.py`: cliente da API v2 (OAuth2 grant `password`; token em memória, renovado sozinho e após 401). Datas convertidas para UTC sem fuso (REGRA-001). Manda `User-Agent` próprio porque o Cloudflare na frente do GLPI barra o `python-requests` com 403.
+  - `routers/glpi.py`: `GET /api/v1/glpi/status`, `GET /api/v1/glpi/entidades`, `PUT /api/v1/clients/{id}/glpi-entidade` e `GET /api/v1/clients/{id}/chamados`. Só a equipe da plataforma (super admin ou usuário da conta da plataforma) usa: os chamados são da Trilan, então integradores e clientes finais recebem 403. A rota dos chamados fecha a sessão do banco antes de esperar o GLPI.
+  - `client_groups.glpi_entidade_id` / `glpi_entidade_nome` (migração inline) e os dois campos no `CustomerResponse`.
+  - Variáveis `GLPI_URL`, `GLPI_CLIENT_ID`, `GLPI_CLIENT_SECRET`, `GLPI_USUARIO`, `GLPI_SENHA` (vazias = desligada, rotas em 503).
+  - Testes: `tests/test_glpi.py` e dois casos em `test_isolamento_contas.py`.
+- **Falta**: tela (aba Chamados no Cliente e escolha da entidade) e o botão de abrir chamado (etapa 2); as variáveis GLPI_* no Backend do Dokploy.
+- **Arquivos**: `server/api/config.py`, `models.py`, `main.py`, `schemas.py`, `routers/customers.py`, `routers/glpi.py`, `services/glpi.py`, `tests/test_glpi.py`, `tests/test_isolamento_contas.py`, `PROJECT_SPEC.md`. Sem breaking change. Ramo `isaque`.
+
+---
+
 ### [2026-12-14] — Agente 1.1.99: câmeras Tecvoz, opção no painel e caminho RTSP pelo modelo
 
 - **Painel**: opção **Tecvoz** em "Modelo" (edição da câmera na galeria e câmera avulsa). A importação de planilha mantém o modelo Tecvoz como veio (ex.: `THK-ICB13`).

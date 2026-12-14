@@ -139,6 +139,10 @@ class Customer(Base):
     zip_password = Column(Text, nullable=True)
     # Backup completo só quando pedido para todos os equipamentos das máquinas do Cliente (11/12/2026)
     backup_sob_demanda = Column(Boolean, default=False, server_default="false", nullable=False)
+    # Entidade do GLPI ligada a este Cliente (services/glpi.py): id na API do GLPI e o nome completo guardado no
+    # vínculo (para mostrar sem consultar o GLPI). None = sem vínculo.
+    glpi_entidade_id = Column(Integer, nullable=True)
+    glpi_entidade_nome = Column(String(500), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     # Conta dona do Cliente/Setor (obrigatória; preenchida no startup para dados antigos)
     conta_id = Column(UUID(as_uuid=True), ForeignKey("contas.id", ondelete="RESTRICT"), nullable=False, index=True)

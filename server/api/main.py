@@ -15,7 +15,8 @@ from database import Base, SessionLocal, engine, get_db
 from models import Backup, Customer, Machine, Plano
 from routers import (
     agent, auditoria, auth_router, backup_guardado, backups, consultas, conta, contas_admin, customers, dashboards,
-    equipamentos, historico, machines, notificacoes, nvrs, public_dashboard, settings_router, storage_admin, visao_geral,
+    equipamentos, glpi, historico, machines, notificacoes, nvrs, public_dashboard, settings_router, storage_admin,
+    visao_geral,
 )
 from routers.agent_update import admin_router as update_admin_router, agent_router as update_agent_router
 from schemas import StatsResponse
@@ -277,6 +278,9 @@ _MIGRACOES_COLUNAS = [
     ("clients", "email_incluir_saude", "ALTER TABLE clients ADD COLUMN email_incluir_saude BOOLEAN NOT NULL DEFAULT FALSE;"),
     # Backup completo só quando pedido por Cliente (11/12/2026)
     ("client_groups", "backup_sob_demanda", "ALTER TABLE client_groups ADD COLUMN backup_sob_demanda BOOLEAN NOT NULL DEFAULT FALSE;"),
+    # Integração com o GLPI: entidade ligada ao Cliente (14/12/2026)
+    ("client_groups", "glpi_entidade_id", "ALTER TABLE client_groups ADD COLUMN glpi_entidade_id INTEGER;"),
+    ("client_groups", "glpi_entidade_nome", "ALTER TABLE client_groups ADD COLUMN glpi_entidade_nome VARCHAR(500);"),
 ]
 
 _colunas_cache: dict = {}
@@ -477,6 +481,7 @@ app.include_router(notificacoes.router)   # Notificações: /api/v1/notificacoes
 app.include_router(auditoria.router)      # Auditoria: /api/v1/auditoria
 app.include_router(consultas.router)      # Consultas consolidadas (IA/MCP): /api/v1/consultas
 app.include_router(historico.router)      # Histórico por máquina: /api/v1/machines/{machine_id}/historico
+app.include_router(glpi.router)           # GLPI (equipe da Trilan): /api/v1/glpi e /api/v1/clients/{id}/chamados
 
 # MCP: IA (Claude, ChatGPT, Gemini) usando o sistema em nome de um administrador. /mcp, OAuth e /api/v1/mcp/tokens
 from mcp_server import oauth as mcp_oauth, servidor as mcp_servidor  # noqa: E402

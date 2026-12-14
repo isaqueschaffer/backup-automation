@@ -50,6 +50,14 @@ class Settings(BaseSettings):
     # Espera após o último relatório antes de fechar (tempo para o ZIP chegar)
     RUN_UPLOAD_GRACE_SECONDS: int = 90
 
+    # GLPI (helpdesk da Trilan, API v2 com OAuth2). Vazio = integração desligada (as rotas respondem 503).
+    # GLPI_URL é a raiz do GLPI (ex.: https://glpi.orquestre.com). O login é do usuário GLPI_USUARIO (grant "password").
+    GLPI_URL: str = ""
+    GLPI_CLIENT_ID: str = ""
+    GLPI_CLIENT_SECRET: str = ""
+    GLPI_USUARIO: str = ""
+    GLPI_SENHA: str = ""
+
     # SMTP
     SMTP_SERVER: Optional[str] = None
     SMTP_PORT: int = 587
