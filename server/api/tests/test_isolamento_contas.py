@@ -311,6 +311,8 @@ def test_isolamento_contas():
         assert r.status_code == 403, f"Esperado 403 nos chamados do GLPI para conta comum, obteve {r.status_code}"
         r = client.put(f"/api/v1/clients/{cB_id}/glpi-entidade", headers=headers_A, json={"entidade_id": 1})
         assert r.status_code == 403, f"Esperado 403 ao vincular entidade do GLPI por conta comum, obteve {r.status_code}"
+        r = client.post(f"/api/v1/clients/{cA_id}/chamados", headers=headers_A, json={"titulo": "Teste", "descricao": "x"})
+        assert r.status_code == 403, f"Esperado 403 ao abrir chamado no GLPI por conta comum, obteve {r.status_code}"
 
         # 4. leituraA GET /api/v1/clients -> 200; POST /api/v1/clients -> 403
         r = client.get("/api/v1/clients", headers=headers_leituraA)

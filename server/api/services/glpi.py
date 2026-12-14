@@ -4,6 +4,7 @@ Login OAuth2 com o grant "password" (cliente OAuth + usuário GLPI_USUARIO), con
 `config.py`. O token (1 h) fica em memória e é renovado sozinho; uma resposta 401 força um token novo e repete o
 pedido uma vez. Datas do GLPI chegam com fuso (-03:00) e saem daqui em UTC sem fuso (REGRA-001).
 """
+import html
 import logging
 import threading
 import time
@@ -23,8 +24,10 @@ _LIMITE_ENTIDADES = 1000
 # O GLPI fica atrás do Cloudflare, que barra o User-Agent padrão do requests ("python-requests") com 403
 USER_AGENT = "TrilanBackups/1.0"
 
-# Status do chamado no GLPI (Ticket::INCOMING..CLOSED); 1 a 4 = aberto, 5 = solucionado, 6 = fechado
-STATUS_ABERTOS = (1, 2, 3, 4)
+# Status do chamado no GLPI: 1 novo, 10 aprovação, 2/3 em atendimento, 4 pendente (abertos); 5 solucionado, 6 fechado
+STATUS_ABERTOS = (1, 10, 2, 3, 4)
+# Tipo do chamado no GLPI
+TIPOS_CHAMADO = {"INCIDENTE": 1, "REQUISICAO": 2}
 
 
 class GlpiNaoConfigurado(Exception):
@@ -87,28 +90,40 @@ def _token_atual(renovar: bool = False) -> str:
         return _token["valor"]
 
 
-def _get(caminho: str, params: Optional[dict] = None) -> Any:
-    """GET na API v2 (caminho a partir de /api.php/v2). Repete uma vez com token novo se vier 401."""
+def _pedir(metodo: str, caminho: str, params: Optional[dict] = None, corpo: Optional[dict] = None,
+           entidade_id: Optional[int] = None) -> Any:
+    """Pedido à API v2 (caminho a partir de /api.php/v2). Repete uma vez com token novo se vier 401 (o GLPI recusa
+    o 401 antes de processar, então repetir um POST não duplica nada). `entidade_id` vai no cabeçalho GLPI-Entity:
+    é ele que define a entidade de um chamado novo (o campo `entity` do corpo é só leitura)."""
     if not configurado():
         raise GlpiNaoConfigurado()
     url = f"{_base()}/api.php/v2{caminho}"
     for tentativa in range(2):
         token = _token_atual(renovar=tentativa > 0)
+        cabecalhos = {"Authorization": f"Bearer {token}", "Accept": "application/json", "User-Agent": USER_AGENT}
+        if entidade_id is not None:
+            cabecalhos["GLPI-Entity"] = str(int(entidade_id))
+            cabecalhos["GLPI-Entity-Recursive"] = "false"
         try:
-            r = requests.get(url, params=params, headers={"Authorization": f"Bearer {token}",
-                                                          "Accept": "application/json", "User-Agent": USER_AGENT}, timeout=TIMEOUT_S)
+            r = requests.request(metodo, url, params=params, json=corpo, headers=cabecalhos, timeout=TIMEOUT_S)
         except requests.RequestException as e:
-            logger.warning("GLPI: falha em GET %s: %s", caminho, type(e).__name__)
+            logger.warning("GLPI: falha em %s %s: %s", metodo, caminho, type(e).__name__)
             raise GlpiErro("Não foi possível falar com o GLPI. Tente de novo em instantes.") from e
         if r.status_code == 401 and tentativa == 0:
             continue
-        if r.status_code in (200, 206):  # 206 = página de uma lista maior
+        if r.status_code in (200, 201, 206):  # 206 = página de uma lista maior
             return r.json()
         if r.status_code == 404:
             raise GlpiErro("Registro não encontrado no GLPI (ou o usuário da integração não tem acesso a ele).")
-        logger.warning("GLPI: GET %s respondeu HTTP %s", caminho, r.status_code)
+        if r.status_code == 403:
+            raise GlpiErro("O usuário da integração não tem permissão no GLPI para isso.")
+        logger.warning("GLPI: %s %s respondeu HTTP %s", metodo, caminho, r.status_code)
         raise GlpiErro(f"O GLPI respondeu com erro (HTTP {r.status_code}).")
     raise GlpiErro("O GLPI recusou o login da integração. Confira o usuário e a senha nas variáveis GLPI_*.")
+
+
+def _get(caminho: str, params: Optional[dict] = None) -> Any:
+    return _pedir("GET", caminho, params=params)
 
 
 def _data(texto: Any) -> Optional[datetime]:
@@ -176,3 +191,56 @@ def listar_chamados(entidade_id: int, limite: int = 50, so_abertos: bool = False
     itens = _get("/Assistance/Ticket", {"filter": filtro, "sort": "date_creation:desc", "limit": int(limite)})
     return [_resumo_chamado(t) for t in itens if isinstance(t, dict) and "id" in t]
 
+
+def listar_categorias() -> list:
+    """Categorias de chamado. Sem permissão para ler a lista do GLPI (perfil técnico), usa as que aparecem nos
+    últimos chamados."""
+    try:
+        itens = _get("/Dropdowns/ITILCategory", {"limit": 500})
+        cats = {c["id"]: c.get("completename") or c.get("name") or "" for c in itens if isinstance(c, dict) and "id" in c}
+    except GlpiErro:
+        itens = _get("/Assistance/Ticket", {"sort": "date_creation:desc", "limit": 200})
+        cats = {}
+        for t in itens:
+            c = t.get("category") if isinstance(t, dict) else None
+            if isinstance(c, dict) and c.get("id"):
+                cats[c["id"]] = c.get("name") or ""
+    return sorted(({"id": i, "nome": n} for i, n in cats.items() if n), key=lambda c: c["nome"].lower())
+
+
+def _html(texto: str) -> str:
+    """Texto simples para o HTML do conteúdo do chamado (escapado; uma linha vira um parágrafo)."""
+    linhas = [html.escape(l) for l in (texto or "").splitlines()]
+    return "".join(f"<p>{l}</p>" if l.strip() else "<p>&nbsp;</p>" for l in linhas) or "<p></p>"
+
+
+def criar_chamado(entidade_id: int, titulo: str, descricao: str, tipo: str = "INCIDENTE", urgencia: int = 3,
+                  categoria_id: Optional[int] = None) -> dict:
+    """Abre um chamado na entidade (requerente = usuário da integração). Devolve {id, link}."""
+    corpo: dict = {
+        "name": titulo.strip(),
+        "content": _html(descricao),
+        "type": TIPOS_CHAMADO.get(tipo, 1),
+        "urgency": int(urgencia),
+    }
+    if categoria_id:
+        corpo["category"] = {"id": int(categoria_id)}
+    r = _pedir("POST", "/Assistance/Ticket", corpo=corpo, entidade_id=entidade_id)
+    chamado_id = int(r["id"])
+    return {"id": chamado_id, "link": link_chamado(chamado_id)}
+
+
+def sugerir_chamado(cliente: str, problemas: list, maquina: Optional[str] = None) -> dict:
+    """Título e descrição sugeridos para o chamado, a partir dos problemas que o painel enxerga agora
+    (formato de services/consultas.problemas_das_maquinas). Quem abre revisa antes de enviar."""
+    alvo = f"{cliente} - {maquina}" if maquina else cliente
+    if not problemas:
+        return {"titulo": alvo, "descricao": ""}
+    titulo = f"{alvo}: {problemas[0]['problema']}"
+    if len(problemas) > 1:
+        titulo += f" (+{len(problemas) - 1})"
+    linhas = ["Problemas vistos no painel Trilan Backups:"]
+    for p in problemas:
+        onde = " > ".join(x for x in (p.get("maquina"), p.get("equipamento")) if x)
+        linhas.append(f"- {onde}: {p['problema']}" if onde else f"- {p['problema']}")
+    return {"titulo": titulo[:250], "descricao": "\n".join(linhas)}

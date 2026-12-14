@@ -42,17 +42,17 @@ CHAMADO = {
 
 def test_sem_configuracao_nao_chama_o_glpi(monkeypatch):
     monkeypatch.setattr(settings, "GLPI_URL", "")
-    with patch.object(glpi.requests, "get") as get, pytest.raises(glpi.GlpiNaoConfigurado):
+    with patch.object(glpi.requests, "request") as get, pytest.raises(glpi.GlpiNaoConfigurado):
         glpi.listar_entidades()
     get.assert_not_called()
 
 
 def test_resumo_do_chamado_em_utc_sem_fuso(glpi_configurado):
     with patch.object(glpi.requests, "post", return_value=_resposta(200, {"access_token": "t", "expires_in": 3600})), \
-         patch.object(glpi.requests, "get", return_value=_resposta(206, [CHAMADO])) as get:
+         patch.object(glpi.requests, "request", return_value=_resposta(206, [CHAMADO])) as get:
         chamados = glpi.listar_chamados(16, limite=10, so_abertos=True)
     params = get.call_args.kwargs["params"]
-    assert params["filter"] == "entity.id==16;status.id=in=(1,2,3,4)"
+    assert params["filter"] == "entity.id==16;status.id=in=(1,10,2,3,4)"
     assert params["sort"] == "date_creation:desc" and params["limit"] == 10
     c = chamados[0]
     assert c["aberto_em"] == datetime(2026, 6, 12, 18, 2, 41) and c["aberto_em"].tzinfo is None  # REGRA-001
@@ -66,7 +66,7 @@ def test_token_reaproveitado_e_renovado_apos_401(glpi_configurado):
     post = MagicMock(side_effect=lambda *a, **k: _resposta(200, next(tokens)))
     respostas = iter([_resposta(200, []), _resposta(401), _resposta(200, [])])
     get = MagicMock(side_effect=lambda *a, **k: next(respostas))
-    with patch.object(glpi.requests, "post", post), patch.object(glpi.requests, "get", get):
+    with patch.object(glpi.requests, "post", post), patch.object(glpi.requests, "request", get):
         glpi.listar_entidades()
         glpi.listar_entidades()
     assert post.call_count == 2  # o segundo token só veio por causa do 401
@@ -126,3 +126,67 @@ def test_cliente_sem_vinculo_nao_consulta_o_glpi():
         r = rotas.listar_chamados_cliente(cliente.id, limite=50, so_abertos=False, db=MagicMock(), ctx=_ctx(True))
     assert r.chamados == []
     listar.assert_not_called()
+
+
+def test_criar_chamado_vai_na_entidade_pelo_cabecalho(glpi_configurado):
+    with patch.object(glpi.requests, "post", return_value=_resposta(200, {"access_token": "t", "expires_in": 3600})), \
+         patch.object(glpi.requests, "request", return_value=_resposta(201, {"id": 99, "href": "/x"})) as req:
+        novo = glpi.criar_chamado(16, " Câmera parada ", "linha 1\n<b>linha 2</b>", tipo="REQUISICAO", urgencia=4,
+                                  categoria_id=6)
+    assert novo == {"id": 99, "link": "https://glpi.exemplo/front/ticket.form.php?id=99"}
+    metodo, url = req.call_args.args
+    kw = req.call_args.kwargs
+    assert metodo == "POST" and url.endswith("/api.php/v2/Assistance/Ticket")
+    assert kw["headers"]["GLPI-Entity"] == "16"
+    assert kw["json"] == {"name": "Câmera parada", "content": "<p>linha 1</p><p>&lt;b&gt;linha 2&lt;/b&gt;</p>",
+                          "type": 2, "urgency": 4, "category": {"id": 6}}
+
+
+def test_categorias_sem_permissao_usam_as_dos_chamados(glpi_configurado):
+    respostas = iter([_resposta(403), _resposta(206, [CHAMADO, {**CHAMADO, "category": None}])])
+    with patch.object(glpi.requests, "post", return_value=_resposta(200, {"access_token": "t", "expires_in": 3600})), \
+         patch.object(glpi.requests, "request", side_effect=lambda *a, **k: next(respostas)):
+        assert glpi.listar_categorias() == [{"id": 4, "nome": "Implantação"}]
+
+
+def test_sugestao_lista_os_problemas():
+    probs = [{"maquina": "SRV", "problema": "agente offline"},
+             {"maquina": "SRV", "equipamento": "NVR 1", "problema": "3 câmeras offline"}]
+    s = glpi.sugerir_chamado("Navarro", probs, "SRV")
+    assert s["titulo"] == "Navarro - SRV: agente offline (+1)"
+    assert s["descricao"].splitlines()[1:] == ["- SRV: agente offline", "- SRV > NVR 1: 3 câmeras offline"]
+    assert glpi.sugerir_chamado("Navarro", []) == {"titulo": "Navarro", "descricao": ""}
+
+
+def _novo(**kw):
+    return rotas.GlpiNovoChamadoRequest(titulo="Câmera parada", descricao="x", **kw)
+
+
+def test_abrir_chamado_exige_entidade_e_maquina_do_cliente():
+    cliente = SimpleNamespace(id=uuid4(), name="Navarro", glpi_entidade_id=None)
+    with patch.object(rotas, "obter_cliente", return_value=cliente), \
+         patch.object(rotas.glpi, "criar_chamado") as criar:
+        with pytest.raises(HTTPException) as e:
+            rotas.abrir_chamado_cliente(cliente.id, _novo(), db=MagicMock(), ctx=_ctx(True))
+        assert e.value.status_code == 409
+        cliente.glpi_entidade_id = 16
+        outra = SimpleNamespace(id=uuid4(), customer_id=uuid4())
+        with patch.object(rotas, "obter_maquina", return_value=outra), pytest.raises(HTTPException) as e:
+            rotas.abrir_chamado_cliente(cliente.id, _novo(machine_id=outra.id), db=MagicMock(), ctx=_ctx(True))
+        assert e.value.status_code == 400
+    criar.assert_not_called()
+
+
+def test_abrir_chamado_da_maquina_vai_para_a_auditoria():
+    cliente = SimpleNamespace(id=uuid4(), name="Navarro", glpi_entidade_id=16)
+    maquina = SimpleNamespace(id=uuid4(), customer_id=cliente.id)
+    db = MagicMock()
+    with patch.object(rotas, "obter_cliente", return_value=cliente), \
+         patch.object(rotas, "obter_maquina", return_value=maquina), \
+         patch.object(rotas, "registrar_alteracao") as auditoria, \
+         patch.object(rotas.glpi, "criar_chamado", return_value={"id": 99, "link": "l"}) as criar:
+        r = rotas.abrir_chamado_cliente(cliente.id, _novo(machine_id=maquina.id), db=db, ctx=_ctx(True))
+    assert r == {"id": 99, "link": "l"}
+    assert criar.call_args.args[0] == 16 and "Aberto pelo painel Trilan Backups por teste" in criar.call_args.args[2]
+    assert auditoria.call_args.args[1] == maquina.id and "#99" in auditoria.call_args.args[3]
+    db.commit.assert_called_once()

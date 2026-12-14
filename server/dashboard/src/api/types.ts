@@ -680,6 +680,9 @@ export interface Customer {
   queue_current_index?: number | null;
   // true quando o cliente tem senha configurada no ZIP do cliente
   has_zip_password: boolean;
+  // Entidade do GLPI ligada ao Cliente (null = sem vínculo)
+  glpi_entidade_id?: number | null;
+  glpi_entidade_nome?: string | null;
   machines: Machine[]; // ordenadas por queue_order
 }
 

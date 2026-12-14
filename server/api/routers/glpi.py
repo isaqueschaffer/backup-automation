@@ -6,7 +6,7 @@ fica em services/glpi.py.
 """
 import logging
 from datetime import datetime
-from typing import List, Optional
+from typing import List, Literal, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -18,7 +18,9 @@ from config import settings
 from database import get_db
 from services import glpi
 from services.contas import obter_conta_plataforma_id
-from services.escopo import obter_cliente
+from services.agent_logs import registrar_alteracao
+from services.consultas import problemas_das_maquinas
+from services.escopo import obter_cliente, obter_maquina
 
 logger = logging.getLogger(__name__)
 
@@ -155,3 +157,88 @@ def listar_chamados_cliente(
     db.close()
     resposta.chamados = _chamar_glpi(glpi.listar_chamados, entidade_id, limite=limite, so_abertos=so_abertos)
     return resposta
+
+
+# ── Abertura de chamado (etapa 2) ─────────────────────────────────────────────────────────────
+
+class GlpiCategoriaResponse(BaseModel):
+    id: int
+    nome: str
+
+
+class GlpiSugestaoResponse(BaseModel):
+    glpi_entidade_id: Optional[int] = None
+    glpi_entidade_nome: Optional[str] = None
+    titulo: str
+    descricao: str
+
+
+class GlpiNovoChamadoRequest(BaseModel):
+    titulo: str = Field(..., min_length=3, max_length=250)
+    descricao: str = Field(..., min_length=1, max_length=20000)
+    tipo: Literal["INCIDENTE", "REQUISICAO"] = "INCIDENTE"
+    urgencia: int = Field(3, ge=1, le=5)
+    categoria_id: Optional[int] = Field(None, ge=1)
+    # Máquina de onde o chamado foi aberto (precisa ser do Cliente); o chamado fica na Auditoria dela
+    machine_id: Optional[UUID] = None
+
+
+class GlpiNovoChamadoResponse(BaseModel):
+    id: int
+    link: str
+
+
+def _maquina_do_cliente(db: Session, ctx: Contexto, cliente, machine_id: Optional[UUID]):
+    if machine_id is None:
+        return None
+    maquina = obter_maquina(db, ctx, machine_id)
+    if maquina.customer_id != cliente.id:
+        raise HTTPException(status_code=400, detail="Essa máquina não pertence a este cliente.")
+    return maquina
+
+
+@router.get("/api/v1/glpi/categorias", response_model=List[GlpiCategoriaResponse])
+def listar_categorias_glpi(ctx: Contexto = Depends(exigir_equipe_plataforma)):
+    """Lista as categorias de chamado do GLPI para escolher ao abrir um chamado."""
+    return _chamar_glpi(glpi.listar_categorias)
+
+
+@router.get("/api/v1/clients/{customer_id}/chamados/sugestao", response_model=GlpiSugestaoResponse)
+def sugerir_chamado_cliente(
+    customer_id: UUID,
+    machine_id: Optional[UUID] = Query(None, description="Sugere só com os problemas desta máquina do Cliente"),
+    db: Session = Depends(get_db),
+    ctx: Contexto = Depends(exigir_equipe_plataforma),
+):
+    """Título e descrição sugeridos para um chamado do Cliente (ou de uma máquina dele), com os problemas atuais."""
+    cliente = obter_cliente(db, ctx, customer_id)
+    maquina = _maquina_do_cliente(db, ctx, cliente, machine_id)
+    _, problemas = problemas_das_maquinas(db, ctx, cliente.id, maquina.id if maquina else None)
+    texto = glpi.sugerir_chamado(cliente.name, problemas, maquina.name if maquina else None)
+    return GlpiSugestaoResponse(glpi_entidade_id=cliente.glpi_entidade_id,
+                                glpi_entidade_nome=cliente.glpi_entidade_nome, **texto)
+
+
+@router.post("/api/v1/clients/{customer_id}/chamados", response_model=GlpiNovoChamadoResponse, status_code=201)
+def abrir_chamado_cliente(
+    customer_id: UUID,
+    body: GlpiNovoChamadoRequest,
+    db: Session = Depends(get_db),
+    ctx: Contexto = Depends(exigir_equipe_plataforma),
+):
+    """Abre um chamado no GLPI, na entidade ligada ao Cliente (409 se o Cliente não tiver entidade)."""
+    cliente = obter_cliente(db, ctx, customer_id)
+    if cliente.glpi_entidade_id is None:
+        raise HTTPException(status_code=409, detail="Ligue este cliente a uma entidade do GLPI antes de abrir chamado.")
+    maquina = _maquina_do_cliente(db, ctx, cliente, body.machine_id)
+    entidade_id, nome_cliente = cliente.glpi_entidade_id, cliente.name
+    maquina_id = maquina.id if maquina else None
+    descricao = f"{body.descricao.strip()}\n\nAberto pelo painel Trilan Backups por {ctx.feito_por}."
+    db.close()  # não segura conexão do pool enquanto espera o GLPI
+    novo = _chamar_glpi(glpi.criar_chamado, entidade_id, body.titulo, descricao, tipo=body.tipo,
+                        urgencia=body.urgencia, categoria_id=body.categoria_id)
+    logger.info("GLPI: chamado %s aberto para o Cliente %s por %s", novo["id"], nome_cliente, ctx.feito_por)
+    if maquina_id is not None:
+        registrar_alteracao(db, maquina_id, ctx.feito_por, f"abriu o chamado #{novo['id']} no GLPI: {body.titulo.strip()}")
+        db.commit()
+    return novo

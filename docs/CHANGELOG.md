@@ -9,6 +9,19 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-14] — Integração com o GLPI, etapa 2: tela de chamados e abertura de chamado
+
+- **Painel**: seção **Chamados do GLPI** na tela do Cliente, aberta por padrão. Ela mostra:
+  - a entidade ligada, com os botões "Vincular entidade"/"Trocar" (lista do GLPI com busca) e "Abrir chamado";
+  - o histórico em tabela: número com link para o GLPI, título, status em selo, data, técnicos e categoria;
+  - o filtro "Só os não solucionados" e o botão de atualizar.
+  Na tela da Máquina, "Mais ações" ganhou **Abrir chamado no GLPI** (só se a máquina tem Cliente). O modal vem preenchido com os problemas que o painel vê agora (os mesmos da consulta `visao_geral_cliente`) e tem tipo, urgência e categoria. Tudo some para quem não é da equipe da plataforma ou com a integração desligada (`GET /glpi/status`).
+- **Servidor**: `GET /api/v1/glpi/categorias`, `GET /api/v1/clients/{id}/chamados/sugestao` e `POST /api/v1/clients/{id}/chamados`. O chamado vai para a entidade pelo cabeçalho `GLPI-Entity` (o campo `entity` do GLPI é só leitura; conferido que o cabeçalho restringe à entidade) e leva no fim "Aberto pelo painel Trilan Backups por <e-mail>". Aberto de uma máquina, fica na Auditoria dela. Status "Aprovação" (10) passou a contar como aberto. O perfil Técnico II não lê a lista de categorias do GLPI (403): o servidor usa então as categorias dos últimos chamados.
+- **Não testado contra o GLPI real**: a criação do chamado (evitei abrir chamado de teste num cliente). Os testes cobrem o pedido enviado.
+- **Arquivos**: `server/api/services/glpi.py`, `services/consultas.py` (`problemas_das_maquinas`), `routers/glpi.py`, `tests/test_glpi.py`, `tests/test_isolamento_contas.py`; painel `src/api/glpi.ts`, `src/api/types.ts`, `src/components/glpi/` (`useGlpiAtivo`, `VincularEntidadeModal`, `AbrirChamadoModal`), `pages/Customers/CustomerDetail/components/ChamadosGlpi.tsx` e `index.tsx`, `pages/Machines/MachineDetail/index.tsx` e `components/MachineHeader.tsx`; `PROJECT_SPEC.md`.
+
+---
+
 ### [2026-12-14] — Merge da `producao` no `isaque` (publicações da Helena até 1.1.99)
 
 - **O que entrou**: os 16 commits que a Helena publicou pela `producao` (agente 1.1.94 a 1.1.99: backup completo sob demanda e guardado no servidor, saúde dos equipamentos no e-mail, build do Windows 7, troca de e-mail do usuário, câmeras Tecvoz e ajustes do painel).

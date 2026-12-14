@@ -17,6 +17,8 @@ import QueueSection, { moveItem } from "./components/QueueSection";
 import AddMachineModal from "./components/AddMachineModal";
 import CustomerSummary from "./components/CustomerSummary";
 import CustomerRuns from "./components/CustomerRuns";
+import ChamadosGlpi from "./components/ChamadosGlpi";
+import { useGlpiAtivo } from "../../../components/glpi/useGlpiAtivo";
 import { useAuth, useRotulos } from "../../../contexts/AuthContext";
 
 const POLL_MS = 5000;
@@ -29,6 +31,7 @@ export default function CustomerDetail() {
   const { toast } = useToast();
   const confirmar = useConfirm();
   const { contaSelecionadaId } = useAuth();
+  const glpiAtivo = useGlpiAtivo();
 
   const [customer, setCustomer] = useState<Customer | null>(null);
   const [loading, setLoading] = useState(true);
@@ -316,6 +319,19 @@ export default function CustomerDetail() {
       />
 
       <CustomerRuns customerId={c.id} customerName={c.name} runs={runs} onChanged={loadRuns} />
+
+      {glpiAtivo && (
+        <ChamadosGlpi
+          customerId={c.id}
+          customerName={c.name}
+          entidadeId={c.glpi_entidade_id ?? null}
+          entidadeNome={c.glpi_entidade_nome ?? null}
+          onVinculoMudou={(glpi_entidade_id, glpi_entidade_nome) => {
+            seqRef.current++;  // descarta um polling antigo que ainda traga o vínculo anterior
+            setCustomer((prev) => (prev ? { ...prev, glpi_entidade_id, glpi_entidade_nome } : prev));
+          }}
+        />
+      )}
 
       {showEdit && (
         <CustomerFormModal

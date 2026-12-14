@@ -411,6 +411,18 @@ def _resumo_maquina(m: Machine, agora: datetime) -> Tuple[Dict[str, Any], List[D
     return resumo, problemas, por_tipo
 
 
+def problemas_das_maquinas(db: Session, ctx: Contexto, customer_id: UUID,
+                           machine_id: Optional[UUID] = None) -> Tuple[List[Machine], List[Dict[str, Any]]]:
+    """(máquinas do Cliente no escopo, problemas de cada uma), só da máquina dada se `machine_id` vier.
+    Mesmos problemas da visao_geral_cliente (usado no texto sugerido do chamado do GLPI)."""
+    maquinas = _maquinas(db, ctx, customer_id, machine_id)
+    agora = datetime.utcnow()
+    problemas: List[Dict[str, Any]] = []
+    for m in maquinas:
+        problemas += _resumo_maquina(m, agora)[1]
+    return maquinas, problemas
+
+
 def visao_geral_cliente(db: Session, ctx: Contexto, cliente: str) -> Dict[str, Any]:
     customer = resolver_cliente(db, ctx, cliente)
     maquinas = _maquinas(db, ctx, customer.id)

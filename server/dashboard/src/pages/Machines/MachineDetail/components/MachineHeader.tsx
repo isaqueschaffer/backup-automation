@@ -1,4 +1,4 @@
-import { ArrowLeft, Clock, CloudLightning, Edit2, RefreshCw, RotateCcw } from "lucide-react";
+import { ArrowLeft, Clock, CloudLightning, Edit2, RefreshCw, RotateCcw, Ticket } from "lucide-react";
 import { Link } from "react-router-dom";
 import MenuAcoes from "../../../../components/MenuAcoes";
 import { Machine } from "../../../../api/types";
@@ -9,7 +9,7 @@ import { useRotulos, useSomenteLeitura } from "../../../../contexts/AuthContext"
 // Cabeçalho da máquina: nome, conexão, último backup, ações e aviso de comando pendente.
 // Na fileira ficam só as ações do dia a dia; reiniciar o agente e trocar a chave vão para "Mais ações"
 // (trocar a chave desconecta o agente até ele receber a nova).
-export default function MachineHeader({ machine, isAgentOnline, nextPingStr, onBack, onEdit, onRotateKey, onTriggerBackup, onRestartAgent }: {
+export default function MachineHeader({ machine, isAgentOnline, nextPingStr, onBack, onEdit, onRotateKey, onTriggerBackup, onRestartAgent, onAbrirChamado }: {
   machine: Machine;
   isAgentOnline: boolean;
   nextPingStr: string;
@@ -18,6 +18,8 @@ export default function MachineHeader({ machine, isAgentOnline, nextPingStr, onB
   onRotateKey: () => void;
   onTriggerBackup: () => void;
   onRestartAgent: () => void;
+  // Abrir chamado no GLPI (só com a integração ativa e a máquina num Cliente); ausente = sem a ação
+  onAbrirChamado?: () => void;
 }) {
   const { singular, singularMin } = useRotulos();
   const somenteLeitura = useSomenteLeitura();
@@ -61,6 +63,12 @@ export default function MachineHeader({ machine, isAgentOnline, nextPingStr, onB
               <Edit2 size={15} /> Editar máquina
             </button>
             <MenuAcoes acoes={[
+              ...(onAbrirChamado ? [{
+                rotulo: "Abrir chamado no GLPI",
+                icone: <Ticket size={14} />,
+                onClick: onAbrirChamado,
+                dica: `Abre um chamado na entidade do GLPI ligada ao ${singularMin}, já com os problemas desta máquina`,
+              }] : []),
               {
                 rotulo: "Reiniciar agente",
                 icone: <RotateCcw size={14} />,
