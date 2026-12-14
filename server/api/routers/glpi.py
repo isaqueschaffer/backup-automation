@@ -262,6 +262,8 @@ class GlpiItemLinhaDoTempo(BaseModel):
     texto: str = ""
     anexo: Optional[GlpiAnexo] = None
     status: Optional[int] = None  # só SOLUCAO: 2 aguardando aprovação, 3 aprovada, 4 recusada
+    duracao_s: Optional[int] = None  # só TAREFA: tempo gasto, em segundos
+    tecnico: Optional[str] = None  # só TAREFA: técnico responsável
 
 
 class GlpiChamadoDetalheResponse(GlpiChamadoResponse):
@@ -327,3 +329,66 @@ def baixar_anexo_chamado(
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+# ── Registro de horas no chamado ────────────────────────────────────────────────────────────────
+
+STATUS_FECHADO = 6
+
+
+class GlpiTecnicoResponse(BaseModel):
+    id: int
+    nome: str
+    login: str
+
+
+class GlpiTecnicosResponse(BaseModel):
+    tecnicos: List[GlpiTecnicoResponse] = []
+    # Técnico do GLPI com o e-mail de quem está no painel (None se não achar): vem marcado no formulário
+    meu_id: Optional[int] = None
+
+
+class GlpiRegistrarHorasRequest(BaseModel):
+    descricao: str = Field(..., min_length=1, max_length=20000)
+    minutos: int = Field(..., ge=1, le=24 * 60)
+    tecnico_id: int = Field(..., ge=1)
+    # Hora de Brasília em que o serviço foi feito, sem fuso (o campo datetime-local do painel); vazio = agora
+    data: Optional[datetime] = None
+    privado: bool = False
+
+
+class GlpiRegistrarHorasResponse(BaseModel):
+    id: Optional[int] = None
+
+
+@router.get("/api/v1/glpi/tecnicos", response_model=GlpiTecnicosResponse)
+def listar_tecnicos_glpi(ctx: Contexto = Depends(exigir_equipe_plataforma)):
+    """Técnicos da Trilan no GLPI (para registrar horas), com o do usuário logado marcado quando o e-mail bate."""
+    tecnicos = _chamar_glpi(glpi.listar_tecnicos)
+    return GlpiTecnicosResponse(tecnicos=tecnicos, meu_id=glpi.tecnico_do_email(tecnicos, ctx.email))
+
+
+@router.post("/api/v1/clients/{customer_id}/chamados/{chamado_id:int}/horas",
+             response_model=GlpiRegistrarHorasResponse, status_code=201)
+def registrar_horas_chamado(
+    customer_id: UUID,
+    chamado_id: int,
+    body: GlpiRegistrarHorasRequest,
+    db: Session = Depends(get_db),
+    ctx: Contexto = Depends(exigir_equipe_plataforma),
+):
+    """Registra horas num chamado do GLPI do Cliente: cria uma tarefa feita com a duração e o técnico escolhido."""
+    if body.data is not None and body.data.tzinfo is not None:
+        raise HTTPException(status_code=422, detail="Envie a data do serviço sem fuso (hora de Brasília).")
+    chamado = _chamado_do_cliente(db, ctx, customer_id, chamado_id)
+    if chamado.get("status_id") == STATUS_FECHADO:
+        raise HTTPException(status_code=409, detail="Chamado fechado: o GLPI não aceita registrar horas nele.")
+    tecnicos = _chamar_glpi(glpi.listar_tecnicos)
+    if not any(t["id"] == body.tecnico_id for t in tecnicos):
+        raise HTTPException(status_code=400, detail="Técnico não encontrado no GLPI.")
+    descricao = f"{body.descricao.strip()}\n\nRegistrado pelo painel Trilan Integrations por {ctx.feito_por}."
+    novo = _chamar_glpi(glpi.registrar_horas, chamado_id, descricao, body.minutos, body.tecnico_id,
+                        data_local=body.data, privado=body.privado)
+    logger.info("GLPI: %s min registrados no chamado %s (técnico %s) por %s", body.minutos, chamado_id,
+                body.tecnico_id, ctx.feito_por)
+    return novo

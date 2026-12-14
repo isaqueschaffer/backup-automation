@@ -9,6 +9,13 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-14] — Registrar horas nos chamados do GLPI
+
+- **Problema:** o painel abria e mostrava os chamados do GLPI, mas as horas trabalhadas só podiam ser lançadas no próprio GLPI.
+- **Novo:** botão **Registrar horas** no detalhe do chamado (some em chamado fechado). O formulário pede técnico, horas e minutos, quando foi feito, o que foi feito e se é privado; no GLPI vira uma tarefa já feita com a duração (o "tempo gasto") e o técnico responsável, com a linha "Registrado pelo painel Trilan Integrations por <usuário>". O técnico vem marcado pelo e-mail de quem está logado (ou a parte antes do @, porque o GLPI usa `@ms.trilan.com.br`); sem ele, pelo primeiro técnico atribuído ao chamado. Na linha do tempo, as tarefas mostram a duração e o técnico.
+- **Rotas:** `GET /api/v1/glpi/tecnicos` e `POST /api/v1/clients/{id}/chamados/{chamado_id}/horas` (só a equipe da plataforma, como o resto do GLPI). Erro 400 do GLPI agora traz o motivo dele.
+- **Arquivos:** `services/glpi.py`, `routers/glpi.py`, `tests/test_glpi.py`, `dashboard/src/api/glpi.ts`, `components/glpi/ChamadoDetalheModal.tsx` e `RegistrarHorasForm.tsx` (novo).
+
 ### [2026-12-14] — Conformidade do banco, retenção dos backups ligada, cópia diária do banco e nome Trilan Integrations
 
 - **Origem**: relatório `docs/fundacao/conformidade-2026-12-14-banco.md` (recorte do banco), feito com subagentes (Haiku, Sonnet e Opus como gerente).

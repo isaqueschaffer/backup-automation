@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { Download, ExternalLink, Lock } from "lucide-react";
+import { Clock, Download, ExternalLink, Lock } from "lucide-react";
 import {
   baixarAnexoChamado, fetchChamadoDetalhe, GlpiChamadoDetalhe, GlpiItemLinhaDoTempo, GlpiTipoItem,
 } from "../../api/glpi";
 import Modal from "../Modal";
+import RegistrarHorasForm from "./RegistrarHorasForm";
 import { useToast } from "../Toast";
 import { fmtDate } from "../../utils/date";
 import { extractBlobError } from "../../utils/download";
@@ -33,6 +34,17 @@ function rotuloSolucao(status: number | null): string | null {
   return null;
 }
 
+// Duração da tarefa em segundos -> "1h30", "45 min", "2h"
+function fmtDuracao(seg: number): string {
+  const min = Math.round(seg / 60);
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  if (h === 0) return `${m} min`;
+  return m ? `${h}h${String(m).padStart(2, "0")}` : `${h}h`;
+}
+
+const STATUS_FECHADO = 6;
+
 const blocoTexto: React.CSSProperties = {
   whiteSpace: "pre-wrap", wordBreak: "break-word", fontSize: 13, lineHeight: 1.5, margin: 0,
 };
@@ -48,16 +60,18 @@ export default function ChamadoDetalheModal({ customerId, chamadoId, onClose }: 
   const [chamado, setChamado] = useState<GlpiChamadoDetalhe | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [baixando, setBaixando] = useState<number | null>(null);
+  const [registrando, setRegistrando] = useState(false);
+  const [versao, setVersao] = useState(0); // muda para recarregar o chamado (depois de registrar horas)
 
   useEffect(() => {
     let vivo = true;
-    setChamado(null);
+    if (versao === 0) setChamado(null);
     setErro(null);
     fetchChamadoDetalhe(customerId, chamadoId)
       .then((c) => { if (vivo) setChamado(c); })
       .catch((e) => { if (vivo) setErro(apiErrorMessage(e, "Não foi possível abrir o chamado.")); });
     return () => { vivo = false; };
-  }, [customerId, chamadoId]);
+  }, [customerId, chamadoId, versao]);
 
   const baixar = async (docId: number, nome: string) => {
     setBaixando(docId);
@@ -86,11 +100,24 @@ export default function ChamadoDetalheModal({ customerId, chamadoId, onClose }: 
               {c.urgencia ? ` · urgência ${URGENCIA[c.urgencia] ?? c.urgencia}` : ""}
               {c.categoria ? ` · ${c.categoria}` : ""}
             </span>
-            <a href={c.link} target="_blank" rel="noopener noreferrer" className="text-sm"
-              style={{ marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 4 }}>
-              Abrir no GLPI <ExternalLink size={12} />
-            </a>
+            <div style={{ marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 12 }}>
+              {c.status_id !== STATUS_FECHADO && !registrando && (
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setRegistrando(true)}>
+                  <Clock size={13} /> Registrar horas
+                </button>
+              )}
+              <a href={c.link} target="_blank" rel="noopener noreferrer" className="text-sm"
+                style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                Abrir no GLPI <ExternalLink size={12} />
+              </a>
+            </div>
           </div>
+
+          {registrando && (
+            <RegistrarHorasForm customerId={customerId} chamadoId={c.id} tecnicosDoChamado={c.tecnicos}
+              onCancelar={() => setRegistrando(false)}
+              onRegistrado={() => { setRegistrando(false); setVersao((v) => v + 1); }} />
+          )}
 
           <div className="text-sm text-secondary" style={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: "4px 12px", marginBottom: 16 }}>
             <span className="text-muted">Aberto em</span><span>{fmtDate(c.aberto_em)}</span>
@@ -122,6 +149,13 @@ export default function ChamadoDetalheModal({ customerId, chamadoId, onClose }: 
                     <strong style={{ color: "var(--text-primary)" }}>{ROTULO_TIPO[i.tipo]}</strong>
                     {i.tipo === "SOLUCAO" && rotuloSolucao(i.status) && <span>({rotuloSolucao(i.status)})</span>}
                     <span>· {i.autor ?? "—"}</span>
+                    {i.tipo === "TAREFA" && !!i.duracao_s && (
+                      <span title={i.tecnico ? `Técnico: ${i.tecnico}` : undefined}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>
+                        · <Clock size={11} /> {fmtDuracao(i.duracao_s)}
+                        {i.tecnico && i.tecnico !== i.autor ? ` (${i.tecnico})` : ""}
+                      </span>
+                    )}
                     <span>· {fmtDate(i.data, { short: true })}</span>
                     {i.privado && (
                       <span title="Privado: o requerente não vê no GLPI" style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>

@@ -118,6 +118,15 @@ def _pedir(metodo: str, caminho: str, params: Optional[dict] = None, corpo: Opti
             raise GlpiErro("Registro não encontrado no GLPI (ou o usuário da integração não tem acesso a ele).")
         if r.status_code == 403:
             raise GlpiErro("O usuário da integração não tem permissão no GLPI para isso.")
+        if r.status_code == 400:
+            # Pedido recusado pelo GLPI (ex.: chamado fechado): o "detail" da resposta explica o motivo
+            try:
+                erro = r.json()
+            except ValueError:
+                erro = None
+            motivo = (erro.get("detail") or erro.get("title")) if isinstance(erro, dict) else None
+            logger.warning("GLPI: %s %s recusado (HTTP 400): %s", metodo, caminho, motivo)
+            raise GlpiErro(f"O GLPI recusou o pedido: {motivo}" if motivo else "O GLPI recusou o pedido (HTTP 400).")
         logger.warning("GLPI: %s %s respondeu HTTP %s", metodo, caminho, r.status_code)
         raise GlpiErro(f"O GLPI respondeu com erro (HTTP {r.status_code}).")
     raise GlpiErro("O GLPI recusou o login da integração. Confira o usuário e a senha nas variáveis GLPI_*.")
@@ -371,9 +380,82 @@ def linha_do_tempo(chamado_id: int, nomes: Optional[dict] = None) -> list:
             registro["anexo"] = anexo
         if tipo == "SOLUCAO":
             registro["status"] = it.get("status")  # 2 aguardando aprovação, 3 aprovada, 4 recusada
+        if tipo == "TAREFA":
+            registro["duracao_s"] = int(it.get("duration") or 0)  # tempo gasto, em segundos
+            tec = it.get("user_tech")
+            if isinstance(tec, dict) and tec.get("name"):
+                registro["tecnico"] = nomes.get(tec["name"]) or (
+                    _nome_usuario(tec["id"], tec["name"]) if tec.get("id") else tec["name"])
         saida.append(registro)
     saida.sort(key=lambda r: (r["data"] is None, r["data"] or datetime.min))
     return saida
+
+
+# ── Registro de horas (tarefa com duração) ──────────────────────────────────────────────────────
+
+# Técnicos = usuários ativos da categoria "Interno" do GLPI que têm e-mail (os sem e-mail são contas de sistema, como
+# glpi, tech e post-only). A lista muda pouco: fica 10 min em memória.
+CATEGORIA_TECNICOS = "interno"
+_CACHE_TECNICOS_S = 600
+_tecnicos: dict = {"lista": None, "em": 0.0}
+# Fuso do GLPI da Trilan (as datas dele chegam com -03:00; Brasília não tem horário de verão desde 2019). A data do
+# serviço vem do painel como hora de Brasília, sem fuso, e vai assim para o GLPI.
+FUSO_GLPI = "-03:00"
+TAREFA_FEITA = 2  # estado da tarefa no GLPI: 0 informação, 1 a fazer, 2 feita
+
+
+def listar_tecnicos() -> list:
+    """[{id, nome, login, emails}] dos técnicos da Trilan no GLPI, em ordem de nome."""
+    if _tecnicos["lista"] is not None and time.monotonic() - _tecnicos["em"] < _CACHE_TECNICOS_S:
+        return _tecnicos["lista"]
+    itens = _get("/Administration/User", {"filter": "is_active==true", "limit": 1000})
+    lista = []
+    for u in itens if isinstance(itens, list) else []:
+        if not isinstance(u, dict) or "id" not in u:
+            continue
+        if (_nome(u.get("category")) or "").strip().lower() != CATEGORIA_TECNICOS:
+            continue
+        emails = [e.get("email").strip().lower() for e in (u.get("emails") or [])
+                  if isinstance(e, dict) and e.get("email")]
+        if not emails:
+            continue
+        nome = " ".join(x for x in (u.get("firstname"), u.get("realname")) if x).strip() or u.get("username") or ""
+        lista.append({"id": u["id"], "nome": nome, "login": u.get("username") or "", "emails": emails})
+    lista.sort(key=lambda t: t["nome"].lower())
+    _tecnicos.update(lista=lista, em=time.monotonic())
+    return lista
+
+
+def tecnico_do_email(tecnicos: list, email: Optional[str]) -> Optional[int]:
+    """Id do técnico com esse e-mail; sem igual, o que tem a mesma parte antes do @ (o GLPI usa @ms.trilan.com.br)."""
+    if not email or "@" not in email:
+        return None
+    email = email.strip().lower()
+    for t in tecnicos:
+        if email in t["emails"]:
+            return t["id"]
+    local = email.split("@")[0]
+    for t in tecnicos:
+        if local in [e.split("@")[0] for e in t["emails"]] or local == t["login"].lower():
+            return t["id"]
+    return None
+
+
+def registrar_horas(chamado_id: int, descricao: str, minutos: int, tecnico_id: int,
+                    data_local: Optional[datetime] = None, privado: bool = False) -> dict:
+    """Cria no chamado uma tarefa já feita com a duração (o tempo gasto do GLPI) e o técnico. data_local é a hora de
+    Brasília do serviço, sem fuso (None = agora, pelo GLPI). Devolve {id}."""
+    corpo: dict = {
+        "content": _html(descricao),
+        "duration": int(minutos) * 60,
+        "state": TAREFA_FEITA,
+        "user_tech": {"id": int(tecnico_id)},
+        "is_private": bool(privado),
+    }
+    if data_local is not None:
+        corpo["date"] = data_local.strftime("%Y-%m-%dT%H:%M:%S") + FUSO_GLPI
+    r = _pedir("POST", f"/Assistance/Ticket/{int(chamado_id)}/Timeline/Task", corpo=corpo)
+    return {"id": int(r["id"]) if isinstance(r, dict) and r.get("id") else None}
 
 
 def baixar_anexo(documento_id: int) -> tuple:
