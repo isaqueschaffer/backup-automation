@@ -59,7 +59,7 @@ export default function ConexaoTesteModal({ machineId, eqId, eqNome, eqTipo, ori
             </span>
           </div>
           <div role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}
-            style={{ height: 10, borderRadius: 999, background: "var(--surface-2, rgba(20,48,32,0.06))", border: "1px solid var(--border)", overflow: "hidden" }}>
+            style={{ height: 10, borderRadius: 999, background: "var(--surface-2, rgb(var(--tinta) / 0.06))", border: "1px solid var(--border)", overflow: "hidden" }}>
             <div className={terminado ? undefined : "barra-progresso-ativa"}
               style={{ width: `${pct}%`, height: "100%", background: corBarra, borderRadius: 999, transition: "width 0.5s ease, background 0.3s" }} />
           </div>

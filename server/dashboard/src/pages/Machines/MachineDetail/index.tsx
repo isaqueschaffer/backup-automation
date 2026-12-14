@@ -501,7 +501,7 @@ export default function MachineDetail() {
               <ChevronRight size={15} style={{ flexShrink: 0, color: "var(--text-muted)" }} />
             )}
             <Server size={15} /> Equipamentos
-            <span style={{ marginLeft: 8, fontSize: 12, fontWeight: 600, padding: "2px 8px", borderRadius: 999, background: "rgba(20,48,32,0.06)", color: "var(--text-muted)" }}>
+            <span style={{ marginLeft: 8, fontSize: 12, fontWeight: 600, padding: "2px 8px", borderRadius: 999, background: "rgb(var(--tinta) / 0.06)", color: "var(--text-muted)" }}>
               {otherEquipamentos.length}
             </span>
           </button>
@@ -547,7 +547,7 @@ export default function MachineDetail() {
                   >
                     {aberto ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                     {eqIcone(g.tipo, 14)} {eqRotulo(g.tipo)}
-                    <span style={{ fontSize: 11, fontWeight: 600, padding: "1px 7px", borderRadius: 999, background: "rgba(20,48,32,0.06)", color: "var(--text-muted)" }}>{g.itens.length}</span>
+                    <span style={{ fontSize: 11, fontWeight: 600, padding: "1px 7px", borderRadius: 999, background: "rgb(var(--tinta) / 0.06)", color: "var(--text-muted)" }}>{g.itens.length}</span>
                   </button>
                   {aberto && (
                     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>

@@ -4,7 +4,7 @@ const HEALTH: Record<Customer["health"], { label: string; color: string; bg: str
   ALL_OK: { label: "Tudo OK", color: "var(--ok)", bg: "rgba(16,185,129,0.12)" },
   PARTIAL: { label: "Parcial", color: "var(--warn)", bg: "var(--warn-bg)" },
   ALL_ERROR: { label: "Crítico", color: "var(--err)", bg: "var(--err-bg)" },
-  NO_DATA: { label: "Sem dados", color: "var(--text-muted)", bg: "rgba(20,48,32,0.05)" },
+  NO_DATA: { label: "Sem dados", color: "var(--text-muted)", bg: "rgb(var(--tinta) / 0.05)" },
 };
 
 const pill: React.CSSProperties = {

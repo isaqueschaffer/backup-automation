@@ -49,7 +49,7 @@ export default function BackupHistory({ backups }: { backups: Backup[] }) {
             fontWeight: 600,
             padding: "2px 8px",
             borderRadius: 999,
-            background: "rgba(20,48,32,0.06)",
+            background: "rgb(var(--tinta) / 0.06)",
             color: "var(--text-muted)",
           }}
         >
@@ -72,7 +72,7 @@ export default function BackupHistory({ backups }: { backups: Backup[] }) {
                 gridTemplateColumns: "1fr auto auto auto auto",
                 alignItems: "center",
                 gap: 16,
-                background: "var(--surface-2, rgba(20,48,32,0.02))",
+                background: "var(--surface-2, rgb(var(--tinta) / 0.02))",
                 border: "1px solid var(--border)",
                 borderRadius: "var(--radius-sm)",
                 padding: "6px 14px",

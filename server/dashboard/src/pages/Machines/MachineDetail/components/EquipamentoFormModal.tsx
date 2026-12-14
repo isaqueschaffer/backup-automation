@@ -32,7 +32,7 @@ export default function EquipamentoFormModal({ machineId, agenteTipo, agendaMaqu
       <div className="form-group">
         <label className="form-label">Tipo de Equipamento *</label>
         {eqForm.tipo === "CAMERA" ? (
-          <div style={{ padding: "10px", background: "rgba(20,48,32,0.05)", borderRadius: 6, marginBottom: 16 }}>📷 Câmera (RTSP)</div>
+          <div style={{ padding: "10px", background: "rgb(var(--tinta) / 0.05)", borderRadius: 6, marginBottom: 16 }}>📷 Câmera (RTSP)</div>
         ) : (
           <select className="form-input" value={eqForm.tipo}
             onChange={e => setEqForm({ ...eqForm, tipo: e.target.value as TipoEquipamento, pasta_origem: e.target.value === "DEFENSE" ? "C:\\Intelbras Defense IA\\Intelbras Defense IA Server\\bak\\db_backup" : "", fabricante_olt: "UNM2000" })}>

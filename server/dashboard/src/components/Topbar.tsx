@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Bell, Search, Server, Users } from "lucide-react";
+import { Bell, Moon, Search, Server, Sun, Users } from "lucide-react";
 import { useAuth, useRotulos } from "../contexts/AuthContext";
 import { fetchCustomers, fetchMachines } from "../api/client";
 import type { Customer, Machine } from "../api/types";
 import { casaBusca } from "../utils/busca";
+import { useTema } from "../utils/tema";
 
 // Barra superior: busca rápida (máquinas e Clientes), atalho para notificações e o usuário logado.
 // Atalho Ctrl+K (ou ⌘K) foca a busca de qualquer tela.
@@ -21,6 +22,7 @@ export default function Topbar() {
   const { me } = useAuth();
   const { singular } = useRotulos();
   const navigate = useNavigate();
+  const { tema, alternar } = useTema();
   const campo = useRef<HTMLInputElement>(null);
   const [texto, setTexto] = useState("");
   const [aberta, setAberta] = useState(false);
@@ -130,6 +132,15 @@ export default function Topbar() {
       </div>
 
       <div className="topbar-acoes">
+        <button
+          type="button"
+          className="topbar-icone topbar-tema"
+          onClick={alternar}
+          title={tema === "escuro" ? "Usar tema claro" : "Usar tema escuro"}
+          aria-label={tema === "escuro" ? "Usar tema claro" : "Usar tema escuro"}
+        >
+          {tema === "escuro" ? <Sun size={18} /> : <Moon size={18} />}
+        </button>
         <button type="button" className="topbar-icone" title="Notificações" aria-label="Notificações" onClick={() => navigate("/notificacoes")}>
           <Bell size={18} />
         </button>

@@ -7,7 +7,7 @@ export default function InfoPill({ icon, label, value, mono = false, copyValue, 
   return (
     <div style={{
       display: "flex", flexDirection: "column", gap: 6,
-      background: "var(--surface-2, rgba(20,48,32,0.03))",
+      background: "var(--surface-2, rgb(var(--tinta) / 0.03))",
       border: "1px solid var(--border)",
       borderRadius: "var(--radius-sm)", padding: "14px 16px"
     }}>
