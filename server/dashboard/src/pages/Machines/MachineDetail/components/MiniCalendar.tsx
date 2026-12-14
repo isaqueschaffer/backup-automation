@@ -26,7 +26,7 @@ export default function MiniCalendar({ mapStr, referenceDate }: { mapStr: string
             style={{
               width: 26, height: 18, flexShrink: 0, borderRadius: 2,
               backgroundColor: estado.cor,
-              border: char === "?" ? "1px dashed rgba(148,163,184,0.9)" : "1px solid rgba(255,255,255,0.15)", color: "white",
+              border: char === "?" ? "1px dashed rgba(148,163,184,0.9)" : "1px solid rgba(20,48,32,0.15)", color: "white",
               display: "flex", cursor: "help", transition: "transform 0.1s",
               alignItems: "center", justifyContent: "center"
             }}

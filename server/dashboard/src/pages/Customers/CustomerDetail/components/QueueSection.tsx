@@ -90,7 +90,7 @@ export default function QueueSection({
       <div className="flex items-center justify-between mb-3">
         <div className="section-title" style={{ marginBottom: 0 }}>
           <ListOrdered size={15} style={{ flexShrink: 0 }} /> Máquinas e fila de backup
-          <span style={{ marginLeft: 8, fontSize: 12, fontWeight: 600, padding: "2px 8px", borderRadius: 999, background: "rgba(255,255,255,0.06)", color: "var(--text-muted)" }}>
+          <span style={{ marginLeft: 8, fontSize: 12, fontWeight: 600, padding: "2px 8px", borderRadius: 999, background: "rgba(20,48,32,0.06)", color: "var(--text-muted)" }}>
             {machines.length} máquina(s)
           </span>
         </div>
@@ -166,7 +166,7 @@ export default function QueueSection({
                     <GripVertical size={16} style={{ flexShrink: 0 }} />
                   </span>
                 )}
-                <div style={{ width: 26, height: 26, borderRadius: "50%", background: "rgba(255,255,255,0.06)", border: "1px solid var(--border)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 700, color: "var(--text-muted)", flexShrink: 0 }}>
+                <div style={{ width: 26, height: 26, borderRadius: "50%", background: "rgba(20,48,32,0.06)", border: "1px solid var(--border)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 700, color: "var(--text-muted)", flexShrink: 0 }}>
                   {idx + 1}
                 </div>
                 <span title={!m.active ? "Desativada" : m.is_online ? "Agente online" : "Agente offline"} style={{

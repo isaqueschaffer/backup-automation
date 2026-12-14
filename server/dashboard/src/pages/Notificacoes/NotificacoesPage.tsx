@@ -62,7 +62,7 @@ function agruparPorMaquina<T extends { machine_id: string; machine_nome: string 
 }
 
 const ESTILO_SELO = { fontSize: 11, fontWeight: 600, padding: "1px 7px", borderRadius: 999, whiteSpace: "nowrap" } as const;
-const SELO_NEUTRO = { ...ESTILO_SELO, background: "rgba(255,255,255,0.06)", color: "var(--text-muted)" };
+const SELO_NEUTRO = { ...ESTILO_SELO, background: "rgba(20,48,32,0.06)", color: "var(--text-muted)" };
 const SELO_ERRO = { ...ESTILO_SELO, background: "var(--err-bg, rgba(239,68,68,0.12))", color: "var(--err)" };
 
 function resumoFrequencia(p: NotificacaoPersonalizada): string {

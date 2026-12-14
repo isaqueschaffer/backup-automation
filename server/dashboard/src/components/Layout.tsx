@@ -3,6 +3,7 @@ import { observarTabelasCartoes } from "../utils/tabelaCartoes";
 import { useLocation } from "react-router-dom";
 import { Menu, Server } from "lucide-react";
 import Sidebar from "./Sidebar";
+import Topbar from "./Topbar";
 import AvisoConta from "./AvisoConta";
 import NotificacoesPopup from "./NotificacoesPopup";
 import SemConexao from "./SemConexao";
@@ -75,6 +76,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       />
       <Sidebar aberta={menuAberto} onFechar={() => setMenuAberto(false)} onOcultar={() => ocultar(true)} />
       <main className="main-content" ref={mainRef}>
+        <Topbar />
         <AvisoConta />
         <NotificacoesPopup />
         {children}

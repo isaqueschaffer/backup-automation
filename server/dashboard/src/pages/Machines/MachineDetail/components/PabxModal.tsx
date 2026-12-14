@@ -217,7 +217,7 @@ export default function PabxModal({ machineId, nvrId, nvrName, onAlterado, onClo
             <span style={{ fontFamily: "monospace", color: "var(--text-muted)" }}>{fmtCronometro(leitura.segundos)}</span>
           </div>
           <div role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(percentualTeste(leitura.teste))}
-            style={{ height: 8, borderRadius: 999, background: "var(--surface-2, rgba(255,255,255,0.06))", border: "1px solid var(--border)", overflow: "hidden" }}>
+            style={{ height: 8, borderRadius: 999, background: "var(--surface-2, rgba(20,48,32,0.06))", border: "1px solid var(--border)", overflow: "hidden" }}>
             <div className="barra-progresso-ativa"
               style={{ width: `${percentualTeste(leitura.teste)}%`, height: "100%", background: "var(--accent)", borderRadius: 999, transition: "width 0.5s ease" }} />
           </div>
