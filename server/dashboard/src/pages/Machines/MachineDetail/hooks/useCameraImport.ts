@@ -1,8 +1,4 @@
-import { useRef, useState } from "react";
-import { createEquipamento, deleteEquipamento } from "../../../../api/client";
-import { NVR } from "../../../../api/types";
-import { ToastFn, ehTecvoz } from "../utils";
-import { useConfirm } from "../../../../components/ConfirmDialog";
+import { ehTecvoz } from "../utils";
 
 // Parser robusto de CSV (suporta aspas e delimitadores no meio do texto)
 export function parseCsv(text: string): string[][] {
@@ -413,11 +409,6 @@ export function textoDeGravadores(gravadores: GravadorLido[] | undefined): strin
     `"Sincronizar da Máquina", com modelo ONVIF`;
 }
 
-function summarize(ok: number, fail: number, okMsg: string, toast: ToastFn) {
-  if (fail === 0) toast(okMsg, "success");
-  else toast(`${ok} ok, ${fail} falharam`, ok > 0 ? "info" : "error");
-}
-
 // Lê um arquivo CSV ou XLSX (planilha exportada do NVR/Digifort/Defense) e devolve as linhas brutas
 export function readRowsFromFile(file: File): Promise<unknown[][]> {
   return new Promise((resolve, reject) => {
@@ -465,143 +456,4 @@ export function readRowsFromFile(file: File): Promise<unknown[][]> {
     reader.onerror = () => reject(new Error("Erro ao ler o arquivo."));
     reader.readAsArrayBuffer(file);
   });
-}
-
-export interface ModalImportCamerasState {
-  fileName: string;
-  rows: unknown[][];
-  temOpcaoNomeDescricao: boolean;
-  opcaoNome: DigifortNameOption;
-  cameras: CameraRow[];
-  exemploNome?: string;
-  exemploDescricao?: string;
-}
-
-// Importação (CSV/XLSX) e exclusão em massa de câmeras, sempre item a item
-export function useCameraImport({ machineId, cameras, setBusy, reload, toast }: {
-  machineId: string | undefined;
-  cameras: NVR[];
-  setBusy: (busy: boolean) => void;
-  reload: () => void;
-  toast: ToastFn;
-}) {
-  const confirmar = useConfirm();
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const [modalImport, setModalImport] = useState<ModalImportCamerasState | null>(null);
-
-  const importFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !machineId) return;
-    try {
-      const rows = await readRowsFromFile(file);
-      const temOpcao = planilhaTemNomeEDescricao(rows);
-      const cams = rowsToCameras(rows, "descricao");
-      if (cams.length === 0) {
-        toast("Nenhuma câmera encontrada na planilha.", "error");
-        if (fileInputRef.current) fileInputRef.current.value = "";
-        return;
-      }
-      const { nome: exNome, descricao: exDesc } = extrairExemplosNomeEDescricao(rows);
-      setModalImport({
-        fileName: file.name,
-        rows,
-        temOpcaoNomeDescricao: temOpcao,
-        opcaoNome: "descricao",
-        cameras: cams,
-        exemploNome: exNome,
-        exemploDescricao: exDesc,
-      });
-    } catch (err) {
-      console.error(err);
-      toast("Erro ao ler arquivo da planilha.", "error");
-      if (fileInputRef.current) fileInputRef.current.value = "";
-    }
-  };
-
-  const mudarOpcaoNome = (novaOpcao: DigifortNameOption) => {
-    if (!modalImport) return;
-    setModalImport({
-      ...modalImport,
-      opcaoNome: novaOpcao,
-      cameras: rowsToCameras(modalImport.rows, novaOpcao),
-    });
-  };
-
-  const cancelarImportacao = () => {
-    setModalImport(null);
-    if (fileInputRef.current) fileInputRef.current.value = "";
-  };
-
-  const confirmarImportacao = async () => {
-    if (!modalImport || !machineId) return;
-    setBusy(true);
-    try {
-      let ok = 0;
-      let fail = 0;
-      for (const cam of modalImport.cameras) {
-        try {
-          await createEquipamento(machineId, {
-            tipo: "CAMERA",
-            name: cam.name,
-            ip: cam.ip,
-            username: "admin",
-            password: cam.password || "navarro@123",
-            config_extra: { modelo: cam.modelo },
-          });
-          ok++;
-        } catch (err) {
-          console.error(err);
-          fail++;
-        }
-      }
-      summarize(ok, fail, `Importadas ${ok} câmeras com sucesso!`, toast);
-      reload();
-      setModalImport(null);
-    } catch (err) {
-      console.error(err);
-      toast("Erro ao importar câmeras.", "error");
-    } finally {
-      setBusy(false);
-      if (fileInputRef.current) fileInputRef.current.value = "";
-    }
-  };
-
-  const deleteAll = async () => {
-    if (!machineId) return;
-    if (cameras.length === 0) return toast("Nenhuma câmera para apagar.", "error");
-    if (!(await confirmar({
-      title: "Apagar todas as câmeras",
-      message: `Tem certeza que deseja apagar as ${cameras.length} câmeras? Isso não pode ser desfeito.`,
-      confirmLabel: "Apagar câmeras",
-      variant: "danger",
-    }))) return;
-    setBusy(true);
-    try {
-      let ok = 0;
-      let fail = 0;
-      for (const cam of cameras) {
-        try {
-          await deleteEquipamento(machineId, cam.id);
-          ok++;
-        } catch (err) {
-          console.error(err);
-          fail++;
-        }
-      }
-      summarize(ok, fail, "Todas as câmeras foram apagadas.", toast);
-      reload();
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return {
-    fileInputRef,
-    importFile,
-    deleteAll,
-    modalImport,
-    mudarOpcaoNome,
-    cancelarImportacao,
-    confirmarImportacao,
-  };
 }

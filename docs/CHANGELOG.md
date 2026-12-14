@@ -9,6 +9,14 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-14] — Tela da máquina sem "Câmeras da máquina (teste de imagem)"
+
+- **Alteração**: a seção saiu da tela da máquina em todas as contas; o teste de imagem é feito na Galeria do equipamento.
+- **Dados**: nenhuma câmera avulsa (tipo `CAMERA`) foi apagada. Elas continuam no banco, no "Sincronizar da Máquina" e no apoio do Digifort sem galeria, mas não aparecem mais na tela.
+- **Arquivos**: `server/dashboard/src/pages/Machines/MachineDetail/{index.tsx, hooks/useCameraImport.ts, components/NVRCamerasGalleryModal.tsx}`; removidos `components/CamerasSection.tsx`, `components/ImportCamerasModal.tsx` e `hooks/useRtspTest.ts`.
+
+---
+
 ### [2026-12-14] — Integração com o GLPI: conteúdo do chamado (descrição, mensagens e anexos)
 
 - **Pedido**: ver no painel o conteúdo dos chamados e as mensagens.
