@@ -16,7 +16,12 @@ from schemas import (
     UsuarioUpdate,
 )
 from services import senhas
-from services.contas import contagens_por_conta, obter_conta_plataforma_id, resumo_da_conta
+from services.contas import (
+    atualizar_credenciais_usuario,
+    contagens_por_conta,
+    obter_conta_plataforma_id,
+    resumo_da_conta,
+)
 
 router = APIRouter(prefix="/api/v1/conta", tags=["Conta"])
 
@@ -125,7 +130,7 @@ def atualizar_usuario(
     ctx: Contexto = Depends(exigir_admin_conta),
     db: Session = Depends(get_db),
 ):
-    """Altera um usuário do painel (papel, nome, máquinas liberadas, ativo)."""
+    """Altera um usuário do painel (nome, e-mail, papel, senha, máquinas liberadas, ativo)."""
     usuario = db.query(Usuario).filter(Usuario.id == id, Usuario.conta_id == ctx.conta_id).first()
     if not usuario:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Usuário não encontrado.")
@@ -148,10 +153,13 @@ def atualizar_usuario(
                 detail="A conta precisa de pelo menos um administrador ativo.",
             )
 
-    mudou_seguranca = False
-    if body.senha:
-        usuario.senha_hash = senhas.gerar_hash(body.senha)
-        mudou_seguranca = True
+    mudou_seguranca = atualizar_credenciais_usuario(
+        db,
+        usuario,
+        email_informado="email" in body.model_fields_set,
+        novo_email=body.email,
+        nova_senha=body.senha,
+    )
 
     if body.papel is not None and body.papel != usuario.papel:
         if body.papel not in _PAPEIS_DA_CONTA:

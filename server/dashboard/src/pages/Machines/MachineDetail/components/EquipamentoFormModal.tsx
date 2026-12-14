@@ -4,7 +4,7 @@ import { EqForm, TipoEquipamento } from "../../../../api/types";
 import Modal from "../../../../components/Modal";
 import AgendaBackupCampos from "../../../../components/AgendaBackupCampos";
 import { AgendaBackup, fmtAgenda } from "../../../../utils/agenda";
-import { TIPOS, TIPO_ICONE_EMOJI, USUARIO_SSH_PADRAO, eqFazBackup } from "../utils";
+import { TIPOS, TIPO_ICONE_EMOJI, USUARIO_SSH_PADRAO, eqFazBackup, ehTecvoz } from "../utils";
 import PlanilhaCamerasCampo from "./PlanilhaCamerasCampo";
 import { caminhoAbsoluto } from "../hooks/useCameraImport";
 
@@ -103,10 +103,11 @@ export default function EquipamentoFormModal({ machineId, agenteTipo, agendaMaqu
           {eqForm.tipo === "CAMERA" && (
             <div className="form-group" style={{ marginTop: 12 }}>
               <label className="form-label">Modelo / Fabricante</label>
-              <select className="form-input" value={eqForm.modelo || "Hikvision"} onChange={e => setEqForm({ ...eqForm, modelo: e.target.value })}>
+              <select className="form-input" value={ehTecvoz(eqForm.modelo) ? "Tecvoz" : eqForm.modelo || "Hikvision"} onChange={e => setEqForm({ ...eqForm, modelo: e.target.value })}>
                 <option value="Hikvision">Hikvision / Outro</option>
                 <option value="Intelbras">Intelbras</option>
                 <option value="Grandstream">Grandstream</option>
+                <option value="Tecvoz">Tecvoz</option>
                 <option value="ONVIF">ONVIF Genérico</option>
                 <option value="Motorola">Motorola (ONVIF)</option>
               </select>

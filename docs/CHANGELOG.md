@@ -9,6 +9,22 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-14] — Agente 1.1.99: câmeras Tecvoz, opção no painel e caminho RTSP pelo modelo
+
+- **Painel**: opção **Tecvoz** em "Modelo" (edição da câmera na galeria e câmera avulsa). A importação de planilha mantém o modelo Tecvoz como veio (ex.: `THK-ICB13`).
+- **Agente** (`rtsp_client.py`): `HLC-` usa `/`, `THK-ICB` usa `/Streaming/Channels/1`, `THK-IDM` usa `/cam1/onvif-h264`; só "Tecvoz" tenta os três nessa ordem. Câmera com canal de gravador segue as URLs com canal.
+- **Origem dos caminhos**: camlytics/iSpyConnect (não oficiais) e, para os sem caminho publicado, informação do usuário. Não testado em câmera real.
+- **Painel (junto)**: o botão "Editar RTSP" da galeria passou a se chamar "Editar Câmera".
+- **Versão**: agente e painel 1.1.99.
+
+### [2026-12-14] — Troca de e-mail de acesso (apenas ADMIN/SUPER_ADMIN) com senha padrão `senha12345`
+
+- **Alteração**: permitida a alteração de `email` de usuários da conta em `PUT /api/v1/conta/usuarios/{id}` (`exigir_admin_conta` — apenas `ADMIN` ou `SUPER_ADMIN`) e de administradores da plataforma em `PUT /api/v1/admin/super-admins/{id}` (`exigir_super_admin` — apenas `SUPER_ADMIN`), mantendo `VISUALIZADOR` e `LEITURA` sem permissão de alterar o próprio e-mail.
+- **Senha padrão e sessão**: helper compartilhado `atualizar_credenciais_usuario` (`services/contas.py`) + `SENHA_PADRAO_TROCA_EMAIL = "senha12345"` (`services/senhas.py`). Ao trocar para um e-mail diferente, valida unicidade (`409` se em uso), aplica `senha12345` automaticamente quando nenhuma senha nova é informada e incrementa `token_versao` para invalidar sessões antigas; o usuário continua podendo trocar sua senha livremente em **Minha conta**.
+- **Painel**: campo **E-mail** adicionado no modal de edição em `UsuariosSection.tsx`, modal de edição adicionado para administradores da plataforma em `ContasPage.tsx` (ambos com aviso de redefinição para `senha12345` e logout automático ao editar o próprio acesso) e exibição informativa do e-mail em modo leitura em `MinhaConta.tsx`.
+- **Arquivos**: `server/api/{services/senhas.py, services/contas.py, schemas.py, routers/conta.py, routers/contas_admin.py, tests/test_usuario_troca_email.py}`; `server/dashboard/src/{api/contas.ts, pages/Contas/UsuariosSection.tsx, pages/Contas/ContasPage.tsx, pages/MinhaConta.tsx}`; `PROJECT_SPEC.md`.
+- **Sem breaking change**: sem migração de banco; agente inalterado. Ramo: `helena`.
+
 ### [2026-12-11] — Agente 1.1.98: SMART dos HDs de gravador Hikvision/Motorola no widget, histórico e e-mail
 
 - **Complemento do corte mínimo anterior** (coleta SMART no agente + whitelist + modal do NVR, já no código da 1.1.97 sem release própria): o agente ganha versão própria para levar a coleta aos gravadores.

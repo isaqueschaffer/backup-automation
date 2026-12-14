@@ -5,6 +5,8 @@ import bcrypt
 
 SENHA_MIN = 10
 SENHA_MAX_BYTES = 72  # limite do bcrypt
+# Senha aplicada automaticamente quando ADMIN ou SUPER_ADMIN troca o e-mail de um usuário sem informar nova senha
+SENHA_PADRAO_TROCA_EMAIL = "senha12345"
 # Hash fixo para igualar o tempo de resposta quando o e-mail não existe
 _HASH_FALSO = bcrypt.hashpw(b"senha-inexistente-trilan", bcrypt.gensalt()).decode()
 

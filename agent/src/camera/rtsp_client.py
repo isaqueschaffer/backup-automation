@@ -109,6 +109,18 @@ def _porta_rtsp_aberta(ip: str) -> bool:
         return False
 
 
+# Tecvoz: o caminho RTSP muda por linha de modelo (prefixo). Fontes não oficiais (camlytics/iSpyConnect); a raiz
+# para a linha HLC e para os modelos sem caminho publicado foi informada pelo usuário.
+_CAMINHOS_TECVOZ = (("HLC-", "/"), ("THK-ICB", "/Streaming/Channels/1"), ("THK-IDM", "/cam1/onvif-h264"))
+
+
+def _caminhos_tecvoz(modelo: str) -> list:
+    """Caminhos a tentar: o do prefixo do modelo primeiro; sem prefixo conhecido ("Tecvoz"), todos em ordem."""
+    modelo = modelo.upper()
+    certos = [caminho for prefixo, caminho in _CAMINHOS_TECVOZ if prefixo in modelo]
+    return list(dict.fromkeys(certos + [caminho for _, caminho in _CAMINHOS_TECVOZ]))
+
+
 def test_rtsp_camera(task: Dict[str, Any]) -> Dict[str, Any]:
     """Testa a conexão RTSP da câmera localmente pelo agente e retorna a imagem em base64.
     Tenta até 4 URLs candidatas via TCP (com fallback seletivo para UDP em falhas de conexão/tempo)
@@ -134,6 +146,7 @@ def test_rtsp_camera(task: Dict[str, Any]) -> Dict[str, Any]:
     eh_onvif = "ONVIF" in mod_upper or "ONVIF" in marca_upper
     eh_grandstream = "GRANDSTREAM" in mod_upper or "GRANDSTREAM" in marca_upper or mod_upper.startswith("GXV")
     eh_intelbras = "INTELBRAS" in mod_upper or "INTELBRAS" in marca_upper or mod_upper.startswith("VIP")
+    eh_tecvoz = any(t in f"{marca_upper} {mod_upper}" for t in ("TECVOZ", "THK-", "HLC-"))
 
     # Canal de DVR/NVR (Galeria do Defense/Digifort, câmera com `canal_rtsp`): o modelo padrão é ONVIF e o canal tem de
     # entrar na URL; as URLs de câmera ONVIF avulsa (profile1...) devolveriam sempre a imagem do canal 1
@@ -147,6 +160,9 @@ def test_rtsp_camera(task: Dict[str, Any]) -> Dict[str, Any]:
         urls_candidatas.append(f"rtsp://{usuario}:{senha_enc}@{ip}:554/cam/realmonitor?channel={ch}&subtype=0")
         urls_candidatas.append(f"rtsp://{usuario}:{senha_enc}@{ip}:554/Streaming/Channels/{ch}01")
         urls_candidatas.append(f"rtsp://{usuario}:{senha_enc}@{ip}:554/profile{ch}")
+    elif eh_tecvoz and not gravador and (direct_cam or not canal):
+        # Só câmera avulsa: canal de gravador segue as URLs com canal, senão viria sempre a imagem do canal 1
+        urls_candidatas += [f"rtsp://{usuario}:{senha_enc}@{ip}:554{c}" for c in _caminhos_tecvoz(modelo)]
     elif eh_motorola and not direct_cam and canal and int(canal) > 1:
         # NVR tradicional Motorola (NVMS-9000) com canais de hardware
         urls_candidatas.append(f"rtsp://{usuario}:{senha_enc}@{ip}:554/chID={canal}&streamType=main")
@@ -282,7 +298,7 @@ def test_rtsp_camera(task: Dict[str, Any]) -> Dict[str, Any]:
     if motivos:
         msg = "; ".join(motivos)
         if "Caminho RTSP não encontrado" in msg:
-            msg += " (confira o modelo da câmera: Hikvision, Intelbras, Grandstream ou ONVIF)"
+            msg += " (confira o modelo da câmera: Hikvision, Intelbras, Grandstream, Tecvoz ou ONVIF)"
         msg = msg[:320]
         return {"success": False, "error_message": f"FALHA RTSP ({ip}): {msg}"}
 
@@ -315,7 +331,7 @@ def _motivo_ao_vivo(stderr: str) -> str:
     if "401 Unauthorized" in stderr:
         return "Usuário/senha RTSP recusados pela câmera"
     if any(e in stderr for e in ["404 Not Found", "400 Bad Request"]):
-        return "Caminho RTSP não encontrado: confira o modelo da câmera (Hikvision, Intelbras, Grandstream ou ONVIF)"
+        return "Caminho RTSP não encontrado: confira o modelo da câmera (Hikvision, Intelbras, Grandstream, Tecvoz ou ONVIF)"
     if any(e in stderr for e in ["Connection refused", "timed out", "No route to host", "Network is unreachable"]):
         return "Porta RTSP 554 inacessível"
     linhas = [linha.strip() for linha in stderr.split('\n') if linha.strip()]

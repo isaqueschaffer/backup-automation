@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { createEquipamento, deleteEquipamento } from "../../../../api/client";
 import { NVR } from "../../../../api/types";
-import { ToastFn } from "../utils";
+import { ToastFn, ehTecvoz } from "../utils";
 import { useConfirm } from "../../../../components/ConfirmDialog";
 
 // Parser robusto de CSV (suporta aspas e delimitadores no meio do texto)
@@ -264,6 +264,7 @@ export function rowsToCameras(
       if (proto.includes("INTELBRAS")) modelo = "Intelbras";
       else if (proto.includes("ONVIF") || proto.includes("MOTOROLA") || proto.includes("MTI")) modelo = "ONVIF";
       else if (proto.includes("GRANDSTREAM")) modelo = "Grandstream";
+      if (ehTecvoz(proto)) modelo = proto.slice(0, 50);
 
       out.push({
         name,
@@ -345,7 +346,9 @@ export function rowsToCameras(
     let modelo = "";
     if (idxModelo >= 0) {
       const cellModelo = cleanCell(cols[idxModelo]).toUpperCase();
-      if (cellModelo.includes("INTELBRAS")) modelo = "Intelbras";
+      // Tecvoz fica com o texto da planilha: o prefixo do modelo decide o caminho RTSP
+      if (ehTecvoz(cellModelo)) modelo = cleanCell(cols[idxModelo]).slice(0, 50);
+      else if (cellModelo.includes("INTELBRAS")) modelo = "Intelbras";
       else if (cellModelo.includes("HIKVISION") || cellModelo.includes("HIKV")) modelo = "Hikvision";
       else if (cellModelo.includes("GRANDSTREAM")) modelo = "Grandstream";
       else if (cellModelo.includes("ONVIF") || cellModelo.includes("MOTOROLA") || cellModelo.includes("MTI")) modelo = "ONVIF";
@@ -356,7 +359,9 @@ export function rowsToCameras(
     // 2) Fallback: heurística pela linha inteira (quando não há coluna dedicada ou célula vazia)
     if (!modelo) {
       const rowStr = cols.join(" ").toUpperCase();
-      if (rowStr.includes("HIKVISION") || rowStr.includes("HIKV")) modelo = "Hikvision";
+      const tecvoz = rowStr.match(/(THK|HLC)-[A-Z0-9/]+/)?.[0] || (rowStr.includes("TECVOZ") ? "Tecvoz" : "");
+      if (tecvoz) modelo = tecvoz.slice(0, 50);
+      else if (rowStr.includes("HIKVISION") || rowStr.includes("HIKV")) modelo = "Hikvision";
       else if (rowStr.includes("INTELBRAS")) modelo = "Intelbras";
       else if (rowStr.includes("GRANDSTREAM")) modelo = "Grandstream";
       else if (rowStr.includes("ONVIF") || rowStr.includes("MOTOROLA") || rowStr.includes("MTI")) modelo = "ONVIF";
