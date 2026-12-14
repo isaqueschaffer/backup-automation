@@ -29,7 +29,7 @@ from sqlalchemy.orm import Session
 from database import get_db
 from models import McpOauthCliente, McpOauthCodigo, McpToken, Usuario
 from services import senhas
-from services.dashboards.compartilhamento import LimitadorJanela, ip_do_cliente
+from services.dashboards.compartilhamento import LimitadorJanela, chave_limite_ip, ip_do_cliente
 
 from .tokens import (
     ACCESS_VALIDADE, PREFIXO_ACCESS, PREFIXO_REFRESH, REFRESH_VALIDADE,
@@ -175,7 +175,7 @@ def _erro_oauth(codigo: str, descricao: str, status: int = 400) -> JSONResponse:
 
 @router.post("/oauth/register")
 async def registrar_cliente(request: Request, db: Session = Depends(get_db)):
-    ip = ip_do_cliente(request)
+    ip = chave_limite_ip(ip_do_cliente(request))
     if not limite_registro.disponivel(ip):
         return _erro_oauth("invalid_request", "Muitos registros. Tente mais tarde.", 429)
     limite_registro.registrar(ip)
@@ -325,7 +325,7 @@ def _autorizar_login(request: Request, db: Session, form) -> HTMLResponse | Redi
 
     email = str(form.get("email") or "").strip().lower()
     senha = str(form.get("senha") or "")
-    ip = ip_do_cliente(request)
+    ip = chave_limite_ip(ip_do_cliente(request))
     if not limite_login.disponivel(ip):
         return _tela_login(cliente, campos, "Muitas tentativas. Tente de novo em alguns minutos.", email)
     usuario = db.query(Usuario).filter(Usuario.email == email).first() if email else None

@@ -9,6 +9,17 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-14] — Conformidade com a Fábrica: segurança, CI, fontes locais, logo e documentos de fundação
+
+- **Origem**: relatório `docs/fundacao/conformidade-2026-12-14.md` (149 itens não conformes). Decisões do dono: produto **hospedado** (seções 2, 11, 12, 14 e 15 viram "decidido diferente", ADR 0001), licença **proprietária** (`LICENSE`), publicação sem revisão humana obrigatória mantida (ADR 0003), schema sem migrations mantido como dívida com plano Alembic (ADR 0004).
+- **Limite de login (6.7)**: `chave_limite_ip` conta IPv6 pelo prefixo /64 e IPv4 mapeado como IPv4 (login, OAuth do MCP e link público do dashboard; log e auditoria continuam com o IP inteiro). `LimitadorJanela` não cria chave em `disponivel`, apaga a chave quando a fila esvazia e varre as ociosas a cada 60 s. Testes em `tests/test_limite_login.py`.
+- **CI (7.4, 5.17)**: o job `API (pytest)` sobe um PostgreSQL 16.4 e roda `test_isolamento_contas.py` com `TRILAN_TESTE_ISOLAMENTO=1`; o passo falha se o teste for pulado. O job `Regras da auditoria de merge` roda o gitleaks 8.30.1 (binário com SHA-256 conferido) no intervalo do push/PR, com `.gitleaks.toml` (regras padrão + `sk_trilan_` e `dsh_`). Hook opcional `tools/hooks/pre-commit`. Nomes dos jobs inalterados (ruleset).
+- **Painel (4.5, 2.7)**: fontes Inter e Plus Jakarta Sans servidas de `public/fonts/` (OFL junto), sem Google Fonts. Logo da Trilan (`src/assets/logo-trilan.svg`) na barra lateral, no login, no topo do celular e no favicon, sobre um cartão claro (`--marca-fundo`) para ler bem no tema escuro.
+- **Documentos**: `VISION.md`, `SECURITY.md`, `GOVERNANCE.md`, `CONTRIBUTING.md`, `docs/adr/0001`–`0007` e `docs/fundacao/` (contatos externos, design system, custos e `pendencias.md` com o que esta rodada não resolve e o que falta o dono confirmar).
+- **Achados registrados, não corrigidos**: senha do SMTP gravada sem cifra em `settings`; no histórico antigo (agosto/setembro de 2026, arquivos já removidos) há uma chave `sk_trilan_` que parece real e uma `AES_KEY_HEX`: trocar a chave da máquina se ainda ativa.
+
+---
+
 ### [2026-12-14] — Merge da producao no isaque (PR #9 da Helena e PR #10 do Wellington)
 
 - **Incorporado**: PR #9 (`helena`: tela da máquina sem "Câmeras da máquina (teste de imagem)", entrada abaixo) e PR #10 (`integração-wellington`: visual novo do painel em verde-floresta, animações, `Topbar`/`Contador` novos e tema escuro com botão sol/lua; a escolha fica em `localStorage` `trilan.tema` e um script no `index.html` aplica o tema antes de desenhar, sem piscar; fonte Plus Jakarta Sans).

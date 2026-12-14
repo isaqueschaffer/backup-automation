@@ -10,6 +10,7 @@ Credenciais e chaves de API **nunca** são gravadas nestes scripts: passe por ar
 | Arquivo | Para que serve | Uso |
 |---|---|---|
 | `verificar_regras.py` | Verificações da auditoria de merge (CLAUDE.md) nas linhas adicionadas: segredo, arquivo de credencial ou binário grande reprovam; REGRA-001, REGRA-010, `verify=False` novo e a senha padrão em lugar novo viram aviso. Roda no CI (`.github/workflows/ci.yml`) | `python tools/verificar_regras.py <commit_base> [<commit_final>]` |
+| `hooks/pre-commit` | Hook opcional: roda o `gitleaks` no que está em stage e bloqueia o commit se achar segredo (sem o binário, só avisa e libera). As regras ficam em `.gitleaks.toml` (raiz); o CI faz a mesma varredura nos commits enviados | `git config core.hooksPath tools/hooks` (uma vez por clone; em Linux/macOS, `chmod +x tools/hooks/pre-commit`). Binário: <https://github.com/gitleaks/gitleaks/releases> no `PATH` ou em `GITLEAKS_BIN` |
 
 ## Testes ponta a ponta (só no ambiente local, nunca contra a produção)
 

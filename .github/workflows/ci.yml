@@ -31,7 +31,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Verificar linhas adicionadas
+      - name: Intervalo de commits do push/PR
         shell: bash
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
@@ -43,7 +43,27 @@ jobs:
           if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BASE" 2>/dev/null; then
             BASE="HEAD~1"
           fi
-          python tools/verificar_regras.py "$BASE" HEAD
+          echo "BASE=$BASE" >> "$GITHUB_ENV"
+      - name: Verificar linhas adicionadas
+        shell: bash
+        run: python tools/verificar_regras.py "$BASE" HEAD
+      # Varredura de segredos (item 5.17 do relatório de conformidade de 14/12/2026): o repositório é público.
+      # Binário de release com versão fixa e SHA-256 conferido (o mesmo do gitleaks_8.30.1_checksums.txt do
+      # release; sem action de terceiros). Só o intervalo do push/PR; regras em .gitleaks.toml. Para subir a
+      # versão: trocar GITLEAKS_VERSAO e GITLEAKS_SHA256 (linux_x64 do checksums.txt do release novo).
+      - name: Varredura de segredos (gitleaks)
+        shell: bash
+        env:
+          GITLEAKS_VERSAO: "8.30.1"
+          GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+        run: |
+          set -euo pipefail
+          arq="gitleaks_${GITLEAKS_VERSAO}_linux_x64.tar.gz"
+          dir="$(mktemp -d)"
+          curl -fsSL -o "$dir/$arq" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSAO}/$arq"
+          echo "${GITLEAKS_SHA256}  $dir/$arq" | sha256sum -c -
+          tar -xzf "$dir/$arq" -C "$dir" gitleaks
+          "$dir/gitleaks" git --config .gitleaks.toml --log-opts="${BASE}..HEAD" --redact --no-banner --verbose .
 
   api:
     name: API (pytest)
@@ -51,6 +71,22 @@ jobs:
     defaults:
       run:
         working-directory: server/api
+    # PostgreSQL só para o teste de isolamento entre contas (item 7.4 do relatório de conformidade de 14/12/2026);
+    # o resto da suíte roda em SQLite em memória.
+    services:
+      postgres:
+        image: postgres:16.4-alpine
+        env:
+          POSTGRES_USER: trilan
+          POSTGRES_PASSWORD: trilan_ci
+          POSTGRES_DB: trilan_teste
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U trilan -d trilan_teste"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -59,7 +95,21 @@ jobs:
           cache: pip
           cache-dependency-path: server/api/requirements*.txt
       - run: pip install -r requirements-dev.txt
-      - run: python -m pytest tests -q -p no:cacheprovider -rs
+      # O teste de isolamento fica de fora aqui (pede PostgreSQL e abre o app com o banco dele): roda no passo seguinte
+      - run: python -m pytest tests -q -p no:cacheprovider -rs --ignore=tests/test_isolamento_contas.py
+      - name: Isolamento entre contas (PostgreSQL)
+        env:
+          TRILAN_TESTE_ISOLAMENTO: "1"
+          DATABASE_URL: postgresql://trilan:trilan_ci@localhost:5432/trilan_teste
+          SECRET_KEY: ci_secret_key_1234567890123456789012
+          ADMIN_PASSWORD: senha_de_teste_ci
+        run: |
+          set -o pipefail
+          export FERNET_KEY="$(python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')"
+          python -m pytest tests/test_isolamento_contas.py -q -p no:cacheprovider -rs | tee isolamento.txt
+          # Pulado = prova nada: o passo tem de falhar se o teste não rodou e passou
+          grep -Eq '(^|[^0-9])1 passed' isolamento.txt && ! grep -Eqi 'skipped' isolamento.txt \
+            || { echo "::error::O teste de isolamento entre contas não rodou (pulado ou ausente)"; exit 1; }
 
   agente:
     name: Agente (unittest, Windows)

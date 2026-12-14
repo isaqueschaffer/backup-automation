@@ -2,8 +2,9 @@ import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";
 import { apiErrorMessage } from "../utils/errors";
-import { Lock, Mail, Server } from "lucide-react";
+import { Lock, Mail } from "lucide-react";
 import pkg from "../../package.json";
+import logoTrilan from "../assets/logo-trilan.svg";
 
 export default function Login() {
   const [email, setEmail] = useState("");
@@ -43,8 +44,8 @@ export default function Login() {
     <div className="login-page">
       <div className="login-card">
         <div className="login-logo">
-          <div className="login-logo-icon">
-            <Server size={28} color="white" style={{ flexShrink: 0 }} />
+          <div className="login-logo-icon" aria-hidden="true">
+            <img src={logoTrilan} alt="" />
           </div>
           <div className="login-logo-title">
             TRILAN BACKUPS{" "}

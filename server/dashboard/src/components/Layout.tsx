@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { observarTabelasCartoes } from "../utils/tabelaCartoes";
 import { useLocation } from "react-router-dom";
-import { Menu, Server } from "lucide-react";
+import { Menu } from "lucide-react";
+import logoTrilan from "../assets/logo-trilan.svg";
 import Sidebar from "./Sidebar";
 import Topbar from "./Topbar";
 import AvisoConta from "./AvisoConta";
@@ -66,7 +67,7 @@ export default function Layout({ children }: { children: ReactNode }) {
           <Menu size={22} />
         </button>
         <span className="mobile-topbar-title">
-          <Server size={16} /> TRILAN BACKUPS
+          <img src={logoTrilan} alt="" className="mobile-topbar-logo" /> TRILAN BACKUPS
         </span>
       </header>
       <div

@@ -69,6 +69,8 @@ hífen. Datas no nome em `AAAA-MM-DD` (`2026-10-27-sincronizacao-onedrive.md`).
 | Componente reutilizado por mais de uma página | `server/dashboard/src/components/` (não dentro de `pages/`) |
 | Histórico de mudanças | `docs/CHANGELOG.md` (entrada nova no topo, nunca reescrever as antigas) |
 | Estado atual, regras, decisões, rotas, variáveis | `PROJECT_SPEC.md` |
+| Decisão nova de arquitetura, modelo ou processo (ADR) | `docs/adr/NNNN-assunto.md` e a linha no índice de `docs/adr/README.md` (os ADR-001 a 009 antigos ficam no `PROJECT_SPEC.md`) |
+| Documentos de fundação (contatos externos, design system, custos, pendências) | `docs/fundacao/`. Os de entrada da raiz (`VISION.md`, `SECURITY.md`, `GOVERNANCE.md`, `CONTRIBUTING.md`, `LICENSE`) são exceção ao nome em minúsculas |
 | Material antigo, só consulta | `archive/` (com uma linha no `archive/README.md`) |
 | Credenciais locais das IAs | `.credenciais/` (fora do git) |
 | Binários (exe, imagem do container) | release do GitHub, nunca no git (ADR-008) |

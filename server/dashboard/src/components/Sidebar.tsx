@@ -3,6 +3,7 @@ import { NavLink, useNavigate } from "react-router-dom";
 import { useAuth, useRotulos, useSuperAdmin } from "../contexts/AuthContext";
 import { fetchContas } from "../api/contas";
 import type { Conta } from "../api/types";
+import logoTrilan from "../assets/logo-trilan.svg";
 import {
   LayoutDashboard,
   Users,
@@ -82,7 +83,7 @@ export default function Sidebar({ aberta = false, onFechar, onOcultar }: Sidebar
       <div className="sidebar-logo">
         <div className="sidebar-logo-mark">
           <div className="sidebar-logo-icon" aria-hidden="true">
-            <Server size={16} color="white" style={{ flexShrink: 0 }} />
+            <img src={logoTrilan} alt="" />
           </div>
           <div className="sidebar-logo-text">
             <span className="sidebar-logo-title">Trilan</span>
