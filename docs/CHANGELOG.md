@@ -9,6 +9,22 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-14] — Merge da producao no isaque (PR #9 da Helena e PR #10 do Wellington)
+
+- **Incorporado**: PR #9 (`helena`: tela da máquina sem "Câmeras da máquina (teste de imagem)", entrada abaixo) e PR #10 (`integração-wellington`: visual novo do painel em verde-floresta, animações, `Topbar`/`Contador` novos e tema escuro com botão sol/lua; a escolha fica em `localStorage` `trilan.tema` e um script no `index.html` aplica o tema antes de desenhar, sem piscar; fonte Plus Jakarta Sans).
+- **Auditoria**: só `server/dashboard` e changelog; sem data com fuso, sem segredos, sem rota nova (REGRA-010 não se aplica), sem compose, modelos, migrações ou requirements. Nada bloqueado.
+- **Arquivos (PR #10)**: `server/dashboard/index.html`, `src/index.css`, `src/utils/tema.ts`, `src/components/{Topbar,Contador,Sidebar,Layout}.tsx` e ajustes de cor em várias telas.
+
+---
+
+### [2026-12-14] — Tela da máquina sem "Câmeras da máquina (teste de imagem)"
+
+- **Alteração**: a seção saiu da tela da máquina em todas as contas; o teste de imagem é feito na Galeria do equipamento.
+- **Dados**: nenhuma câmera avulsa (tipo `CAMERA`) foi apagada. Elas continuam no banco, no "Sincronizar da Máquina" e no apoio do Digifort sem galeria, mas não aparecem mais na tela.
+- **Arquivos**: `server/dashboard/src/pages/Machines/MachineDetail/{index.tsx, hooks/useCameraImport.ts, components/NVRCamerasGalleryModal.tsx}`; removidos `components/CamerasSection.tsx`, `components/ImportCamerasModal.tsx` e `hooks/useRtspTest.ts`.
+
+---
+
 ### [2026-12-14] — Integração com o GLPI: conteúdo do chamado (descrição, mensagens e anexos)
 
 - **Pedido**: ver no painel o conteúdo dos chamados e as mensagens.

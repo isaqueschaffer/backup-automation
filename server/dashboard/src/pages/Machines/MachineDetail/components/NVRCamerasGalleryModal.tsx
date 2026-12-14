@@ -389,7 +389,7 @@ export default function NVRCamerasGalleryModal({ machineId, nvrId, nvrName, eqTi
     }
   };
 
-  // Copia as câmeras já importadas em "Câmeras da Máquina" (tipo CAMERA) para a galeria deste equipamento
+  // Copia as câmeras avulsas já cadastradas na máquina (tipo CAMERA) para a galeria deste equipamento
   const sincronizarDaMaquina = async () => {
     setVmsBusy(true);
     try {
@@ -655,8 +655,8 @@ ${AVISO_FORA_DA_NOITE}` : ""}`
       </button>
       <button className="btn btn-secondary btn-sm" disabled={vmsBusy} onClick={sincronizarDaMaquina}
         style={{ display: "flex", alignItems: "center", gap: 6 }} title={eqTipo === "DEFENSE"
-          ? "Copia as câmeras de 'Câmeras da Máquina' e traz as que o Defense lista e ainda não estão na galeria (ex.: canais de DVR/NVR)"
-          : "Copia as câmeras já importadas em 'Câmeras da Máquina' para esta galeria"}>
+          ? "Copia as câmeras avulsas já cadastradas na máquina e traz as que o Defense lista e ainda não estão na galeria (ex.: canais de DVR/NVR)"
+          : "Copia as câmeras avulsas já cadastradas na máquina para esta galeria"}>
         <RefreshCw size={13} /> Sincronizar da Máquina
       </button>
       <button className="btn btn-secondary btn-sm" disabled={vmsBusy} onClick={() => abrirEdicaoRtsp()}

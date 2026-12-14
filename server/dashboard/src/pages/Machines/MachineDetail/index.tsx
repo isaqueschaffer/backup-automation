@@ -15,16 +15,13 @@ import {
   AGENT_PING_INTERVAL_MS, OVERDUE_FAST_POLL_MS, serverUtcMs,
   buildEqPayload, emptyEqForm, eqToForm, parseEmails
 } from "./utils";
-import { useCameraImport } from "./hooks/useCameraImport";
 import { enviarPlanilhaVms, mensagemDeErro } from "./planilhaVms";
-import { useRtspTest } from "./hooks/useRtspTest";
 import MachineHeader from "./components/MachineHeader";
 import MachineInfoCards from "./components/MachineInfoCards";
 import HardwareCard from "./components/HardwareCard";
 import EqCard from "./components/EqCard";
 import { EQ_TIPO_ORDEM, eqCor, eqIcone, eqRotulo } from "./components/eqTipos";
 import BackupHistory from "./components/BackupHistory";
-import CamerasSection from "./components/CamerasSection";
 import AgentLogs, { FiltrosLogsState } from "./components/AgentLogs";
 import EquipamentoFormModal from "./components/EquipamentoFormModal";
 import EditMachineModal, { EditMachineForm } from "./components/EditMachineModal";
@@ -39,7 +36,6 @@ import AntenasModal from "./components/AntenasModal";
 import HikCentralModal from "./components/HikCentralModal";
 import PabxModal from "./components/PabxModal";
 import HistoricoAba from "./historico/HistoricoAba";
-import ImportCamerasModal from "./components/ImportCamerasModal";
 import { usePodeTestar, useSomenteLeitura } from "../../../contexts/AuthContext";
 import AbrirChamadoModal from "../../../components/glpi/AbrirChamadoModal";
 import { useGlpiAtivo } from "../../../components/glpi/useGlpiAtivo";
@@ -230,7 +226,7 @@ export default function MachineDetail() {
     return () => { cancelled = true; clearInterval(t); };
   }, [fastPoll, id]);
 
-  const cameras = equipamentos.filter(e => e.tipo === "CAMERA");
+  // Câmeras avulsas (tipo CAMERA) não aparecem mais na tela: o teste de imagem é feito na Galeria
   const otherEquipamentos = equipamentos.filter(e => e.tipo !== "CAMERA");
 
   const nomesEquipamentos = useMemo(() => {
@@ -260,16 +256,6 @@ export default function MachineDetail() {
     const prox = new Set(prev);
     if (prox.has(tipo)) prox.delete(tipo); else prox.add(tipo);
     return prox;
-  });
-
-  const {
-    fileInputRef, importFile, deleteAll,
-    modalImport, mudarOpcaoNome, cancelarImportacao, confirmarImportacao,
-  } = useCameraImport({
-    machineId: id, cameras, setBusy: setLoading, reload: load, toast,
-  });
-  const { isTesting, testResults, hasImages, testAll, downloadImages } = useRtspTest({
-    machineId: id, equipamentos, machineName: machine?.name, toast,
   });
 
   const openEqModal = (form: EqForm, eqId: string | null) => {
@@ -515,7 +501,7 @@ export default function MachineDetail() {
               <ChevronRight size={15} style={{ flexShrink: 0, color: "var(--text-muted)" }} />
             )}
             <Server size={15} /> Equipamentos
-            <span style={{ marginLeft: 8, fontSize: 12, fontWeight: 600, padding: "2px 8px", borderRadius: 999, background: "rgba(255,255,255,0.06)", color: "var(--text-muted)" }}>
+            <span style={{ marginLeft: 8, fontSize: 12, fontWeight: 600, padding: "2px 8px", borderRadius: 999, background: "rgb(var(--tinta) / 0.06)", color: "var(--text-muted)" }}>
               {otherEquipamentos.length}
             </span>
           </button>
@@ -561,7 +547,7 @@ export default function MachineDetail() {
                   >
                     {aberto ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                     {eqIcone(g.tipo, 14)} {eqRotulo(g.tipo)}
-                    <span style={{ fontSize: 11, fontWeight: 600, padding: "1px 7px", borderRadius: 999, background: "rgba(255,255,255,0.06)", color: "var(--text-muted)" }}>{g.itens.length}</span>
+                    <span style={{ fontSize: 11, fontWeight: 600, padding: "1px 7px", borderRadius: 999, background: "rgb(var(--tinta) / 0.06)", color: "var(--text-muted)" }}>{g.itens.length}</span>
                   </button>
                   {aberto && (
                     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -598,27 +584,6 @@ export default function MachineDetail() {
 
       {/* ── Histórico de Backups ── */}
       <BackupHistory backups={backups} />
-
-      {/* ── Câmeras (Teste RTSP) ── */}
-      <CamerasSection
-        cameras={cameras}
-        testResults={testResults}
-        isTesting={isTesting}
-        loading={loading}
-        hasImages={hasImages}
-        fileInputRef={fileInputRef}
-        onImportFile={importFile}
-        onImportClick={() => fileInputRef.current?.click()}
-        onDeleteAll={deleteAll}
-        onAdd={() => openEqModal(emptyEqForm({ tipo: "CAMERA", username: "admin", password: "navarro@123", modelo: "Hikvision" }), null)}
-        onEdit={cam => openEqModal(emptyEqForm({
-          tipo: "CAMERA", name: cam.name, ip: cam.ip, username: cam.username, password: "",
-          modelo: cam.config_extra?.modelo || "Hikvision",
-        }), cam.id)}
-        onRemove={cam => handleDeleteEquipamento(cam.id, cam.name)}
-        onDownloadImages={downloadImages}
-        onTestAll={testAll}
-      />
 
       {/* ── Histórico de Eventos do Agente ── */}
       <AgentLogs
@@ -772,22 +737,6 @@ export default function MachineDetail() {
           telemetry={showTelemetryModal.telemetry}
           onClose={() => setShowTelemetryModal({ show: false, nvrId: "", nvrName: "", telemetry: null })}
           onMarcarVazio={somenteLeitura ? undefined : (posicao) => handleMarcarDiscoVazio(showTelemetryModal.nvrId, posicao)}
-        />
-      )}
-
-      {/* ── Modal: Importar Câmeras da Planilha (Teste RTSP) ── */}
-      {modalImport && (
-        <ImportCamerasModal
-          fileName={modalImport.fileName}
-          cameras={modalImport.cameras}
-          totalLinhas={modalImport.rows.length}
-          temOpcaoNomeDescricao={modalImport.temOpcaoNomeDescricao}
-          opcaoNome={modalImport.opcaoNome}
-          onMudarOpcaoNome={mudarOpcaoNome}
-          exemploNome={modalImport.exemploNome}
-          exemploDescricao={modalImport.exemploDescricao}
-          onConfirmar={confirmarImportacao}
-          onClose={cancelarImportacao}
         />
       )}
     </>

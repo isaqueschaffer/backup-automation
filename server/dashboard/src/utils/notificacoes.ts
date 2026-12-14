@@ -20,7 +20,7 @@ export const ICONE_NOTIFICACAO: Record<TipoNotificacao, typeof AlertTriangle> = 
 export const COR_NOTIFICACAO: Record<TipoNotificacao, string> = {
   LICENCA_UNM2000: "var(--warn)",
   BACKUP_FALHOU: "var(--err)",
-  AGENTE_OFFLINE: "var(--accent)",
+  AGENTE_OFFLINE: "var(--warn)",
   PERSONALIZADA: "var(--ok)",
   CAMERA_OFFLINE: "var(--err)",
   ALARME: "var(--err)",
