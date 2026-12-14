@@ -17,7 +17,7 @@ O relatório geral do mesmo dia é `conformidade-2026-12-14.md`.
 
 - **Banco de produção: não medido.** A API do Dokploy respondeu `530` nas duas tentativas. Além disso, o Dokploy configurado nesta máquina (`dokploy.wellmfa.com.br`, em `~/.cerebro/dokploy.env`) não parece ser o que hospeda o Trilan Backups. O acesso ao da Trilan fica no `CLAUDE.local.md` de outra máquina. Não houve nenhuma conexão com o banco de produção.
 - **Banco igual ao de produção, local.** Subi um PostgreSQL 16.2 portátil (`pgserver`, num ambiente de rascunho fora do repositório) e deixei a própria API criar o schema do zero (`create_all` mais as migrações de `main.py`). Não houve nenhum erro de migração. Saíram 25 tabelas, todas com chave primária.
-- **Teste de isolamento rodado de verdade.** `tests/test_isolamento_contas.py`, com `TRILAN_TESTE_ISOLAMENTO=1` e esse Postgres, deu `1 passed in 9.91s`. Ele cria três contas (A, B e uma vencida) e tenta ler e escrever através delas pelas rotas.
+- **Teste de isolamento rodado de verdade.** `tests/test_isolamento_contas.py`, com a variável `TRILAN_TESTE_ISOLAMENTO` ligada e esse Postgres, deu `1 passed in 9.91s`. Ele cria três contas (A, B e uma vencida) e tenta ler e escrever através delas pelas rotas.
 
 ## Resultado por item
 
@@ -30,7 +30,7 @@ O relatório geral do mesmo dia é `conformidade-2026-12-14.md`.
 | 6.12 | F | Conforme | `auth.py:_montar_contexto` relê o usuário no banco a cada requisição e recusa conta inativa ou `token_versao` diferente |
 | 7.1 | F | Não conforme | 9 das 25 tabelas têm `conta_id`. As outras chegam à conta pela máquina (`clients.conta_id`), e não há cerca |
 | 7.2 | F | Não conforme | Não há porta única: cada rota faz `db.query` e aplica o filtro da conta |
-| 7.4 | F | Não conforme | O teste **passa** contra o Postgres, mas tem duas falhas de forma: monta um cenário fixo em vez de ler o catálogo, e **no CI ele é pulado**, porque o job `API (pytest)` não define `TRILAN_TESTE_ISOLAMENTO=1` nem tem Postgres. Ao rodar junto com `test_isolamento_maquina.py`, ele caiu no SQLite e falhou (`no such table: usuarios`): um arquivo de teste antigo troca o banco do processo |
+| 7.4 | F | Não conforme | O teste **passa** contra o Postgres, mas tem duas falhas de forma: monta um cenário fixo em vez de ler o catálogo, e **no CI ele é pulado**, porque o job `API (pytest)` não define a variável `TRILAN_TESTE_ISOLAMENTO` ligada nem tem Postgres. Ao rodar junto com `test_isolamento_maquina.py`, ele caiu no SQLite e falhou (`no such table: usuarios`): um arquivo de teste antigo troca o banco do processo |
 | 7.5 | F | Não se aplica | O banco não tem papéis separados para a aplicação |
 | 7.6 | F | Não conforme | As chaves estrangeiras não levam a conta: por exemplo `nvrs.client_id → clients` e `backups.client_id → clients`. Nada no banco impede um equipamento de uma conta apontar para a máquina de outra; quem impede é o código |
 | 7.10 | F | Não se aplica | Idem 7.5 |
@@ -51,7 +51,7 @@ O relatório geral do mesmo dia é `conformidade-2026-12-14.md`.
 ## O que fazer primeiro
 
 1. **Cifrar a senha do SMTP** como as outras (`services/segredos_config.py` já faz isso para outros campos).
-2. **Rodar o teste de isolamento no CI com Postgres:** um serviço `postgres` no job da API, `TRILAN_TESTE_ISOLAMENTO=1`, e o teste falhar se for pulado.
+2. **Rodar o teste de isolamento no CI com Postgres:** um serviço `postgres` no job da API, a variável `TRILAN_TESTE_ISOLAMENTO` ligada, e o teste falhar se for pulado.
 3. **Conferir na produção** (precisa do acesso ao Dokploy da Trilan): se a porta do Postgres está fechada para fora, com que usuário a API conecta, e se existe cópia diária com uma restauração já testada.
 4. **Índices** nas quatro chaves estrangeiras acima.
 5. **Migrations de verdade** (Alembic, por carimbo de tempo), com o CI criando o banco por elas.
