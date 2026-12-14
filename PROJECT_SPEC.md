@@ -317,7 +317,7 @@ No ambiente local (`docker-compose.local.yml`) o layout é outro: Nginx na porta
 | nome | VARCHAR(255) | str | NOT NULL | — |
 | ip / username | VARCHAR(50) / VARCHAR(100) | str | NULL | Conexão RTSP individual (DIGIFORT e DEFENSE; NULL em NVR comum) |
 | password | TEXT | str | NULL | Fernet quando preenchida (REGRA-004) |
-| modelo | VARCHAR(50) | str | NULL | Hikvision, Intelbras, Grandstream, ONVIF, Motorola |
+| modelo | VARCHAR(50) | str | NULL | Hikvision, Intelbras, Grandstream, ONVIF, Motorola, Tecvoz (ou o modelo Tecvoz, ex.: THK-ICB13: o prefixo decide o caminho RTSP) |
 | canal_rtsp | INTEGER | int | NULL | Canal da câmera dentro do equipamento do IP; obrigatório na prática quando o mesmo IP é usado por 2 ou mais câmeras da Galeria (gravador/encoder com vários canais) |
 | pasta_gravacao | VARCHAR(255) | str | NULL | DIGIFORT: pasta de gravação da câmera (chave do vínculo; aprendida pelo nome igual no relatório; a câmera pode ser renomeada depois) |
 | perfect_image_base64 | TEXT | str | NULL | Imagem de referência |

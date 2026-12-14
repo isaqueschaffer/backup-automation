@@ -26,6 +26,7 @@ import PlanilhaVmsModal from "./PlanilhaVmsModal";
 import BarraLeituraCameras from "./BarraLeituraCameras";
 import { useLeituraCameras } from "../useLeituraCameras";
 import { useCelular } from "../../../../utils/useCelular";
+import { ehTecvoz } from "../utils";
 import { propsClicavel } from "../../../../utils/clicavel";
 
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024; // arquivo original
@@ -694,240 +695,240 @@ ${AVISO_FORA_DA_NOITE}` : ""}`
             )}
             {/* Ações em lote */}
             {!somenteLeitura && mostrarLista && (
-            <div style={{ display: "flex", gap: 12, flexWrap: "wrap", padding: "14px 16px", borderBottom: "1px solid var(--border)", background: "var(--surface-50)" }}>
-              {grupoLote("ref", <Image size={15} color="#10b981" />, "Referência ideal", faltaRef,
-                "Anexada no e-mail quando a câmera fica offline. Ao vivo; câmera offline usa a gravação mais recente.")}
-              {grupoLote("noite", <Moon size={15} color="var(--primary)" />, "Imagem da noite", faltaNoite,
-                "Madrugada (00h–06h) mais recente com gravação, até 15 dias. Não roda mais durante o backup.")}
-            </div>
+              <div style={{ display: "flex", gap: 12, flexWrap: "wrap", padding: "14px 16px", borderBottom: "1px solid var(--border)", background: "var(--surface-50)" }}>
+                {grupoLote("ref", <Image size={15} color="#10b981" />, "Referência ideal", faltaRef,
+                  "Anexada no e-mail quando a câmera fica offline. Ao vivo; câmera offline usa a gravação mais recente.")}
+                {grupoLote("noite", <Moon size={15} color="var(--primary)" />, "Imagem da noite", faltaNoite,
+                  "Madrugada (00h–06h) mais recente com gravação, até 15 dias. Não roda mais durante o backup.")}
+              </div>
             )}
 
             <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
               {/* Lateral: canais */}
               {mostrarLista && (
-              <div style={{ width: celular ? "100%" : 270, borderRight: celular ? "none" : "1px solid var(--border)", display: "flex", flexDirection: "column", background: "var(--surface-50)" }}>
-                <div style={{ padding: "10px 10px 0" }}>
-                  <CampoBusca valor={busca} onChange={setBusca} largura="100%" achados={visiveis.length} total={doFiltro.length}
-                    placeholder="Pesquisar nome, canal, IP, modelo, pasta, offline..." />
-                </div>
-                <div style={{ display: "flex", gap: 4, padding: "8px 10px 8px", flexWrap: "wrap" }}>
-                  {filtros.map(f => (
-                    <button key={f.id} onClick={() => setFiltro(f.id)} style={{
-                      fontSize: 11, fontWeight: 600, padding: "4px 8px", borderRadius: 999, cursor: "pointer",
-                      border: `1px solid ${filtro === f.id ? "var(--primary)" : "var(--border)"}`,
-                      background: filtro === f.id ? "var(--primary-light)" : "transparent",
-                      color: filtro === f.id ? "var(--primary-dark)" : "var(--text-muted)",
-                    }}>{f.label} ({f.n})</button>
-                  ))}
-                </div>
-                <div style={{ overflowY: "auto", flex: 1 }}>
-                  {visiveis.length === 0 && (
-                    <div style={{ padding: 16, fontSize: 12, color: "var(--text-muted)" }}>{busca ? "Nenhuma câmera encontrada nesta pesquisa." : "Nenhuma câmera neste filtro."}</div>
-                  )}
-                  {visiveis.map(cam => {
-                    const isSelected = selectedCanal === cam.canal;
-                    const capturando = ocupado?.canal === cam.canal;
-                    return (
-                      <div key={cam.canal} {...propsClicavel(() => { setSelectedCanal(cam.canal); setDetalheCelular(true); })}
-                        aria-current={isSelected ? "true" : undefined}
-                        style={{
-                          padding: "10px 14px", cursor: "pointer", display: "flex", gap: 10,
-                          background: isSelected ? "var(--primary-light)" : "transparent",
-                          borderLeft: `4px solid ${isSelected ? "var(--primary)" : "transparent"}`,
-                        }}
-                        onMouseEnter={e => { if (!isSelected) e.currentTarget.style.background = "var(--surface-hover)"; }}
-                        onMouseLeave={e => { if (!isSelected) e.currentTarget.style.background = "transparent"; }}>
-                        <Video size={15} color={isSelected ? "var(--primary)" : "var(--text-muted)"} style={{ marginTop: 2, flexShrink: 0 }} />
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                            <span style={{ fontWeight: isSelected ? 600 : 500, fontSize: 13, color: isSelected ? "var(--primary-dark)" : "var(--text)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                              {nomeCam(cam)}
-                            </span>
-                            {cam.ip_compartilhado && !cam.canal_rtsp && (
-                              <span
-                                className="badge warn"
-                                title="As imagens desta câmera podem estar trocadas com as de outras do mesmo IP. Edite a câmera, informe o canal dela no equipamento e capture de novo."
-                                style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 10, padding: "1px 6px" }}
-                              >
-                                <AlertTriangle size={12} style={{ flexShrink: 0 }} /> IP compartilhado: informe o canal
+                <div style={{ width: celular ? "100%" : 270, borderRight: celular ? "none" : "1px solid var(--border)", display: "flex", flexDirection: "column", background: "var(--surface-50)" }}>
+                  <div style={{ padding: "10px 10px 0" }}>
+                    <CampoBusca valor={busca} onChange={setBusca} largura="100%" achados={visiveis.length} total={doFiltro.length}
+                      placeholder="Pesquisar nome, canal, IP, modelo, pasta, offline..." />
+                  </div>
+                  <div style={{ display: "flex", gap: 4, padding: "8px 10px 8px", flexWrap: "wrap" }}>
+                    {filtros.map(f => (
+                      <button key={f.id} onClick={() => setFiltro(f.id)} style={{
+                        fontSize: 11, fontWeight: 600, padding: "4px 8px", borderRadius: 999, cursor: "pointer",
+                        border: `1px solid ${filtro === f.id ? "var(--primary)" : "var(--border)"}`,
+                        background: filtro === f.id ? "var(--primary-light)" : "transparent",
+                        color: filtro === f.id ? "var(--primary-dark)" : "var(--text-muted)",
+                      }}>{f.label} ({f.n})</button>
+                    ))}
+                  </div>
+                  <div style={{ overflowY: "auto", flex: 1 }}>
+                    {visiveis.length === 0 && (
+                      <div style={{ padding: 16, fontSize: 12, color: "var(--text-muted)" }}>{busca ? "Nenhuma câmera encontrada nesta pesquisa." : "Nenhuma câmera neste filtro."}</div>
+                    )}
+                    {visiveis.map(cam => {
+                      const isSelected = selectedCanal === cam.canal;
+                      const capturando = ocupado?.canal === cam.canal;
+                      return (
+                        <div key={cam.canal} {...propsClicavel(() => { setSelectedCanal(cam.canal); setDetalheCelular(true); })}
+                          aria-current={isSelected ? "true" : undefined}
+                          style={{
+                            padding: "10px 14px", cursor: "pointer", display: "flex", gap: 10,
+                            background: isSelected ? "var(--primary-light)" : "transparent",
+                            borderLeft: `4px solid ${isSelected ? "var(--primary)" : "transparent"}`,
+                          }}
+                          onMouseEnter={e => { if (!isSelected) e.currentTarget.style.background = "var(--surface-hover)"; }}
+                          onMouseLeave={e => { if (!isSelected) e.currentTarget.style.background = "transparent"; }}>
+                          <Video size={15} color={isSelected ? "var(--primary)" : "var(--text-muted)"} style={{ marginTop: 2, flexShrink: 0 }} />
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                              <span style={{ fontWeight: isSelected ? 600 : 500, fontSize: 13, color: isSelected ? "var(--primary-dark)" : "var(--text)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                {nomeCam(cam)}
                               </span>
-                            )}
-                            {cam.ip_compartilhado && cam.canal_rtsp && (
-                              <span className="text-xs text-muted" style={{ fontSize: 10 }}>canal {cam.canal_rtsp} do equipamento</span>
-                            )}
-                          </div>
-                          {isVms && (
-                            <div style={{ fontSize: 11, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                              {cam.ip || "sem IP"}{cam.modelo ? ` · ${cam.modelo}` : ""}
+                              {cam.ip_compartilhado && !cam.canal_rtsp && (
+                                <span
+                                  className="badge warn"
+                                  title="As imagens desta câmera podem estar trocadas com as de outras do mesmo IP. Edite a câmera, informe o canal dela no equipamento e capture de novo."
+                                  style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 10, padding: "1px 6px" }}
+                                >
+                                  <AlertTriangle size={12} style={{ flexShrink: 0 }} /> IP compartilhado: informe o canal
+                                </span>
+                              )}
+                              {cam.ip_compartilhado && cam.canal_rtsp && (
+                                <span className="text-xs text-muted" style={{ fontSize: 10 }}>canal {cam.canal_rtsp} do equipamento</span>
+                              )}
                             </div>
-                          )}
-                          <div style={{ display: "flex", gap: 4, marginTop: 4, flexWrap: "wrap", alignItems: "center" }}>
-                            <Chip ok={temImagem(cam, "ref")} label="REF" title={temImagem(cam, "ref") ? "Tem imagem de referência" : "Sem imagem de referência: não é anexada no e-mail se a câmera ficar offline"} />
-                            <Chip ok={temImagem(cam, "noite")} label="NOITE" title={temImagem(cam, "noite") ? `Imagem da noite de ${fmtDate(cam.night_image_date)}` : (cam.captura_motivo || "Sem imagem da noite")} />
-                            {cam.status_comunicacao === "OFFLINE" && (
-                              <>
-                                <span style={{ fontSize: 10, fontWeight: 700, padding: "1px 6px", borderRadius: 4, background: "var(--err-bg)", color: "var(--err)" }}>OFFLINE</span>
-                                {cam.offline_segundos != null && (
-                                  <span style={{ fontSize: 10, color: "var(--err)" }}>
-                                    {fmtOfflineHa(cam.offline_segundos, cam.offline_aprox)}
-                                  </span>
-                                )}
-                              </>
+                            {isVms && (
+                              <div style={{ fontSize: 11, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                {cam.ip || "sem IP"}{cam.modelo ? ` · ${cam.modelo}` : ""}
+                              </div>
                             )}
-                            {capturando && <span style={{ fontSize: 10, color: "var(--primary)" }}>capturando…</span>}
+                            <div style={{ display: "flex", gap: 4, marginTop: 4, flexWrap: "wrap", alignItems: "center" }}>
+                              <Chip ok={temImagem(cam, "ref")} label="REF" title={temImagem(cam, "ref") ? "Tem imagem de referência" : "Sem imagem de referência: não é anexada no e-mail se a câmera ficar offline"} />
+                              <Chip ok={temImagem(cam, "noite")} label="NOITE" title={temImagem(cam, "noite") ? `Imagem da noite de ${fmtDate(cam.night_image_date)}` : (cam.captura_motivo || "Sem imagem da noite")} />
+                              {cam.status_comunicacao === "OFFLINE" && (
+                                <>
+                                  <span style={{ fontSize: 10, fontWeight: 700, padding: "1px 6px", borderRadius: 4, background: "var(--err-bg)", color: "var(--err)" }}>OFFLINE</span>
+                                  {cam.offline_segundos != null && (
+                                    <span style={{ fontSize: 10, color: "var(--err)" }}>
+                                      {fmtOfflineHa(cam.offline_segundos, cam.offline_aprox)}
+                                    </span>
+                                  )}
+                                </>
+                              )}
+                              {capturando && <span style={{ fontSize: 10, color: "var(--primary)" }}>capturando…</span>}
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
               )}
 
               {/* Detalhe da câmera */}
               {mostrarDetalhe && (
-              <div style={{ flex: 1, minWidth: 0, padding: celular ? 16 : 24, overflowY: "auto", background: "var(--background)" }}>
-                {celular && (
-                  <button className="btn btn-secondary" onClick={() => setDetalheCelular(false)}
-                    style={{ marginBottom: 14, display: "flex", alignItems: "center", gap: 6 }}>
-                    <ArrowLeft size={15} /> Voltar à lista
-                  </button>
-                )}
-                {selectedCam ? (
-                  <>
-                    <div style={{ display: "flex", alignItems: "center", gap: 10, borderBottom: "1px solid var(--border)", paddingBottom: 14, marginBottom: 20, flexWrap: "wrap" }}>
-                      <h2 style={{ fontSize: celular ? 18 : 22, fontWeight: 700, margin: 0, overflowWrap: "anywhere" }}>{nomeCam(selectedCam)}</h2>
-                      <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Canal {selectedCam.canal}</span>
-                      {isVms && (
-                        <span style={{ fontSize: 12, color: "var(--text-muted)", fontFamily: "monospace" }}>
-                          {selectedCam.ip || "sem IP"}{selectedCam.modelo ? ` · ${selectedCam.modelo}` : ""}
-                        </span>
-                      )}
-                      {selectedCam.ip_compartilhado && !selectedCam.canal_rtsp && (
-                        <span
-                          className="badge warn"
-                          title="As imagens desta câmera podem estar trocadas com as de outras do mesmo IP. Edite a câmera, informe o canal dela no equipamento e capture de novo."
-                          style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
-                        >
-                          <AlertTriangle size={12} style={{ flexShrink: 0 }} /> IP compartilhado: informe o canal
-                        </span>
-                      )}
-                      {selectedCam.ip_compartilhado && selectedCam.canal_rtsp && (
-                        <span className="text-xs text-muted">canal {selectedCam.canal_rtsp} do equipamento</span>
-                      )}
-                      {selectedCam.status_comunicacao === "OFFLINE" && (
-                        <>
-                          <span className="badge err">OFFLINE</span>
-                          {selectedCam.offline_segundos != null && (
-                            <span style={{ fontSize: 12, color: "var(--err)" }}>
-                              {fmtOfflineHa(selectedCam.offline_segundos, selectedCam.offline_aprox)}
-                            </span>
-                          )}
-                        </>
-                      )}
-                      {isVms && !somenteLeitura && (
-                        <button className="btn btn-secondary btn-sm" onClick={() => abrirEdicaoRtsp(selectedCam)}
-                          style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 6 }}>
-                          <Edit2 size={13} /> Editar RTSP
-                        </button>
-                      )}
-                    </div>
-
-                    <input ref={fileInput} type="file" accept="image/*" style={{ display: "none" }}
-                      onChange={e => {
-                        const f = e.target.files?.[0];
-                        e.target.value = ""; // permite escolher o mesmo arquivo de novo
-                        if (f) enviarArquivo(f, selectedCam);
-                      }} />
-
-                    {podeTestar && (
-                      <div style={{ marginBottom: 20, padding: "12px 14px", border: "1px solid var(--border)", borderRadius: 8, background: "var(--surface)" }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                          <button className="btn btn-secondary" disabled={travado || testandoAoVivo} onClick={() => testarAoVivo(selectedCam)}
-                            title="Pede ao agente um quadro ao vivo da câmera agora. É só um teste: a imagem não é salva."
-                            style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                            <Camera size={15} /> {testandoAoVivo ? "Capturando..." : "Testar ao vivo"}
-                          </button>
-                          <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Captura um quadro de agora para conferir a câmera. Não é salvo.</span>
-                        </div>
-                        {aoVivo && aoVivo.canal === selectedCam.canal && (
-                          <div style={{ marginTop: 12 }}>
-                            {aoVivo.imagem ? (
-                              <CameraImagePanel
-                                dotColor="var(--accent)"
-                                label={`AO VIVO — ${aoVivo.hora} (teste, não salvo)`}
-                                base64={aoVivo.imagem}
-                                alt="Ao vivo"
-                                emptyText=""
-                                onZoom={src => setZoomImage({ src, title: `${nomeCam(selectedCam)} - AO VIVO ${aoVivo.hora}` })}
-                              />
-                            ) : (
-                              <div style={{ fontSize: 13, color: "var(--err)" }}>Teste das {aoVivo.hora}: {aoVivo.erro}</div>
+                <div style={{ flex: 1, minWidth: 0, padding: celular ? 16 : 24, overflowY: "auto", background: "var(--background)" }}>
+                  {celular && (
+                    <button className="btn btn-secondary" onClick={() => setDetalheCelular(false)}
+                      style={{ marginBottom: 14, display: "flex", alignItems: "center", gap: 6 }}>
+                      <ArrowLeft size={15} /> Voltar à lista
+                    </button>
+                  )}
+                  {selectedCam ? (
+                    <>
+                      <div style={{ display: "flex", alignItems: "center", gap: 10, borderBottom: "1px solid var(--border)", paddingBottom: 14, marginBottom: 20, flexWrap: "wrap" }}>
+                        <h2 style={{ fontSize: celular ? 18 : 22, fontWeight: 700, margin: 0, overflowWrap: "anywhere" }}>{nomeCam(selectedCam)}</h2>
+                        <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Canal {selectedCam.canal}</span>
+                        {isVms && (
+                          <span style={{ fontSize: 12, color: "var(--text-muted)", fontFamily: "monospace" }}>
+                            {selectedCam.ip || "sem IP"}{selectedCam.modelo ? ` · ${selectedCam.modelo}` : ""}
+                          </span>
+                        )}
+                        {selectedCam.ip_compartilhado && !selectedCam.canal_rtsp && (
+                          <span
+                            className="badge warn"
+                            title="As imagens desta câmera podem estar trocadas com as de outras do mesmo IP. Edite a câmera, informe o canal dela no equipamento e capture de novo."
+                            style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
+                          >
+                            <AlertTriangle size={12} style={{ flexShrink: 0 }} /> IP compartilhado: informe o canal
+                          </span>
+                        )}
+                        {selectedCam.ip_compartilhado && selectedCam.canal_rtsp && (
+                          <span className="text-xs text-muted">canal {selectedCam.canal_rtsp} do equipamento</span>
+                        )}
+                        {selectedCam.status_comunicacao === "OFFLINE" && (
+                          <>
+                            <span className="badge err">OFFLINE</span>
+                            {selectedCam.offline_segundos != null && (
+                              <span style={{ fontSize: 12, color: "var(--err)" }}>
+                                {fmtOfflineHa(selectedCam.offline_segundos, selectedCam.offline_aprox)}
+                              </span>
                             )}
+                          </>
+                        )}
+                        {isVms && !somenteLeitura && (
+                          <button className="btn btn-secondary btn-sm" onClick={() => abrirEdicaoRtsp(selectedCam)}
+                            style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 6 }}>
+                            <Edit2 size={13} /> Editar Câmera
+                          </button>
+                        )}
+                      </div>
+
+                      <input ref={fileInput} type="file" accept="image/*" style={{ display: "none" }}
+                        onChange={e => {
+                          const f = e.target.files?.[0];
+                          e.target.value = ""; // permite escolher o mesmo arquivo de novo
+                          if (f) enviarArquivo(f, selectedCam);
+                        }} />
+
+                      {podeTestar && (
+                        <div style={{ marginBottom: 20, padding: "12px 14px", border: "1px solid var(--border)", borderRadius: 8, background: "var(--surface)" }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                            <button className="btn btn-secondary" disabled={travado || testandoAoVivo} onClick={() => testarAoVivo(selectedCam)}
+                              title="Pede ao agente um quadro ao vivo da câmera agora. É só um teste: a imagem não é salva."
+                              style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                              <Camera size={15} /> {testandoAoVivo ? "Capturando..." : "Testar ao vivo"}
+                            </button>
+                            <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Captura um quadro de agora para conferir a câmera. Não é salvo.</span>
                           </div>
-                        )}
-                      </div>
-                    )}
-
-                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))", gap: 24 }}>
-                      <div>
-                        <CameraImagePanel
-                          dotColor="#10b981"
-                          label="REFERÊNCIA IDEAL"
-                          base64={selectedCam.perfect_image_base64}
-                          alt="Referência"
-                          emptyText="Sem imagem de referência"
-                          onZoom={src => setZoomImage({ src, title: `${nomeCam(selectedCam)} - REFERÊNCIA IDEAL` })}
-                        />
-                        {!somenteLeitura && (
-                        <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
-                          <button className="btn btn-primary" disabled={travado} onClick={() => capturarUma("ref", selectedCam)}
-                            title="Imagem ao vivo; se a câmera estiver offline, usa a gravação mais recente"
-                            style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                            <Image size={15} />
-                            {ocupado?.tipo === "ref" && ocupado.canal === selectedCam.canal ? "Capturando..." : "Capturar"}
-                          </button>
-                          <button className="btn btn-secondary" disabled={travado} onClick={() => fileInput.current?.click()}
-                            title="Enviar uma imagem do computador como referência deste canal"
-                            style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                            <Upload size={15} />
-                            {ocupado?.tipo === "upload" && ocupado.canal === selectedCam.canal ? "Enviando..." : "Enviar imagem"}
-                          </button>
+                          {aoVivo && aoVivo.canal === selectedCam.canal && (
+                            <div style={{ marginTop: 12 }}>
+                              {aoVivo.imagem ? (
+                                <CameraImagePanel
+                                  dotColor="var(--accent)"
+                                  label={`AO VIVO — ${aoVivo.hora} (teste, não salvo)`}
+                                  base64={aoVivo.imagem}
+                                  alt="Ao vivo"
+                                  emptyText=""
+                                  onZoom={src => setZoomImage({ src, title: `${nomeCam(selectedCam)} - AO VIVO ${aoVivo.hora}` })}
+                                />
+                              ) : (
+                                <div style={{ fontSize: 13, color: "var(--err)" }}>Teste das {aoVivo.hora}: {aoVivo.erro}</div>
+                              )}
+                            </div>
+                          )}
                         </div>
-                        )}
-                      </div>
+                      )}
 
-                      <div>
-                        <CameraImagePanel
-                          dotColor="var(--primary)"
-                          label={selectedCam.night_image_date ? `NOITE — ${fmtDate(selectedCam.night_image_date)}` : "IMAGEM DA NOITE"}
-                          base64={selectedCam.night_image_base64}
-                          alt="Noite"
-                          emptyText={selectedCam.captura_motivo || "Sem imagem da noite"}
-                          onZoom={src => setZoomImage({ src, title: `${nomeCam(selectedCam)} - NOITE` })}
-                        />
-                        {!somenteLeitura && (
-                        <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
-                          <button className="btn btn-primary" disabled={travado} onClick={() => capturarUma("noite", selectedCam)}
-                            title={isVms ? "Captura um frame ao vivo da câmera (stream principal)." : "Busca a madrugada (00h–06h) mais recente com gravação, até 15 dias atrás. Funciona com a câmera offline."}
-                            style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                            <Moon size={15} />
-                            {ocupado?.tipo === "noite" && ocupado.canal === selectedCam.canal
-                              ? (isVms ? "Capturando..." : "Buscando na gravação...")
-                              : (isVms ? "Capturar ao vivo" : "Capturar da gravação")}
-                          </button>
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))", gap: 24 }}>
+                        <div>
+                          <CameraImagePanel
+                            dotColor="#10b981"
+                            label="REFERÊNCIA IDEAL"
+                            base64={selectedCam.perfect_image_base64}
+                            alt="Referência"
+                            emptyText="Sem imagem de referência"
+                            onZoom={src => setZoomImage({ src, title: `${nomeCam(selectedCam)} - REFERÊNCIA IDEAL` })}
+                          />
+                          {!somenteLeitura && (
+                            <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
+                              <button className="btn btn-primary" disabled={travado} onClick={() => capturarUma("ref", selectedCam)}
+                                title="Imagem ao vivo; se a câmera estiver offline, usa a gravação mais recente"
+                                style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                                <Image size={15} />
+                                {ocupado?.tipo === "ref" && ocupado.canal === selectedCam.canal ? "Capturando..." : "Capturar"}
+                              </button>
+                              <button className="btn btn-secondary" disabled={travado} onClick={() => fileInput.current?.click()}
+                                title="Enviar uma imagem do computador como referência deste canal"
+                                style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                                <Upload size={15} />
+                                {ocupado?.tipo === "upload" && ocupado.canal === selectedCam.canal ? "Enviando..." : "Enviar imagem"}
+                              </button>
+                            </div>
+                          )}
                         </div>
-                        )}
+
+                        <div>
+                          <CameraImagePanel
+                            dotColor="var(--primary)"
+                            label={selectedCam.night_image_date ? `NOITE — ${fmtDate(selectedCam.night_image_date)}` : "IMAGEM DA NOITE"}
+                            base64={selectedCam.night_image_base64}
+                            alt="Noite"
+                            emptyText={selectedCam.captura_motivo || "Sem imagem da noite"}
+                            onZoom={src => setZoomImage({ src, title: `${nomeCam(selectedCam)} - NOITE` })}
+                          />
+                          {!somenteLeitura && (
+                            <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
+                              <button className="btn btn-primary" disabled={travado} onClick={() => capturarUma("noite", selectedCam)}
+                                title={isVms ? "Captura um frame ao vivo da câmera (stream principal)." : "Busca a madrugada (00h–06h) mais recente com gravação, até 15 dias atrás. Funciona com a câmera offline."}
+                                style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                                <Moon size={15} />
+                                {ocupado?.tipo === "noite" && ocupado.canal === selectedCam.canal
+                                  ? (isVms ? "Capturando..." : "Buscando na gravação...")
+                                  : (isVms ? "Capturar ao vivo" : "Capturar da gravação")}
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       </div>
+                    </>
+                  ) : (
+                    <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-muted)", flexDirection: "column", gap: 16 }}>
+                      <Video size={48} opacity={0.2} />
+                      <span>Selecione um canal na lateral para visualizar as imagens</span>
                     </div>
-                  </>
-                ) : (
-                  <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-muted)", flexDirection: "column", gap: 16 }}>
-                    <Video size={48} opacity={0.2} />
-                    <span>Selecione um canal na lateral para visualizar as imagens</span>
-                  </div>
-                )}
-              </div>
+                  )}
+                </div>
               )}
             </div>
           </div>
@@ -964,10 +965,11 @@ ${AVISO_FORA_DA_NOITE}` : ""}`
                 <input className="form-input" type="password" value={editCam.password} onChange={e => setEditCam({ ...editCam, password: e.target.value })} placeholder="Deixe em branco para manter a atual" style={{ marginTop: 4 }} />
               </label>
               <label style={{ fontSize: 12, color: "var(--text-muted)" }}>Modelo
-                <select className="form-input" value={editCam.modelo} onChange={e => setEditCam({ ...editCam, modelo: e.target.value })} style={{ marginTop: 4 }}>
+                <select className="form-input" value={ehTecvoz(editCam.modelo) ? "Tecvoz" : editCam.modelo} onChange={e => setEditCam({ ...editCam, modelo: e.target.value })} style={{ marginTop: 4 }}>
                   <option value="Hikvision">Hikvision / Outro</option>
                   <option value="Intelbras">Intelbras</option>
                   <option value="Grandstream">Grandstream</option>
+                  <option value="Tecvoz">Tecvoz</option>
                   <option value="ONVIF">ONVIF Genérico</option>
                   <option value="Motorola">Motorola (ONVIF)</option>
                 </select>

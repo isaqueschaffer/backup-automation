@@ -291,3 +291,6 @@ export function buildEqPayload(
 
 // "a@x.com, b@x.com" -> ["a@x.com", "b@x.com"]
 export const parseEmails = (s: string) => s.split(",").map(e => e.trim()).filter(Boolean);
+
+// Câmera Tecvoz: pela marca ou pelo prefixo do modelo (o agente escolhe o caminho RTSP pelo prefixo)
+export const ehTecvoz = (modelo?: string | null) => /TECVOZ|THK-|HLC-/i.test(modelo || "");
