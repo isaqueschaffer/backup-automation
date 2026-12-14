@@ -1380,6 +1380,7 @@ class UsuarioCreate(BaseModel):
 
 class UsuarioUpdate(BaseModel):
     nome: Optional[str] = None
+    email: Optional[str] = None
     papel: Optional[str] = None
     ativo: Optional[bool] = None
     senha: Optional[str] = None
@@ -1397,6 +1398,13 @@ class UsuarioUpdate(BaseModel):
     @classmethod
     def _check_nome(cls, v: Optional[str]) -> Optional[str]:
         return _validar_nome(v, obrigatorio=False, max_len=255)
+
+    @field_validator("email")
+    @classmethod
+    def _check_email(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        return _validar_email_usuario(v, obrigatorio=True)
 
     @field_validator("papel")
     @classmethod
@@ -1447,6 +1455,7 @@ class SuperAdminCreate(BaseModel):
 
 class SuperAdminUpdate(BaseModel):
     nome: Optional[str] = None
+    email: Optional[str] = None
     ativo: Optional[bool] = None
     senha: Optional[str] = None
 
@@ -1454,6 +1463,13 @@ class SuperAdminUpdate(BaseModel):
     @classmethod
     def _check_nome(cls, v: Optional[str]) -> Optional[str]:
         return _validar_nome(v, obrigatorio=False, max_len=255)
+
+    @field_validator("email")
+    @classmethod
+    def _check_email(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        return _validar_email_usuario(v, obrigatorio=True)
 
     @field_validator("senha")
     @classmethod

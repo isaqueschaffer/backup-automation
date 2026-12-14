@@ -103,7 +103,7 @@ export const createSuperAdmin = (data: {
 
 export const updateSuperAdmin = (
   id: string,
-  data: { nome?: string; ativo?: boolean; senha?: string }
+  data: { nome?: string; email?: string; ativo?: boolean; senha?: string }
 ): Promise<Usuario> => api.put(`/admin/super-admins/${id}`, data).then((r) => r.data);
 
 // ── Gestão da Conta & Usuários da Conta ──────────────────────────────
@@ -136,6 +136,7 @@ export const updateUsuarioConta = (
   id: string,
   data: {
     nome?: string;
+    email?: string;
     papel?: "ADMIN" | "VISUALIZADOR" | "LEITURA";
     maquinas?: string[];
     notif_email?: boolean;

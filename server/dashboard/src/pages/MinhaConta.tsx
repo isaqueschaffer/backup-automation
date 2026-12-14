@@ -102,6 +102,15 @@ export default function MinhaConta() {
         >
           Minha senha
         </h3>
+        {me?.usuario.email && (
+          <div style={{ marginBottom: 16, fontSize: 13 }}>
+            <div className="text-xs text-muted">E-mail de acesso</div>
+            <div style={{ fontWeight: 600, color: "var(--text-primary)" }}>{me.usuario.email}</div>
+            <div className="text-xs text-muted" style={{ marginTop: 2 }}>
+              Apenas administradores podem alterar o e-mail.
+            </div>
+          </div>
+        )}
         <form onSubmit={handleTrocarSenha}>
           <div className="form-group">
             <label className="form-label">Senha atual</label>

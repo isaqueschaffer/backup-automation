@@ -9,6 +9,7 @@ import { Usuario } from "../../api/types";
 import Modal from "../../components/Modal";
 import { useToast } from "../../components/Toast";
 import { useConfirm } from "../../components/ConfirmDialog";
+import { useAuth } from "../../contexts/AuthContext";
 import { fmtDate } from "../../utils/date";
 import { apiErrorMessage } from "../../utils/errors";
 import { PAPEL_LABEL } from "./contaUi";
@@ -23,6 +24,7 @@ interface UsuariosSectionProps {
 export default function UsuariosSection({ contaId, podeEditar }: UsuariosSectionProps) {
   const { toast } = useToast();
   const confirmar = useConfirm();
+  const { me, logout, recarregarMe } = useAuth();
 
   const [usuarios, setUsuarios] = useState<Usuario[]>([]);
   const [loading, setLoading] = useState(true);
@@ -43,6 +45,7 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
   // Modal Editar Usuário
   const [editingUsuario, setEditingUsuario] = useState<Usuario | null>(null);
   const [editNome, setEditNome] = useState("");
+  const [editEmail, setEditEmail] = useState("");
   const [editPapel, setEditPapel] = useState<"ADMIN" | "VISUALIZADOR" | "LEITURA">("ADMIN");
   const [editSenha, setEditSenha] = useState("");
   const [editRestringir, setEditRestringir] = useState(false);
@@ -136,6 +139,7 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
   const abrirEditarModal = (u: Usuario) => {
     setEditingUsuario(u);
     setEditNome(u.nome);
+    setEditEmail(u.email);
     setEditPapel(u.papel === "LEITURA" || u.papel === "VISUALIZADOR" ? u.papel : "ADMIN");
     setEditSenha("");
     setEditRestringir((u.maquinas || []).length > 0);
@@ -149,13 +153,20 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
     if (!editingUsuario) return;
 
     const nomeTrim = editNome.trim();
+    const emailTrim = editEmail.trim().toLowerCase();
     if (!nomeTrim) {
       toast("Nome é obrigatório.", "error");
       return;
     }
+    if (!emailTrim) {
+      toast("E-mail é obrigatório.", "error");
+      return;
+    }
 
-    const senhaTrim = editSenha.trim();
-    if (senhaTrim && senhaTrim.length < 10) {
+    const emailMudou = emailTrim !== editingUsuario.email.trim().toLowerCase();
+    const papelMudou = editPapel !== editingUsuario.papel;
+    const temNovaSenha = editSenha.trim().length > 0;
+    if (temNovaSenha && editSenha.length < 10) {
       toast("A nova senha deve ter no mínimo 10 caracteres.", "error");
       return;
     }
@@ -168,23 +179,42 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
       return;
     }
 
+    const editouProprio = editingUsuario.id === me?.usuario.id;
     setEditSaving(true);
     try {
       await updateUsuarioConta(
         editingUsuario.id,
         {
           nome: nomeTrim,
+          email: emailMudou ? emailTrim : undefined,
           papel: editPapel,
-          senha: senhaTrim || undefined,
+          senha: temNovaSenha ? editSenha : undefined,
           maquinas: editPapel !== "ADMIN" && editRestringir ? editMaquinas : [],
           notif_email: editNotif,
           notif_tipos: editNotif ? editNotifTipos : null,
         },
         contaId
       );
-      toast("Usuário atualizado com sucesso.", "success");
+      if (editouProprio && (emailMudou || temNovaSenha || papelMudou)) {
+        toast(
+          emailMudou && !temNovaSenha
+            ? "Seu e-mail foi alterado e a senha redefinida para senha12345. Entre novamente."
+            : "Suas credenciais ou papel foram alterados. Entre novamente.",
+          "success"
+        );
+        setEditingUsuario(null);
+        logout();
+        return;
+      }
+      toast(
+        emailMudou && !temNovaSenha
+          ? "Usuário atualizado. A senha foi redefinida para senha12345."
+          : "Usuário atualizado com sucesso.",
+        "success"
+      );
       setEditingUsuario(null);
       await loadUsuarios();
+      if (editouProprio) void recarregarMe();
     } catch (err) {
       toast(apiErrorMessage(err, "Erro ao atualizar usuário."), "error");
     } finally {
@@ -474,6 +504,22 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
               />
             </div>
             <div className="form-group">
+              <label className="form-label">E-mail *</label>
+              <input
+                className="form-input"
+                type="email"
+                placeholder="usuario@empresa.com.br"
+                value={editEmail}
+                onChange={(e) => setEditEmail(e.target.value)}
+                required
+              />
+              {editEmail.trim().toLowerCase() !== editingUsuario.email.trim().toLowerCase() && (
+                <div className="text-xs" style={{ marginTop: 4, color: "var(--warn)" }}>
+                  Ao trocar o e-mail, a senha padrão passa a ser <strong>senha12345</strong> (ou a nova senha digitada abaixo). O usuário pode alterá-la depois em Minha conta.
+                </div>
+              )}
+            </div>
+            <div className="form-group">
               <label className="form-label">Papel *</label>
               <select
                 className="form-input"
@@ -497,12 +543,18 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
               <input
                 className="form-input"
                 type="password"
-                placeholder="Deixe em branco para não alterar"
+                placeholder={
+                  editEmail.trim().toLowerCase() !== editingUsuario.email.trim().toLowerCase()
+                    ? "Vazio = senha padrão (senha12345)"
+                    : "Deixe em branco para não alterar"
+                }
                 value={editSenha}
                 onChange={(e) => setEditSenha(e.target.value)}
               />
               <div className="text-xs text-muted" style={{ marginTop: 4 }}>
-                Deixe em branco para não alterar.
+                {editEmail.trim().toLowerCase() !== editingUsuario.email.trim().toLowerCase()
+                  ? "Em branco aplica a senha padrão senha12345."
+                  : "Deixe em branco para não alterar."}
               </div>
             </div>
             <div
