@@ -15,16 +15,13 @@ import {
   AGENT_PING_INTERVAL_MS, OVERDUE_FAST_POLL_MS, serverUtcMs,
   buildEqPayload, emptyEqForm, eqToForm, parseEmails
 } from "./utils";
-import { useCameraImport } from "./hooks/useCameraImport";
 import { enviarPlanilhaVms, mensagemDeErro } from "./planilhaVms";
-import { useRtspTest } from "./hooks/useRtspTest";
 import MachineHeader from "./components/MachineHeader";
 import MachineInfoCards from "./components/MachineInfoCards";
 import HardwareCard from "./components/HardwareCard";
 import EqCard from "./components/EqCard";
 import { EQ_TIPO_ORDEM, eqCor, eqIcone, eqRotulo } from "./components/eqTipos";
 import BackupHistory from "./components/BackupHistory";
-import CamerasSection from "./components/CamerasSection";
 import AgentLogs, { FiltrosLogsState } from "./components/AgentLogs";
 import EquipamentoFormModal from "./components/EquipamentoFormModal";
 import EditMachineModal, { EditMachineForm } from "./components/EditMachineModal";
@@ -39,7 +36,6 @@ import AntenasModal from "./components/AntenasModal";
 import HikCentralModal from "./components/HikCentralModal";
 import PabxModal from "./components/PabxModal";
 import HistoricoAba from "./historico/HistoricoAba";
-import ImportCamerasModal from "./components/ImportCamerasModal";
 import { usePodeTestar, useSomenteLeitura } from "../../../contexts/AuthContext";
 
 // Teto do "Ver mais" dos Eventos do Agente (mesmo limite do GET /machines/{id}/logs)
@@ -226,7 +222,7 @@ export default function MachineDetail() {
     return () => { cancelled = true; clearInterval(t); };
   }, [fastPoll, id]);
 
-  const cameras = equipamentos.filter(e => e.tipo === "CAMERA");
+  // Câmeras avulsas (tipo CAMERA) não aparecem mais na tela: o teste de imagem é feito na Galeria
   const otherEquipamentos = equipamentos.filter(e => e.tipo !== "CAMERA");
 
   const nomesEquipamentos = useMemo(() => {
@@ -256,16 +252,6 @@ export default function MachineDetail() {
     const prox = new Set(prev);
     if (prox.has(tipo)) prox.delete(tipo); else prox.add(tipo);
     return prox;
-  });
-
-  const {
-    fileInputRef, importFile, deleteAll,
-    modalImport, mudarOpcaoNome, cancelarImportacao, confirmarImportacao,
-  } = useCameraImport({
-    machineId: id, cameras, setBusy: setLoading, reload: load, toast,
-  });
-  const { isTesting, testResults, hasImages, testAll, downloadImages } = useRtspTest({
-    machineId: id, equipamentos, machineName: machine?.name, toast,
   });
 
   const openEqModal = (form: EqForm, eqId: string | null) => {
@@ -594,27 +580,6 @@ export default function MachineDetail() {
       {/* ── Histórico de Backups ── */}
       <BackupHistory backups={backups} />
 
-      {/* ── Câmeras (Teste RTSP) ── */}
-      <CamerasSection
-        cameras={cameras}
-        testResults={testResults}
-        isTesting={isTesting}
-        loading={loading}
-        hasImages={hasImages}
-        fileInputRef={fileInputRef}
-        onImportFile={importFile}
-        onImportClick={() => fileInputRef.current?.click()}
-        onDeleteAll={deleteAll}
-        onAdd={() => openEqModal(emptyEqForm({ tipo: "CAMERA", username: "admin", password: "navarro@123", modelo: "Hikvision" }), null)}
-        onEdit={cam => openEqModal(emptyEqForm({
-          tipo: "CAMERA", name: cam.name, ip: cam.ip, username: cam.username, password: "",
-          modelo: cam.config_extra?.modelo || "Hikvision",
-        }), cam.id)}
-        onRemove={cam => handleDeleteEquipamento(cam.id, cam.name)}
-        onDownloadImages={downloadImages}
-        onTestAll={testAll}
-      />
-
       {/* ── Histórico de Eventos do Agente ── */}
       <AgentLogs
         logs={logs}
@@ -762,22 +727,6 @@ export default function MachineDetail() {
           telemetry={showTelemetryModal.telemetry}
           onClose={() => setShowTelemetryModal({ show: false, nvrId: "", nvrName: "", telemetry: null })}
           onMarcarVazio={somenteLeitura ? undefined : (posicao) => handleMarcarDiscoVazio(showTelemetryModal.nvrId, posicao)}
-        />
-      )}
-
-      {/* ── Modal: Importar Câmeras da Planilha (Teste RTSP) ── */}
-      {modalImport && (
-        <ImportCamerasModal
-          fileName={modalImport.fileName}
-          cameras={modalImport.cameras}
-          totalLinhas={modalImport.rows.length}
-          temOpcaoNomeDescricao={modalImport.temOpcaoNomeDescricao}
-          opcaoNome={modalImport.opcaoNome}
-          onMudarOpcaoNome={mudarOpcaoNome}
-          exemploNome={modalImport.exemploNome}
-          exemploDescricao={modalImport.exemploDescricao}
-          onConfirmar={confirmarImportacao}
-          onClose={cancelarImportacao}
         />
       )}
     </>
