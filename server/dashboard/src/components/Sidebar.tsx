@@ -169,7 +169,7 @@ export default function Sidebar({ aberta = false, onFechar, onOcultar }: Sidebar
           <div className="sidebar-cartao-icone" aria-hidden="true">
             <ShieldCheck size={16} />
           </div>
-          <div className="sidebar-cartao-titulo">{me?.conta?.nome ?? "Trilan Backups"}</div>
+          <div className="sidebar-cartao-titulo">{me?.conta?.nome ?? "Trilan Integrations"}</div>
           <div className="sidebar-cartao-texto">{me ? getPapelLabel(me.usuario.papel) : "Painel de backups"}</div>
           <div className="sidebar-cartao-versao">Versão {pkg.version}</div>
         </div>

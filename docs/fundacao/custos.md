@@ -1,4 +1,4 @@
-# Custos de operar o Trilan Backups
+# Custos de operar o Trilan Integrations
 
 Resolve os itens 2.8 e 2.13 do relatório de conformidade. Este documento lista **o que custa** operar o serviço. Os
 valores estão em branco de propósito: nada foi inventado. Onde o texto diz "a preencher", o dono (ou quem paga a

@@ -1,6 +1,6 @@
 # Governança
 
-Quem decide o quê no Trilan Backups, como uma decisão fica registrada e quem responde pelos dados. Revisado em
+Quem decide o quê no Trilan Integrations, como uma decisão fica registrada e quem responde pelos dados. Revisado em
 14/12/2026. Onde o repositório não diz, o texto marca "a confirmar pelo dono".
 
 ## Quem decide

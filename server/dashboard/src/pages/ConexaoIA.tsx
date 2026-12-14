@@ -166,7 +166,7 @@ export default function ConexaoIA() {
         {aba === "claude" && (
           <ol style={{ paddingLeft: 20, margin: 0 }}>
             <li>No claude.ai (ou no app), abra <strong>Configurações → Conectores</strong> e clique em <strong>Adicionar conector personalizado</strong>.</li>
-            <li>Nome: <strong>Trilan Backups</strong>. URL: o endereço acima. Salve e clique em <strong>Conectar</strong>.</li>
+            <li>Nome: <strong>Trilan Integrations</strong>. URL: o endereço acima. Salve e clique em <strong>Conectar</strong>.</li>
             <li>Abre a tela de login do Trilan: entre com seu e-mail e senha. Pronto.</li>
             <li>Na conversa, ative o conector no menu de ferramentas. Em times (Team/Enterprise) o dono da organização adiciona o conector primeiro.</li>
           </ol>
@@ -174,7 +174,7 @@ export default function ConexaoIA() {
         {aba === "chatgpt" && (
           <ol style={{ paddingLeft: 20, margin: 0 }}>
             <li>No chatgpt.com, abra <strong>Configurações → Aplicativos e conectores → Avançado</strong> e ative o <strong>Modo desenvolvedor</strong>.</li>
-            <li>Em <strong>Aplicativos e conectores</strong>, clique em <strong>Criar</strong>. Nome: <strong>Trilan Backups</strong>. URL: o endereço acima. Autenticação: <strong>OAuth</strong>.</li>
+            <li>Em <strong>Aplicativos e conectores</strong>, clique em <strong>Criar</strong>. Nome: <strong>Trilan Integrations</strong>. URL: o endereço acima. Autenticação: <strong>OAuth</strong>.</li>
             <li>Abre a tela de login do Trilan: entre com seu e-mail e senha.</li>
             <li>Na conversa, escolha o conector em <strong>+ → Modo desenvolvedor</strong>. As ações que alteram pedem confirmação. A disponibilidade do modo desenvolvedor depende do plano do ChatGPT.</li>
           </ol>

@@ -234,7 +234,7 @@ def abrir_chamado_cliente(
     maquina = _maquina_do_cliente(db, ctx, cliente, body.machine_id)
     entidade_id, nome_cliente = cliente.glpi_entidade_id, cliente.name
     maquina_id = maquina.id if maquina else None
-    descricao = f"{body.descricao.strip()}\n\nAberto pelo painel Trilan Backups por {ctx.feito_por}."
+    descricao = f"{body.descricao.strip()}\n\nAberto pelo painel Trilan Integrations por {ctx.feito_por}."
     db.close()  # não segura conexão do pool enquanto espera o GLPI
     novo = _chamar_glpi(glpi.criar_chamado, entidade_id, body.titulo, descricao, tipo=body.tipo,
                         urgencia=body.urgencia, categoria_id=body.categoria_id)

@@ -48,7 +48,7 @@ export default function Login() {
             <img src={logoTrilan} alt="" />
           </div>
           <div className="login-logo-title">
-            TRILAN BACKUPS{" "}
+            TRILAN INTEGRATIONS{" "}
             <span
               style={{
                 fontSize: "0.4em",

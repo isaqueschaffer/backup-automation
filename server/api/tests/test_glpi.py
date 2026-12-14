@@ -187,7 +187,7 @@ def test_abrir_chamado_da_maquina_vai_para_a_auditoria():
          patch.object(rotas.glpi, "criar_chamado", return_value={"id": 99, "link": "l"}) as criar:
         r = rotas.abrir_chamado_cliente(cliente.id, _novo(machine_id=maquina.id), db=db, ctx=_ctx(True))
     assert r == {"id": 99, "link": "l"}
-    assert criar.call_args.args[0] == 16 and "Aberto pelo painel Trilan Backups por teste" in criar.call_args.args[2]
+    assert criar.call_args.args[0] == 16 and "Aberto pelo painel Trilan Integrations por teste" in criar.call_args.args[2]
     assert auditoria.call_args.args[1] == maquina.id and "#99" in auditoria.call_args.args[3]
     db.commit.assert_called_once()
 

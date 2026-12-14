@@ -1,6 +1,6 @@
 # Contatos com serviços de fora
 
-Lista de todo serviço externo que o Trilan Backups contata, para quê, quando, e se é opcional. Levantada em
+Lista de todo serviço externo que o Trilan Integrations contata, para quê, quando, e se é opcional. Levantada em
 14/12/2026 por leitura do código (busca por `http`, `requests`, `smtplib`, GLPI e URLs em `server/api`, `agent` e
 `server/dashboard`). Resolve o item 2.7 do relatório de conformidade e a regra de `docs/adr/0007-fontes-locais-e-contatos-externos.md`.
 
@@ -33,7 +33,7 @@ Também chegam ao servidor, de fora, sem que ele escolha:
 
 | Serviço de fora | Para quê | Quando acontece | Obrigatório? |
 |---|---|---|---|
-| **Servidor Trilan Backups** (URL em `agent.conf`) | Configuração, ping, envio de relatórios, logs, telemetria, ZIP do backup, verificação de atualização | A cada ~15 segundos (ping) e nos backups agendados | Sim. É a razão de existir do agente |
+| **Servidor Trilan Integrations** (URL em `agent.conf`) | Configuração, ping, envio de relatórios, logs, telemetria, ZIP do backup, verificação de atualização | A cada ~15 segundos (ping) e nos backups agendados | Sim. É a razão de existir do agente |
 | **GitHub (releases)** | Baixar o executável novo na atualização OTA (link vindo do cadastro da versão) | No máximo uma vez por hora, quando há versão nova cadastrada | Não, se o agente alcançar a cópia do servidor: as máquinas sem acesso ao GitHub baixam pela API (a partir da 2ª oferta, em até 2 horas) |
 | **PyPI** (só no agente Linux do Mikrotik) | A atualização OTA instala por `pip --user` uma biblioteca nova pura Python que faltar na imagem (`updater_linux.py`) | Só quando uma versão nova do agente Linux traz uma biblioteca que a imagem não tem | Opcional. Sem acesso, a OTA do Linux recusa a versão e é preciso trocar a imagem do container |
 | **Equipamentos dos clientes e o próprio sistema do cliente** | Backup e leitura | Sempre | Sim, mas é rede interna do cliente: fora desta lista |
@@ -45,7 +45,7 @@ servidor de horário.
 
 | Serviço de fora | Para quê | Quando | Obrigatório? |
 |---|---|---|---|
-| **API do Trilan Backups** (endereço em `VITE_API_URL`) | Tudo o que o painel mostra | Em cada tela | Sim |
+| **API do Trilan Integrations** (endereço em `VITE_API_URL`) | Tudo o que o painel mostra | Em cada tela | Sim |
 
 Desde 14/12/2026 o painel serve as próprias fontes (`server/dashboard/public/fonts/`). Ele **não** chama mais o Google
 Fonts (`docs/adr/0007-fontes-locais-e-contatos-externos.md`). A busca no código do painel (`server/dashboard/src` e o

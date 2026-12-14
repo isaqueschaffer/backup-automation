@@ -1,6 +1,6 @@
 # Fundação do projeto
 
-Mapa dos documentos que dizem **o que o Trilan Backups é, como é decidido e até onde chega**. Nasceu da medição de
+Mapa dos documentos que dizem **o que o Trilan Integrations é, como é decidido e até onde chega**. Nasceu da medição de
 conformidade de 14/12/2026 (`conformidade-2026-12-14.md`, nesta pasta). Não substitui o `README.md` (como rodar), o
 `PROJECT_SPEC.md` (estado atual: regras, banco, rotas) nem o `docs/CHANGELOG.md` (histórico).
 

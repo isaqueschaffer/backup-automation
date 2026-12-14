@@ -10,6 +10,7 @@ from models import Setting
 from routers.auth_router import CHAVE_SENHA_ADMIN, gravar_senha_admin
 from schemas import SettingsResponse
 from services import senhas
+from services.smtp_segredo import CHAVE as CHAVE_SENHA_SMTP, cifrar_senha_smtp
 
 router = APIRouter(prefix="/api/v1/settings", tags=["settings"])
 
@@ -50,6 +51,10 @@ def update_settings(body: Dict[str, str], db: Session = Depends(get_db)):
     for key, value in body.items():
         if key not in ALLOWED_KEYS:
             continue
+        if key == CHAVE_SENHA_SMTP:
+            if not value:
+                continue  # em branco = manter a senha atual (o painel só manda a senha quando ela muda)
+            value = cifrar_senha_smtp(value)  # nunca em texto puro no banco (item 6.8, 14/12/2026)
         row = db.query(Setting).filter(Setting.key == key).first()
         if row:
             row.value = value

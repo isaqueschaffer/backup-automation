@@ -9,6 +9,21 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-14] — Conformidade do banco, retenção dos backups ligada, cópia diária do banco e nome Trilan Integrations
+
+- **Origem**: relatório `docs/fundacao/conformidade-2026-12-14-banco.md` (recorte do banco), feito com subagentes (Haiku, Sonnet e Opus como gerente).
+- **Senha do SMTP cifrada (6.8)**: `PUT /settings` grava `smtp_password` com Fernet; o envio lê por `services/smtp_segredo.obter_senha_smtp` (aceita o legado em texto puro); a partida cifra o valor legado (idempotente). Senha em branco ao salvar = mantém a atual.
+- **Rotação da chave Fernet**: `FERNET_KEYS_ANTIGAS` (opcional) + `MultiFernet` em `services/crypto_service.py`; `server/api/tools/recifrar_segredos.py` (`--dry-run`) recifra todas as colunas cifradas. Procedimento no topo do script e na REGRA-004.
+- **Auditoria imutável (7.11)**: gatilho no PostgreSQL (`services/auditoria_imutavel.py`) barra UPDATE e DELETE das linhas de auditoria de `agent_logs` (`usuario` preenchido) e TRUNCATE da tabela. Exceções: a poda depois de 365 dias e a exclusão da máquina (cascade do banco; `Machine.logs` com `passive_deletes=True`). Testado dentro de `test_isolamento_contas.py` (CI com Postgres).
+- **Índices**: `ix_nvrs_client_id`, `ix_backups_client_id`, `ix_nvr_cameras_nvr_id`, `ix_clients_group_id`, `ix_backups_run_id`, `ix_customer_backup_runs_customer_id` e `ix_notificacoes_{machine,nvr,camera}_id` (models + `_INDICES` do main.py).
+- **Retenção dos backups ligada**: `retention_days` não apagava nada (a `delete_old_backups` nunca era chamada e só reconhecia um dos três formatos de nome do disco). Agora `services/retencao_backups.py` roda a cada 6 h e apaga os ZIPs vencidos de cada máquina, guardando sempre os 7 mais novos, `GUARDADO/` e imagens; mínimo 7 dias, 0 desliga. A cópia no OneDrive fica. Produção com 30 dias: a primeira rodada deve tirar ~600 ZIPs (~7 GB) da VM. Texto da tela de Configurações ajustado. Testes em `tests/test_retencao_backups.py`.
+- **Cópia diária do banco (11.8)**: script e cron na VM (fora do repositório), 03:10, em `/opt/trilan/backups/_banco_de_dados/` (rodízio semanal + mensal), indo ao OneDrive com os backups. Restauração conferida num Postgres temporário (25 tabelas, contagens iguais às da produção).
+- **Medido na produção**: Postgres 18.7 pela etiqueta móvel `postgres:18` (3.3), API conectando como `postgres`, superusuário (11.18), porta 5432 não publicada.
+- **Documento**: `docs/fundacao/dados-pessoais.md` (9.8: inventário, retenção real, responsáveis a confirmar).
+- **Nome**: o produto passa a se chamar **Trilan Integrations** (painel, login, MCP, GLPI, documentos, título da API). Ficam o id técnico `trilan-backups` do servidor MCP, o usuário SSH `trilan_backup` e os nomes de repositório e banco.
+
+---
+
 ### [2026-12-14] — Conformidade com a Fábrica: segurança, CI, fontes locais, logo e documentos de fundação
 
 - **Origem**: relatório `docs/fundacao/conformidade-2026-12-14.md` (149 itens não conformes). Decisões do dono: produto **hospedado** (seções 2, 11, 12, 14 e 15 viram "decidido diferente", ADR 0001), licença **proprietária** (`LICENSE`), publicação sem revisão humana obrigatória mantida (ADR 0003), schema sem migrations mantido como dívida com plano Alembic (ADR 0004).

@@ -240,7 +240,7 @@ def sugerir_chamado(cliente: str, problemas: list, maquina: Optional[str] = None
     titulo = f"{alvo}: {problemas[0]['problema']}"
     if len(problemas) > 1:
         titulo += f" (+{len(problemas) - 1})"
-    linhas = ["Problemas vistos no painel Trilan Backups:"]
+    linhas = ["Problemas vistos no painel Trilan Integrations:"]
     for p in problemas:
         onde = " > ".join(x for x in (p.get("maquina"), p.get("equipamento")) if x)
         linhas.append(f"- {onde}: {p['problema']}" if onde else f"- {p['problema']}")

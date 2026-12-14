@@ -11,7 +11,7 @@ supõe um produto aberto que cada pessoa instala no próprio servidor. Por isso 
 distribuição (2), instalação (11), distribuição de imagens e versões (12), site do produto (14) e equipe autônoma
 (15).
 
-O Trilan Backups é outra coisa. A Trilan roda o servidor (no Dokploy), e os clientes recebem uma conta. Há um
+O Trilan Integrations é outra coisa. A Trilan roda o servidor (no Dokploy), e os clientes recebem uma conta. Há um
 agente instalado nas redes dos clientes, que se atualiza sozinho a partir do servidor. Várias contas dividem o mesmo
 banco, e cada uma tem plano e validade controlados pela Trilan (ADR-009 no `PROJECT_SPEC.md`). O código é visível
 no GitHub, mas isso serve à publicação (o Dokploy lê o repositório sem credencial) e à consulta, não à instalação
@@ -19,7 +19,7 @@ por terceiros (ver `0002-licenca-proprietaria.md`).
 
 ## Decisão
 
-O Trilan Backups é um serviço hospedado e operado pela Trilan. Não há versão instalável por terceiros, instalador de
+O Trilan Integrations é um serviço hospedado e operado pela Trilan. Não há versão instalável por terceiros, instalador de
 servidor, imagem publicada, parceiro de distribuição, site do produto nem equipe autônoma de manutenção.
 
 Quem usa o produto recebe uma conta (Integrador ou Cliente final) e instala só o agente nas próprias máquinas.

@@ -1,4 +1,4 @@
-# Trilan Backups
+# Trilan Integrations
 
 Sistema que faz backup automático da configuração de equipamentos de rede e segurança (NVR/DVR, câmeras,
 OLTs, Mikrotik, PABX, centrais de alarme, antenas, Digifort e Defense) e monitora o estado deles.

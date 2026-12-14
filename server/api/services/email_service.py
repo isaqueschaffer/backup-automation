@@ -19,6 +19,7 @@ from models import NVR, NVRCamera, Setting
 from services.camera_offline import formatar_offline_ha, segundos_offline
 from services.galeria_vms import canal_int as _canal_int, parear_cameras
 from services.saude_email import montar_saude_email
+from services.smtp_segredo import obter_senha_smtp
 
 logger = logging.getLogger(__name__)
 
@@ -468,7 +469,6 @@ def _smtp_config(db: Session) -> Optional[dict]:
     smtp_server_setting = db.query(Setting).filter_by(key="smtp_server").first()
     smtp_email_setting = db.query(Setting).filter_by(key="smtp_email").first()
     smtp_port_setting = db.query(Setting).filter_by(key="smtp_port").first()
-    smtp_password_setting = db.query(Setting).filter_by(key="smtp_password").first()
 
     smtp_server = smtp_server_setting.value if smtp_server_setting and smtp_server_setting.value else settings.SMTP_SERVER
     smtp_email = smtp_email_setting.value if smtp_email_setting and smtp_email_setting.value else settings.SMTP_EMAIL
@@ -478,7 +478,7 @@ def _smtp_config(db: Session) -> Optional[dict]:
     except ValueError:
         smtp_port = settings.SMTP_PORT
 
-    smtp_password = smtp_password_setting.value if smtp_password_setting and smtp_password_setting.value else settings.SMTP_PASSWORD
+    smtp_password = obter_senha_smtp(db)  # decifrada (aceita legado em texto puro; cai na variável SMTP_PASSWORD)
 
     if not smtp_server or not smtp_email:
         logger.warning(f"SMTP not configured (server='{smtp_server}', email='{smtp_email}') — skipping email.")

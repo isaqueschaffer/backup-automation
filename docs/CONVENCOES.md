@@ -65,6 +65,7 @@ hífen. Datas no nome em `AAAA-MM-DD` (`2026-10-27-sincronizacao-onedrive.md`).
 | Código comum do agente | `agent/src/core/` |
 | Ferramenta avulsa do agente (não vai no produto) | `agent/ferramentas/` |
 | Ferramenta de diagnóstico ou teste e2e do sistema | `tools/` |
+| Script de manutenção que importa a API e roda no container do Backend (ex.: recifrar segredos) | `server/api/tools/` |
 | Página do painel | `server/dashboard/src/pages/<Area>/` |
 | Componente reutilizado por mais de uma página | `server/dashboard/src/components/` (não dentro de `pages/`) |
 | Histórico de mudanças | `docs/CHANGELOG.md` (entrada nova no topo, nunca reescrever as antigas) |

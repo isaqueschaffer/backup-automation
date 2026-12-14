@@ -36,7 +36,7 @@ SEM_IMAGENS = {"get_nvr_cameras"}
 # Chamadas simultâneas das IAs (os apps disparam várias em paralelo; o pool do banco tem 15 conexões)
 _limite_chamadas = asyncio.Semaphore(3)
 
-INSTRUCOES = """Trilan Backups: sistema que faz backup automático da configuração de equipamentos (gravadores de câmeras,
+INSTRUCOES = """Trilan Integrations: sistema que faz backup automático da configuração de equipamentos (gravadores de câmeras,
 OLTs, Mikrotik, centrais de alarme, antenas...) e monitora o estado deles (câmeras online/offline e gravando, ONUs,
 antenas, alarmes, saúde das máquinas).
 
@@ -99,7 +99,7 @@ def _nao_autorizado(request: Request, motivo: str = "") -> Response:
     if motivo:  # cabeçalho HTTP: só ASCII
         desafio += ', error="invalid_token", error_description="Token invalido, vencido ou revogado"'
     return JSONResponse(
-        {"error": "invalid_token", "error_description": motivo or "Conecte-se com o login do Trilan Backups."},
+        {"error": "invalid_token", "error_description": motivo or "Conecte-se com o login do Trilan Integrations."},
         status_code=401,
         headers={"WWW-Authenticate": desafio},
     )
@@ -191,7 +191,7 @@ async def _tratar(msg: Any, request: Request, usuario: Usuario) -> Optional[dict
         return _ok(id_, {
             "protocolVersion": versao,
             "capabilities": {"tools": {"listChanged": False}, "resources": {"listChanged": False}},
-            "serverInfo": {"name": "trilan-backups", "title": "Trilan Backups", "version": "1.0.0"},
+            "serverInfo": {"name": "trilan-backups", "title": "Trilan Integrations", "version": "1.0.0"},
             "instructions": INSTRUCOES,
         })
     if metodo == "ping":

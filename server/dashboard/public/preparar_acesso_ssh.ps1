@@ -1,4 +1,4 @@
-# Trilan Backups - prepara este Windows para o backup feito pelo agente no MikroTik (SSH / SFTP / SMB).
+# Trilan Integrations - prepara este Windows para o backup feito pelo agente no MikroTik (SSH / SFTP / SMB).
 #
 # O que faz (pode rodar de novo sem problema):
 #   1. instala e liga o OpenSSH Server (servico sshd, inicio automatico);
@@ -59,7 +59,7 @@ if (Get-LocalUser -Name $Usuario -ErrorAction SilentlyContinue) {
     Write-Host "      conta ja existia: senha redefinida."
 } else {
     New-LocalUser -Name $Usuario -Password $s1 -PasswordNeverExpires -AccountNeverExpires -UserMayNotChangePassword `
-        -Description "Trilan Backups - acesso do agente" | Out-Null
+        -Description "Trilan Integrations - acesso do agente" | Out-Null
     Write-Host "      conta criada."
 }
 $grupo = Get-LocalGroup -SID "S-1-5-32-544"

@@ -350,9 +350,29 @@ _INDICES = [
     "CREATE INDEX IF NOT EXISTS ix_conta_renovacoes_conta_id ON conta_renovacoes (conta_id);",
     "CREATE INDEX IF NOT EXISTS ix_agent_logs_client_created ON agent_logs (client_id, created_at);",
     "CREATE INDEX IF NOT EXISTS ix_agent_logs_usuario_created ON agent_logs (created_at) WHERE usuario IS NOT NULL;",
+    # Índices das chaves estrangeiras (14/12/2026): o nome é o que o SQLAlchemy gera com index=True em models.py (em
+    # tabela nova o create_all já os cria; aqui entram nas tabelas que já existem na produção). CREATE INDEX comum, sem
+    # CONCURRENTLY: roda no import do módulo, antes de a API atender, em tabelas de poucas centenas de milhares de linhas
+    # (segundos); CONCURRENTLY exigiria autocommit e, se falhasse no meio, deixaria um índice INVALID que o
+    # IF NOT EXISTS passaria a ignorar para sempre. historico_leituras.machine_id e historico_eventos.machine_id já são
+    # a 1ª coluna de índices existentes (uq_historico_leituras, ix_historico_eventos_maquina): não precisam de outro.
+    "CREATE INDEX IF NOT EXISTS ix_nvrs_client_id ON nvrs (client_id);",
+    "CREATE INDEX IF NOT EXISTS ix_backups_client_id ON backups (client_id);",
+    "CREATE INDEX IF NOT EXISTS ix_nvr_cameras_nvr_id ON nvr_cameras (nvr_id);",
+    "CREATE INDEX IF NOT EXISTS ix_clients_group_id ON clients (group_id);",
+    "CREATE INDEX IF NOT EXISTS ix_backups_run_id ON backups (run_id);",
+    "CREATE INDEX IF NOT EXISTS ix_customer_backup_runs_customer_id ON customer_backup_runs (customer_id);",
+    "CREATE INDEX IF NOT EXISTS ix_notificacoes_machine_id ON notificacoes (machine_id);",
+    "CREATE INDEX IF NOT EXISTS ix_notificacoes_nvr_id ON notificacoes (nvr_id);",
+    "CREATE INDEX IF NOT EXISTS ix_notificacoes_camera_id ON notificacoes (camera_id);",
 ]
 for _ddl in _INDICES:
     _run_ddl(_ddl, _ddl.split(" ON ")[0])
+
+# Auditoria imutável (só PostgreSQL): gatilho que barra UPDATE/DELETE/TRUNCATE das linhas de auditoria em agent_logs
+# (detalhes e exceções, retenção e exclusão de máquina, em services/auditoria_imutavel.py). Idempotente.
+from services import auditoria_imutavel  # noqa: E402
+auditoria_imutavel.aplicar(engine)
 
 
 def _semear_multicontas() -> None:
@@ -400,6 +420,20 @@ def _conta_id_obrigatorio() -> None:
 _conta_id_obrigatorio()
 
 
+def _cifrar_senha_smtp_legada() -> None:
+    """Idempotente, roda em todo startup: cifra (Fernet) a senha do SMTP que ainda estiver em texto puro em settings."""
+    from services.smtp_segredo import migrar_senha_smtp
+    try:
+        with SessionLocal() as db:
+            if migrar_senha_smtp(db):
+                logger.info("Migração: senha do SMTP cifrada em settings")
+    except Exception:
+        logger.exception("Falha ao cifrar a senha do SMTP legada")
+
+
+_cifrar_senha_smtp_legada()
+
+
 def _avisar_colunas_com_fuso() -> None:
     """Diagnóstico (só leitura): REGRA-001 manda TIMESTAMP WITHOUT TIME ZONE. Coluna timestamptz devolve datetime com
     fuso, que misturado com datetime.utcnow() dá TypeError (fechamento das rodadas em 24/11/2026). O código normaliza
@@ -440,7 +474,7 @@ openapi_tags = [
 
 # ─── App ───────────────────────────────────────────────────────────────────
 app = FastAPI(
-    title="Trilan Backup de Equipamentos API",
+    title="Trilan Integrations API",
     version="3.0.0",
     docs_url="/api/docs",
     redoc_url="/api/redoc",
@@ -505,6 +539,8 @@ NOTIFICACOES_INTERVAL_SECONDS = 600
 # hora apaga o detalhe vencido (services/historico.py)
 HISTORICO_INTERVAL_SECONDS = 60
 HISTORICO_MANUTENCAO_A_CADA = 60  # ciclos
+# Retenção dos backups antigos (`retention_days`, services/retencao_backups.py): a cada 6 h, a primeira na partida
+RETENCAO_INTERVAL_SECONDS = 6 * 3600
 _tarefas: list = []
 
 
@@ -524,6 +560,12 @@ def _verificar_notificacoes_once() -> None:
     from services.notificacoes import verificar_notificacoes
     with SessionLocal() as db:
         verificar_notificacoes(db)
+
+
+def _retencao_backups_once() -> None:
+    from services.retencao_backups import aplicar_retencao
+    with SessionLocal() as db:
+        aplicar_retencao(db, datetime.utcnow())
 
 
 def _historico_once(manutencao: bool) -> None:
@@ -571,6 +613,7 @@ async def _iniciar_tarefas_de_fundo() -> None:
 
     _iniciar("do histórico", lambda ciclo: _historico_once(ciclo % HISTORICO_MANUTENCAO_A_CADA == 0),
              HISTORICO_INTERVAL_SECONDS)
+    _iniciar("de retenção dos backups", lambda _c: _retencao_backups_once(), RETENCAO_INTERVAL_SECONDS)
 
 
 @app.on_event("shutdown")
@@ -627,4 +670,4 @@ def get_stats(db: Session = Depends(get_db), ctx: Contexto = Depends(get_context
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "service": "Trilan Backup de Equipamentos API"}
+    return {"status": "ok", "service": "Trilan Integrations API"}

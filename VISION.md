@@ -1,4 +1,4 @@
-# Visão do Trilan Backups
+# Visão do Trilan Integrations
 
 Última revisão: 14/12/2026. Este texto foi escrito a partir do que o `README.md`, o `PROJECT_SPEC.md` e o
 `docs/CHANGELOG.md` já dizem sobre o produto. O que ainda não tem confirmação do dono está marcado como
@@ -9,7 +9,7 @@
 Quem cuida das câmeras, da rede e da telefonia de vários clientes só descobre que faltava backup quando o
 equipamento falha. Nesse dia, a configuração que ninguém guardou já não existe.
 
-O Trilan Backups guarda a configuração de cada equipamento todos os dias, num lugar só, e avisa quando um backup
+O Trilan Integrations guarda a configuração de cada equipamento todos os dias, num lugar só, e avisa quando um backup
 não chegou ou quando o equipamento deixou de responder. Um agente instalado na rede do cliente conversa com os
 equipamentos. O servidor, hospedado pela Trilan, recebe o resultado e mostra tudo num painel.
 

@@ -67,7 +67,7 @@ export default function Layout({ children }: { children: ReactNode }) {
           <Menu size={22} />
         </button>
         <span className="mobile-topbar-title">
-          <img src={logoTrilan} alt="" className="mobile-topbar-logo" /> TRILAN BACKUPS
+          <img src={logoTrilan} alt="" className="mobile-topbar-logo" /> TRILAN INTEGRATIONS
         </span>
       </header>
       <div
