@@ -9,6 +9,16 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-15] — OLT UNM2000: aceita OLT com prompt diferente de "Admin" (Hot Beach You)
+
+- **Problema**: o "Testar conexão" de uma OLT FiberHome dava "senha enable recusada pela OLT" mesmo com a senha certa (conferida à mão no PuTTY). O agente só reconhecia o prompt `Admin#`; essa OLT mostra `fiberhome#` depois do `enable`, então esperava 20 s e acusava senha errada. A mensagem também escondia o que a OLT respondeu.
+- **Correção**: o prompt do modo privilegiado passa a aceitar qualquer nome de equipamento (`Admin#`, `Admin(config)#`, `fiberhome#`...), só na última linha do que chegou e sem espaço no nome. Quando o enable é de fato recusado, a mensagem agora traz o trecho da resposta da OLT.
+- **Arquivos**: `agent/src/olt/unm_telnet.py` (`_RE_PROMPT`, `entrar`), `agent/tests/test_unm_telnet.py` (3 testes novos).
+- **Versão**: agente 1.1.100 (a versão do `package.json` sobe junto e aparece no painel). Nada mais muda no servidor.
+- **Breaking change**: nenhum.
+
+---
+
 ### [2026-12-15] — Botão "PDF" por equipamento (OLT, NVR, Digifort, Defense e PABX)
 
 - **Pedido**: gerar um PDF com as informações de cada equipamento.
