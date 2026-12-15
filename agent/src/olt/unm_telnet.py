@@ -34,7 +34,10 @@ CONTADOR = {"ONLINE": "online", "FALHA": "falha", "OFFLINE": "offline", "SEM_ENE
 _PADRAO_HOST = re.compile(r"^\s*(?:(?P<nome>[^=]+?)\s*=\s*)?(?P<ip>[A-Za-z0-9][A-Za-z0-9.\-_]*)\s*$")
 _RE_ESTADO = re.compile(r"SLOT\s+(\d+)\s+PON\s+(\d+)\s+ONU\s+(\d+)\s+status\s*:\s*([A-Za-z ]+?)\s*\.?\s*$", re.M)
 _RE_AUTORIZACAO = re.compile(r"^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+([APR])\s+\d+\s+\w+\s+(\S+)", re.M)
-_RE_PROMPT = re.compile(r"Admin[^\s#]*#\s*$")  # Admin#, Admin\onu#, Admin(config)#, Admin(config-if-pon-1/1/1)#
+# Prompt do modo privilegiado, com qualquer nome de equipamento (o padrao da fabrica e "Admin", mas ha OLTs com outro,
+# ex.: "fiberhome#"): Admin#, Admin\onu#, Admin(config)#, Admin(config-if-pon-1/1/1)#, fiberhome#. So vale na ultima
+# linha do que chegou e o nome nao tem espaco, para nao confundir com um "#" no meio da resposta.
+_RE_PROMPT = re.compile(r"(?:^|\n)[A-Za-z][\w.\-]*[^\s#]*#\s*$")
 _RE_ATIVO = re.compile(r"^\s*onu\s+(\d+)\s+is\s+([a-z ]+?)\s*\.\s*$", re.M | re.I)
 _RE_TABELA_PON = re.compile(r"SLOT\s*=\s*(\d+)\s*,\s*PON\s*=\s*(\d+)")
 _RE_VERSAO = re.compile(r"device version is\s*:?\s*(V(\d+)R\d+)", re.I)
@@ -350,9 +353,9 @@ class SessaoOlt:
         self._passo_login("Password:", TIMEOUT_LOGIN_S, "pedido de senha")
         self.enviar(senha)
         resposta = self._ler_ate(
-            lambda b: "User>" in b or "Admin#" in b or bool(_RE_PEDE_LOGIN.search(b)) or _recusou(b),
+            lambda b: "User>" in b or bool(_RE_PROMPT.search(b)) or bool(_RE_PEDE_LOGIN.search(b)) or _recusou(b),
             TIMEOUT_LOGIN_S)
-        if "User>" not in resposta and "Admin#" not in resposta:
+        if "User>" not in resposta and not _RE_PROMPT.search(resposta):
             if _sem_vaga(resposta):
                 raise OltSemVaga(f"a OLT recusou nova sessao Telnet (limite de sessoes): {_trecho(resposta)}")
             if _RE_PEDE_LOGIN.search(resposta) or _recusou(resposta):
@@ -362,8 +365,10 @@ class SessaoOlt:
             self.enviar("enable")
             self._passo_login("Password:", TIMEOUT_LOGIN_S, "senha enable")
             self.enviar(enable)
-            if "Admin#" not in self.esperar("Admin#", limite_s=TIMEOUT_LOGIN_S):
-                raise PermissionError("senha enable recusada pela OLT")
+            resposta = self._ler_ate(lambda b: bool(_RE_PROMPT.search(b)), TIMEOUT_LOGIN_S)
+            if not _RE_PROMPT.search(resposta):
+                # Mostra o que a OLT disse: sem isso, "senha errada" e "prompt que nao reconhecemos" ficam iguais
+                raise PermissionError(f"senha enable recusada pela OLT: {_trecho(resposta)}")
         tem_onu = bool(re.search(r"<DIR>\s+onu\b", self.comando("dir"), re.I))
         no_config = False
         versao = parse_version(self.comando("show version"))

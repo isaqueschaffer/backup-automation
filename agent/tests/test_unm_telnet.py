@@ -156,7 +156,8 @@ class TestUnmTelnet(unittest.TestCase):
         self.assertEqual(u.parse_authorization(AUTORIZACAO_FOZ)[(1, 3, 1)]["serial"], "FHTTfe24aaaa")
 
     def test_prompt_de_todos_os_modos(self):
-        for prompt in ("Admin# ", "Admin\\onu# ", "Admin(config)# ", "Admin(config-if-pon-1/1/1)#"):
+        for prompt in ("Admin# ", "Admin\\onu# ", "Admin(config)# ", "Admin(config-if-pon-1/1/1)#",
+                       "fiberhome# ", "fiberhome(config)# "):
             self.assertTrue(u._RE_PROMPT.search("resposta\n" + prompt), prompt)
         self.assertIsNone(u._RE_PROMPT.search("linha com # no meio e mais texto"))
 
@@ -431,6 +432,26 @@ class TestLoginTelnet(unittest.TestCase):
         s.comando = lambda *a, **k: ""
         s.entrar("admin", "x", "y")
         self.assertEqual(s.sock.enviados[:4], ["admin", "x", "enable", "y"])
+
+    def test_prompt_com_outro_nome_depois_do_enable(self):
+        # OLT com o nome "fiberhome" (e nao "Admin"): o enable e aceito (Hot Beach You, 15/12/2026)
+        s = _sessao(["Login: ", "admin\r\nPassword: ", "\r\nUser> ", "Password: ", "\r\nfiberhome# "])
+        s.comando = lambda *a, **k: ""
+        s.entrar("admin", "x", "y")
+        self.assertEqual(s.sock.enviados[:4], ["admin", "x", "enable", "y"])
+
+    def test_prompt_nao_pega_cerquilha_no_meio_da_resposta(self):
+        self.assertFalse(u._RE_PROMPT.search("ONU # 3 ativa\nalgo ruim #\nmais texto"))
+        self.assertFalse(u._RE_PROMPT.search("Password: "))
+        self.assertFalse(u._RE_PROMPT.search("User> "))
+
+    def test_enable_recusado_mostra_a_resposta_da_olt(self):
+        s = _sessao(["Login: ", "admin\r\nPassword: ", "\r\nUser> ", "Password: ", "\r\nbad password\r\nUser> "])
+        s.comando = lambda *a, **k: ""
+        with self.assertRaises(PermissionError) as c:
+            s.entrar("admin", "x", "y")
+        self.assertIn("senha enable recusada", str(c.exception))
+        self.assertIn("bad password", str(c.exception))
 
     def test_nova_tentativa_depois_de_demora(self):
         sessoes, esperas = [], []
