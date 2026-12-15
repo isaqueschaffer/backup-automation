@@ -769,6 +769,7 @@ Todas as rotas de dados abaixo (máquinas, equipamentos, Clientes/Setores, dashb
 | GET | `/api/v1/machines/{id}/equipamentos/{nvr_id}/olt-status` | Último status das OLTs/ONUs de uma UNM2000 (`olt_status`; vazio `{"atualizado_em": null, "olts": []}` se ainda não chegou) |
 | GET | `/api/v1/machines/{id}/equipamentos/{nvr_id}/hikcentral` | Última leitura do HikCentral com os problemas classificados: `{"ler_api", "atualizado_em", "status"}` (`status` null se ainda não chegou) |
 | GET | `/api/v1/machines/{id}/equipamentos/{nvr_id}/pabx-status` | Último estado de um PABX mais `monitorar` e `sem_aviso` (listas vazias se ainda não chegou); 400 se não for PABX |
+| GET | `/api/v1/machines/{id}/equipamentos/{nvr_id}/relatorio-pdf` | PDF (`application/pdf`) com a última leitura guardada, sem pedir leitura ao agente: ONUs online/offline (OLT), câmeras com IP e status (NVR, DIGIFORT, DEFENSE) ou ramais e troncos (PABX); 400 para outros tipos; botão "PDF" do card do equipamento |
 | PUT | `/api/v1/machines/{id}/equipamentos/{nvr_id}/pabx-avisos` | Define a lista completa de ramais e troncos que não notificam: `{"sem_aviso": ["ramal:1009", "tronco:LINHA"]}` |
 | POST | `/api/v1/machines/{id}/equipamentos/{nvr_id}/cameras/perfect-image` | Salvar imagem de referência |
 | POST | `/api/v1/machines/{id}/equipamentos/{nvr_id}/cameras/import` | Importar câmeras para a galeria (lista `cameras` lida do CSV/XLSX pelo painel) ou, com `sync_from_machine=true`, copiar as câmeras avulsas (tipo `CAMERA`) da máquina |

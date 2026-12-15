@@ -9,6 +9,17 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-15] — Botão "PDF" por equipamento (OLT, NVR, Digifort, Defense e PABX)
+
+- **Pedido**: gerar um PDF com as informações de cada equipamento.
+- **Conteúdo**: OLT = ONUs offline (inclui sem energia e falha) e online, com nome, MAC/serial, porta e sinal; NVR, Digifort e Defense = câmeras com canal, nome, IP, online/offline e gravação; PABX = ramais e troncos com status. Cabeçalho com cliente, máquina e a hora da leitura em horário de Brasília; os problemas vêm primeiro.
+- **Dados**: sempre a última leitura guardada, sem pedir leitura nova ao agente. Nas câmeras, o online/offline é o guardado e a hora no cabeçalho é a da última verificação da gravação (`gravacao_lida_em`), porque o online/offline não guarda hora própria.
+- **API**: `GET /api/v1/machines/{id}/equipamentos/{nvr_id}/relatorio-pdf` (rota com `ctx`, isolamento por conta; caso novo em `test_isolamento_contas.py`). Dependência nova: `reportlab==5.1.3` (`requirements.txt`). Sem migração de banco nem mudança no agente.
+- **Arquivos**: `server/api/services/relatorio_pdf.py` (novo), `server/api/routers/equipamentos.py`, `server/api/requirements.txt`, `server/api/tests/{test_relatorio_pdf.py (novo), test_isolamento_contas.py}`, `server/dashboard/src/api/client.ts`, `server/dashboard/src/pages/Machines/MachineDetail/components/EqCard.tsx`, `PROJECT_SPEC.md`.
+- **Breaking change**: nenhum. Fora do botão: HikCentral, Mikrotik, antenas e câmera avulsa não têm PDF.
+
+---
+
 ### [2026-12-14] — Tela da máquina sem "Câmeras da máquina (teste de imagem)"
 
 - **Alteração**: a seção saiu da tela da máquina em todas as contas; o teste de imagem é feito na Galeria do equipamento.

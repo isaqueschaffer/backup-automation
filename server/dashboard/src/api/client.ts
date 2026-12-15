@@ -279,6 +279,14 @@ export const detachMachine = (customerId: string, machineId: string): Promise<Cu
 export const reorderCustomerQueue = (customerId: string, machineIds: string[]): Promise<Customer> =>
   api.put(`/clients/${customerId}/queue-order`, { machine_ids: machineIds }).then((r) => r.data);
 
+// PDF do equipamento com a última leitura guardada (OLT, NVR/Digifort/Defense, PABX). Erros vêm dentro do blob:
+// use extractBlobError.
+export const baixarRelatorioEquipamento = async (machineId: string, equipamentoId: string): Promise<{ blob: Blob; nome: string }> => {
+  const res = await api.get(`/machines/${machineId}/equipamentos/${equipamentoId}/relatorio-pdf`, { responseType: "blob" });
+  const nome = /filename="?([^";]+)"?/.exec(String(res.headers["content-disposition"] || ""))?.[1] || "equipamento.pdf";
+  return { blob: res.data as Blob, nome };
+};
+
 export const downloadCustomerZip = async (id: string, customerName: string): Promise<void> => {
   const res = await api.get(`/clients/${id}/download-latest`, { responseType: "blob" });
   const blob = new Blob([res.data], { type: "application/zip" });
