@@ -3,6 +3,7 @@ import { NavLink, useNavigate } from "react-router-dom";
 import { useAuth, useRotulos, useSuperAdmin } from "../contexts/AuthContext";
 import { fetchContas } from "../api/contas";
 import type { Conta } from "../api/types";
+import logoTrilan from "../assets/logo-trilan.svg";
 import {
   LayoutDashboard,
   Users,
@@ -16,6 +17,7 @@ import {
   Bell,
   History,
   PanelLeftClose,
+  ShieldCheck,
 } from "lucide-react";
 import pkg from "../../package.json";
 
@@ -68,7 +70,6 @@ export default function Sidebar({ aberta = false, onFechar, onOcultar }: Sidebar
     { to: "/notificacoes", icon: Bell, label: "Notificações" },
     // Quem alterou o quê: perfil somente leitura não vê
     ...(me?.usuario.papel === "LEITURA" || me?.usuario.papel === "VISUALIZADOR" ? [] : [{ to: "/auditoria", icon: History, label: "Auditoria" }]),
-    { to: "/minha-conta", icon: UserCircle, label: "Minha conta" },
   ];
 
   const plataformaItems = [
@@ -81,28 +82,12 @@ export default function Sidebar({ aberta = false, onFechar, onOcultar }: Sidebar
     <aside id="menu-lateral" className={`sidebar${aberta ? " aberta" : ""}`}>
       <div className="sidebar-logo">
         <div className="sidebar-logo-mark">
-          <div className="sidebar-logo-icon">
-            <Server size={18} color="white" style={{ flexShrink: 0 }} />
+          <div className="sidebar-logo-icon" aria-hidden="true">
+            <img src={logoTrilan} alt="" />
           </div>
           <div className="sidebar-logo-text">
-            <span className="sidebar-logo-title">TRILAN</span>
-            <span className="sidebar-logo-sub">
-              BACKUPS{" "}
-              <span
-                style={{
-                  fontSize: "9px",
-                  backgroundColor: "var(--primary)",
-                  color: "white",
-                  padding: "1px 4px",
-                  borderRadius: "4px",
-                  marginLeft: "4px",
-                  fontWeight: "bold",
-                  verticalAlign: "middle",
-                }}
-              >
-                V{pkg.version}
-              </span>
-            </span>
+            <span className="sidebar-logo-title">Trilan</span>
+            <span className="sidebar-logo-sub">Integrations</span>
           </div>
         </div>
         <button type="button" className="menu-ocultar" onClick={onOcultar} title="Ocultar o menu" aria-label="Ocultar o menu">
@@ -167,30 +152,27 @@ export default function Sidebar({ aberta = false, onFechar, onOcultar }: Sidebar
         )}
       </nav>
 
-      <div className="sidebar-footer">
-        {me && (
-          <div style={{ marginBottom: 8, padding: "0 12px" }}>
-            <div
-              style={{
-                fontSize: 13,
-                color: "var(--text-primary)",
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
-              }}
-              title={me.usuario.nome}
-            >
-              {me.usuario.nome}
-            </div>
-            <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
-              {getPapelLabel(me.usuario.papel)}
-            </div>
-          </div>
-        )}
+      <nav className="sidebar-nav sidebar-nav-geral" aria-label="Geral">
+        <div className="sidebar-section-label">Geral</div>
+        <NavLink to="/minha-conta" onClick={onFechar} className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}>
+          <UserCircle size={16} style={{ flexShrink: 0 }} />
+          Minha conta
+        </NavLink>
         <button className="sidebar-logout" onClick={handleLogout}>
           <LogOut size={16} style={{ flexShrink: 0 }} />
           Sair
         </button>
+      </nav>
+
+      <div className="sidebar-footer">
+        <div className="sidebar-cartao">
+          <div className="sidebar-cartao-icone" aria-hidden="true">
+            <ShieldCheck size={16} />
+          </div>
+          <div className="sidebar-cartao-titulo">{me?.conta?.nome ?? "Trilan Integrations"}</div>
+          <div className="sidebar-cartao-texto">{me ? getPapelLabel(me.usuario.papel) : "Painel de backups"}</div>
+          <div className="sidebar-cartao-versao">Versão {pkg.version}</div>
+        </div>
       </div>
     </aside>
   );

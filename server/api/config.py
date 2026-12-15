@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     # Security
     SECRET_KEY: str
     FERNET_KEY: str  # Base64-encoded 32-byte key for Fernet encryption
+    # Chaves Fernet aposentadas (opcional, separadas por vírgula): só decifram o que foi gravado com elas.
+    # Rotação: ver o topo de tools/recifrar_segredos.py.
+    FERNET_KEYS_ANTIGAS: str = ""
     ACCESS_TOKEN_EXPIRE_HOURS: int = 8
 
     # Admin

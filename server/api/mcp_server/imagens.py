@@ -224,7 +224,7 @@ def recurso_widget(base: str, openai: bool = False) -> dict:
         "_meta": {
             "ui": {"csp": {"resourceDomains": [base], "connectDomains": []}, "prefersBorder": False},
             "openai/widgetCSP": {"resource_domains": [base], "connect_domains": []},
-            "openai/widgetDescription": "Mostra as fotos da câmera pedidas ao Trilan Backups.",
+            "openai/widgetDescription": "Mostra as fotos da câmera pedidas ao Trilan Integrations.",
         },
     }
 

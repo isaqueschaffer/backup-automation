@@ -101,6 +101,8 @@ export interface GlpiItemLinhaDoTempo {
   texto: string; // texto simples (o servidor converte o HTML do GLPI)
   anexo: { id: number | null; nome: string; mime: string | null } | null;
   status: number | null; // só SOLUCAO: 2 aguardando aprovação, 3 aprovada, 4 recusada
+  duracao_s?: number | null; // só TAREFA: tempo gasto, em segundos
+  tecnico?: string | null; // só TAREFA: técnico responsável
 }
 
 export interface GlpiChamadoDetalhe extends GlpiChamado {
@@ -121,3 +123,32 @@ export const baixarAnexoChamado = async (
   const res = await api.get(`/clients/${customerId}/chamados/${chamadoId}/anexos/${documentoId}`, { responseType: "blob" });
   saveBlob(res.data, nome, "application/octet-stream");
 };
+
+// ── Registro de horas ────────────────────────────────────────────────────────
+
+export interface GlpiTecnico {
+  id: number;
+  nome: string;
+  login: string;
+}
+
+export interface GlpiTecnicos {
+  tecnicos: GlpiTecnico[];
+  meu_id: number | null; // técnico com o e-mail de quem está logado
+}
+
+export interface GlpiRegistroHoras {
+  descricao: string;
+  minutos: number; // 1 a 1440
+  tecnico_id: number;
+  data?: string | null; // hora de Brasília, sem fuso ("AAAA-MM-DDTHH:MM"); vazio = agora
+  privado?: boolean;
+}
+
+export const fetchGlpiTecnicos = (): Promise<GlpiTecnicos> =>
+  api.get("/glpi/tecnicos").then((r) => r.data);
+
+export const registrarHorasChamado = (
+  customerId: string, chamadoId: number, dados: GlpiRegistroHoras,
+): Promise<{ id: number | null }> =>
+  api.post(`/clients/${customerId}/chamados/${chamadoId}/horas`, dados).then((r) => r.data);

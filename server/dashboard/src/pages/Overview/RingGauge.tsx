@@ -60,7 +60,8 @@ export default function RingGauge({
           strokeDasharray={c}
           strokeDashoffset={c * (1 - clamped / 100)}
           transform={`rotate(-90 ${center} ${center})`}
-          style={{ transition: "stroke-dashoffset 0.3s ease" }}
+          className="anel-progresso"
+          style={{ transition: "stroke-dashoffset 0.6s cubic-bezier(.22,1,.36,1)", ["--anel-c" as string]: c }}
         />
         <text
           x={center}

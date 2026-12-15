@@ -160,7 +160,7 @@ class CustomerBackupRun(Base):
     __tablename__ = "customer_backup_runs"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    customer_id = Column(UUID(as_uuid=True), ForeignKey("client_groups.id", ondelete="CASCADE"), nullable=False)
+    customer_id = Column(UUID(as_uuid=True), ForeignKey("client_groups.id", ondelete="CASCADE"), nullable=False, index=True)
     trigger = Column(String(30), nullable=False)  # scheduled | queue | manual_machine
     started_at = Column(DateTime, nullable=False)
     deadline_at = Column(DateTime, nullable=False)
@@ -245,14 +245,17 @@ class Machine(Base):
     # Onde o agente roda: WINDOWS (na própria máquina) ou MIKROTIK (container; acessa cada equipamento pelo IP)
     agente_tipo = Column(String(20), nullable=False, default="WINDOWS", server_default="WINDOWS")
     # Cliente ao qual a máquina pertence (coluna 'group_id' mantida no BD)
-    customer_id = Column("group_id", UUID(as_uuid=True), ForeignKey("client_groups.id", ondelete="SET NULL"), nullable=True)
+    customer_id = Column("group_id", UUID(as_uuid=True), ForeignKey("client_groups.id", ondelete="SET NULL"), nullable=True, index=True)
     queue_order = Column(Integer, default=0, nullable=False)
     # Conta dona da Máquina (a mesma do Cliente quando houver)
     conta_id = Column(UUID(as_uuid=True), ForeignKey("contas.id", ondelete="RESTRICT"), nullable=False, index=True)
 
     equipamentos = relationship("NVR", back_populates="machine", cascade="all, delete-orphan")
     backups = relationship("Backup", back_populates="machine")
-    logs = relationship("AgentLog", back_populates="machine", cascade="all, delete-orphan", order_by="desc(AgentLog.created_at)")
+    # passive_deletes: ao excluir a máquina quem apaga os logs é o ON DELETE CASCADE do banco (e não um DELETE linha a
+    # linha do ORM), único caminho que o gatilho de auditoria imutável aceita (services/auditoria_imutavel.py)
+    logs = relationship("AgentLog", back_populates="machine", cascade="all, delete-orphan", passive_deletes=True,
+                        order_by="desc(AgentLog.created_at)")
     customer = relationship("Customer", back_populates="machines")
     conta = relationship("Conta")
 
@@ -267,7 +270,8 @@ class NVR(Base):
         "client_id",
         UUID(as_uuid=True),
         ForeignKey("clients.id", ondelete="CASCADE"),
-        nullable=False
+        nullable=False,
+        index=True,
     )
     tipo = Column(String(20), nullable=False, default="NVR")  # um de schemas.TIPOS_EQUIPAMENTO
     name = Column(String(255), nullable=False)
@@ -317,7 +321,7 @@ class NVRCamera(Base):
     __tablename__ = "nvr_cameras"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    nvr_id = Column(UUID(as_uuid=True), ForeignKey("nvrs.id", ondelete="CASCADE"), nullable=False)
+    nvr_id = Column(UUID(as_uuid=True), ForeignKey("nvrs.id", ondelete="CASCADE"), nullable=False, index=True)
     canal = Column(Integer, nullable=False)
     nome = Column(String(255), nullable=False)
     # Conexão RTSP individual da câmera — usada por DIGIFORT e DEFENSE (NULL em NVR comum)
@@ -356,7 +360,7 @@ class Backup(Base):
     __tablename__ = "backups"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    machine_id = Column("client_id", UUID(as_uuid=True), ForeignKey("clients.id"), nullable=False)
+    machine_id = Column("client_id", UUID(as_uuid=True), ForeignKey("clients.id"), nullable=False, index=True)
     started_at = Column(DateTime, nullable=True)
     finished_at = Column(DateTime, nullable=True)
     status = Column(String(20), nullable=False)  # OK, PARTIAL, ERROR
@@ -367,7 +371,7 @@ class Backup(Base):
     trigger = Column(String(50), default="scheduled")  # scheduled | manual
     created_at = Column(DateTime, default=datetime.utcnow)
     # Rodada do Cliente à qual o backup pertence (só máquinas com Cliente)
-    run_id = Column(UUID(as_uuid=True), ForeignKey("customer_backup_runs.id", ondelete="SET NULL"), nullable=True)
+    run_id = Column(UUID(as_uuid=True), ForeignKey("customer_backup_runs.id", ondelete="SET NULL"), nullable=True, index=True)
 
     machine = relationship("Machine", back_populates="backups")
     run = relationship("CustomerBackupRun", back_populates="backups")
@@ -484,10 +488,10 @@ class Notificacao(Base):
     tipo = Column(String(30), nullable=False)
     titulo = Column(String(255), nullable=False)
     mensagem = Column(Text, nullable=False)
-    machine_id = Column(UUID(as_uuid=True), ForeignKey("clients.id", ondelete="CASCADE"), nullable=True)
-    nvr_id = Column(UUID(as_uuid=True), ForeignKey("nvrs.id", ondelete="CASCADE"), nullable=True)
+    machine_id = Column(UUID(as_uuid=True), ForeignKey("clients.id", ondelete="CASCADE"), nullable=True, index=True)
+    nvr_id = Column(UUID(as_uuid=True), ForeignKey("nvrs.id", ondelete="CASCADE"), nullable=True, index=True)
     # Câmera do alerta (tipo CAMERA_OFFLINE); mesmo CASCADE do equipamento, para não deixar notificação órfã
-    camera_id = Column(UUID(as_uuid=True), ForeignKey("nvr_cameras.id", ondelete="CASCADE"), nullable=True)
+    camera_id = Column(UUID(as_uuid=True), ForeignKey("nvr_cameras.id", ondelete="CASCADE"), nullable=True, index=True)
     # Situação do alerta dentro do equipamento (tipo ALARME): "<central>:DESCONECTADA", "<central>:<partição>:DISPARO",
     # "<central>:<partição>:DESARMADA" ou "FALHA"; separa os alertas abertos de um mesmo DEFENSE.
     # Tipo ANTENA_OFFLINE: o MAC cadastrado da antena, ou "FALHA" (o MikroTik não respondeu ao agente).

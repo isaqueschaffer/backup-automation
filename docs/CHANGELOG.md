@@ -20,6 +20,48 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-14] — Registrar horas nos chamados do GLPI
+
+- **Problema:** o painel abria e mostrava os chamados do GLPI, mas as horas trabalhadas só podiam ser lançadas no próprio GLPI.
+- **Novo:** botão **Registrar horas** no detalhe do chamado (some em chamado fechado). O formulário pede técnico, horas e minutos, quando foi feito, o que foi feito e se é privado; no GLPI vira uma tarefa já feita com a duração (o "tempo gasto") e o técnico responsável, com a linha "Registrado pelo painel Trilan Integrations por <usuário>". O técnico vem marcado pelo e-mail de quem está logado (ou a parte antes do @, porque o GLPI usa `@ms.trilan.com.br`); sem ele, pelo primeiro técnico atribuído ao chamado. Na linha do tempo, as tarefas mostram a duração e o técnico.
+- **Rotas:** `GET /api/v1/glpi/tecnicos` e `POST /api/v1/clients/{id}/chamados/{chamado_id}/horas` (só a equipe da plataforma, como o resto do GLPI). Erro 400 do GLPI agora traz o motivo dele.
+- **Arquivos:** `services/glpi.py`, `routers/glpi.py`, `tests/test_glpi.py`, `dashboard/src/api/glpi.ts`, `components/glpi/ChamadoDetalheModal.tsx` e `RegistrarHorasForm.tsx` (novo).
+
+### [2026-12-14] — Conformidade do banco, retenção dos backups ligada, cópia diária do banco e nome Trilan Integrations
+
+- **Origem**: relatório `docs/fundacao/conformidade-2026-12-14-banco.md` (recorte do banco), feito com subagentes (Haiku, Sonnet e Opus como gerente).
+- **Senha do SMTP cifrada (6.8)**: `PUT /settings` grava `smtp_password` com Fernet; o envio lê por `services/smtp_segredo.obter_senha_smtp` (aceita o legado em texto puro); a partida cifra o valor legado (idempotente). Senha em branco ao salvar = mantém a atual.
+- **Rotação da chave Fernet**: `FERNET_KEYS_ANTIGAS` (opcional) + `MultiFernet` em `services/crypto_service.py`; `server/api/tools/recifrar_segredos.py` (`--dry-run`) recifra todas as colunas cifradas. Procedimento no topo do script e na REGRA-004.
+- **Auditoria imutável (7.11)**: gatilho no PostgreSQL (`services/auditoria_imutavel.py`) barra UPDATE e DELETE das linhas de auditoria de `agent_logs` (`usuario` preenchido) e TRUNCATE da tabela. Exceções: a poda depois de 365 dias e a exclusão da máquina (cascade do banco; `Machine.logs` com `passive_deletes=True`). Testado dentro de `test_isolamento_contas.py` (CI com Postgres).
+- **Índices**: `ix_nvrs_client_id`, `ix_backups_client_id`, `ix_nvr_cameras_nvr_id`, `ix_clients_group_id`, `ix_backups_run_id`, `ix_customer_backup_runs_customer_id` e `ix_notificacoes_{machine,nvr,camera}_id` (models + `_INDICES` do main.py).
+- **Retenção dos backups ligada**: `retention_days` não apagava nada (a `delete_old_backups` nunca era chamada e só reconhecia um dos três formatos de nome do disco). Agora `services/retencao_backups.py` roda a cada 6 h e apaga os ZIPs vencidos de cada máquina, guardando sempre os 7 mais novos, `GUARDADO/` e imagens; mínimo 7 dias, 0 desliga. A cópia no OneDrive fica. Produção com 30 dias: a primeira rodada deve tirar ~600 ZIPs (~7 GB) da VM. Texto da tela de Configurações ajustado. Testes em `tests/test_retencao_backups.py`.
+- **Cópia diária do banco (11.8)**: script e cron na VM (fora do repositório), 03:10, em `/opt/trilan/backups/_banco_de_dados/` (rodízio semanal + mensal), indo ao OneDrive com os backups. Restauração conferida num Postgres temporário (25 tabelas, contagens iguais às da produção).
+- **Medido na produção**: Postgres 18.7 pela etiqueta móvel `postgres:18` (3.3), API conectando como `postgres`, superusuário (11.18), porta 5432 não publicada.
+- **Documento**: `docs/fundacao/dados-pessoais.md` (9.8: inventário, retenção real, responsáveis a confirmar).
+- **Nome**: o produto passa a se chamar **Trilan Integrations** (painel, login, MCP, GLPI, documentos, título da API). Ficam o id técnico `trilan-backups` do servidor MCP, o usuário SSH `trilan_backup` e os nomes de repositório e banco.
+- **Nome no menu lateral** (correção do mesmo dia): o logo do menu ainda dizia "Trilan / Backups"; agora "Trilan / Integrations" (`components/Sidebar.tsx`).
+
+---
+
+### [2026-12-14] — Conformidade com a Fábrica: segurança, CI, fontes locais, logo e documentos de fundação
+
+- **Origem**: relatório `docs/fundacao/conformidade-2026-12-14.md` (149 itens não conformes). Decisões do dono: produto **hospedado** (seções 2, 11, 12, 14 e 15 viram "decidido diferente", ADR 0001), licença **proprietária** (`LICENSE`), publicação sem revisão humana obrigatória mantida (ADR 0003), schema sem migrations mantido como dívida com plano Alembic (ADR 0004).
+- **Limite de login (6.7)**: `chave_limite_ip` conta IPv6 pelo prefixo /64 e IPv4 mapeado como IPv4 (login, OAuth do MCP e link público do dashboard; log e auditoria continuam com o IP inteiro). `LimitadorJanela` não cria chave em `disponivel`, apaga a chave quando a fila esvazia e varre as ociosas a cada 60 s. Testes em `tests/test_limite_login.py`.
+- **CI (7.4, 5.17)**: o job `API (pytest)` sobe um PostgreSQL 16.4 e roda `test_isolamento_contas.py` com `TRILAN_TESTE_ISOLAMENTO=1`; o passo falha se o teste for pulado. O job `Regras da auditoria de merge` roda o gitleaks 8.30.1 (binário com SHA-256 conferido) no intervalo do push/PR, com `.gitleaks.toml` (regras padrão + `sk_trilan_` e `dsh_`). Hook opcional `tools/hooks/pre-commit`. Nomes dos jobs inalterados (ruleset).
+- **Painel (4.5, 2.7)**: fontes Inter e Plus Jakarta Sans servidas de `public/fonts/` (OFL junto), sem Google Fonts. Logo da Trilan (`src/assets/logo-trilan.svg`) na barra lateral, no login, no topo do celular e no favicon, sobre um cartão claro (`--marca-fundo`) para ler bem no tema escuro.
+- **Documentos**: `VISION.md`, `SECURITY.md`, `GOVERNANCE.md`, `CONTRIBUTING.md`, `docs/adr/0001`–`0007` e `docs/fundacao/` (contatos externos, design system, custos e `pendencias.md` com o que esta rodada não resolve e o que falta o dono confirmar).
+- **Achados registrados, não corrigidos**: senha do SMTP gravada sem cifra em `settings`; no histórico antigo (agosto/setembro de 2026, arquivos já removidos) há uma chave `sk_trilan_` que parece real e uma `AES_KEY_HEX`: trocar a chave da máquina se ainda ativa.
+
+---
+
+### [2026-12-14] — Merge da producao no isaque (PR #9 da Helena e PR #10 do Wellington)
+
+- **Incorporado**: PR #9 (`helena`: tela da máquina sem "Câmeras da máquina (teste de imagem)", entrada abaixo) e PR #10 (`integração-wellington`: visual novo do painel em verde-floresta, animações, `Topbar`/`Contador` novos e tema escuro com botão sol/lua; a escolha fica em `localStorage` `trilan.tema` e um script no `index.html` aplica o tema antes de desenhar, sem piscar; fonte Plus Jakarta Sans).
+- **Auditoria**: só `server/dashboard` e changelog; sem data com fuso, sem segredos, sem rota nova (REGRA-010 não se aplica), sem compose, modelos, migrações ou requirements. Nada bloqueado.
+- **Arquivos (PR #10)**: `server/dashboard/index.html`, `src/index.css`, `src/utils/tema.ts`, `src/components/{Topbar,Contador,Sidebar,Layout}.tsx` e ajustes de cor em várias telas.
+
+---
+
 ### [2026-12-14] — Tela da máquina sem "Câmeras da máquina (teste de imagem)"
 
 - **Alteração**: a seção saiu da tela da máquina em todas as contas; o teste de imagem é feito na Galeria do equipamento.

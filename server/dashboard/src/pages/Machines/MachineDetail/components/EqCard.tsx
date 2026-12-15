@@ -56,7 +56,7 @@ function BackupGuardado({ eq, herdado }: { eq: NVR; herdado?: boolean }) {
 function SeloConexao({ eq }: { eq: NVR }) {
   const st = eq.conexao_status;
   const [cor, fundo, texto] = !st
-    ? ["var(--text-muted)", "rgba(255,255,255,0.05)", "Conexão não testada"]
+    ? ["var(--text-muted)", "rgb(var(--tinta) / 0.05)", "Conexão não testada"]
     : st.ok
       ? ["var(--ok)", "var(--ok-bg)", "Conectado"]
       : ["var(--err)", "var(--err-bg)", "Falha na conexão"];
@@ -139,7 +139,7 @@ export default function EqCard({ eq, machineId, sobDemandaCliente, agendaMaquina
 
   return (
     <div style={{
-      background: "var(--surface-2, rgba(255,255,255,0.03))",
+      background: "var(--surface-2, rgb(var(--tinta) / 0.03))",
       border: "1px solid var(--border)", borderRadius: "var(--radius)",
       padding: "16px 20px", display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap",
       transition: "border-color 0.15s", opacity: eq.active === false ? 0.6 : 1

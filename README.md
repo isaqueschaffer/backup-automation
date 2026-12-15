@@ -1,4 +1,4 @@
-# Trilan Backups
+# Trilan Integrations
 
 Sistema que faz backup automático da configuração de equipamentos de rede e segurança (NVR/DVR, câmeras,
 OLTs, Mikrotik, PABX, centrais de alarme, antenas, Digifort e Defense) e monitora o estado deles.
@@ -108,3 +108,15 @@ Versões do agente: tag `X.Y.Z` e release no repositório público com `TrilanAg
 
 Nenhuma senha, chave ou token entra no repositório, que é espelhado em um repositório público. Variáveis da produção
 ficam no Dokploy; credenciais locais ficam em arquivos ignorados pelo git (`*.local.md`, `.env`, `agent.conf`).
+
+## Documentos de fundação
+
+O produto é hospedado pela Trilan, com código visível e licença proprietária (`LICENSE`). Os documentos abaixo dizem
+o que ele é, como é decidido e até onde chega:
+
+- [`VISION.md`](VISION.md): tese, públicos, o que o produto não é e até onde cada capacidade foi provada.
+- [`docs/adr/`](docs/adr/README.md): registros de decisão (modelo hospedado, licença, publicação, banco, agente, pilha, fontes).
+- [`GOVERNANCE.md`](GOVERNANCE.md): quem decide, papéis, dados pessoais e retenção.
+- [`CONTRIBUTING.md`](CONTRIBUTING.md): ramos, CI, regras que barram o merge e como rodar os testes.
+- [`SECURITY.md`](SECURITY.md): como relatar uma falha e o que o sistema protege.
+- [`docs/fundacao/`](docs/fundacao/README.md): mapa da fundação, contatos com serviços de fora, design system, custos e pendências.

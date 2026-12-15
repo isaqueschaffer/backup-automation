@@ -22,6 +22,8 @@ SEGREDOS = [
 ARQUIVO_PROIBIDO = re.compile(
     r"(^|/)(CLAUDE\.local\.md|[^/]*\.local\.md|acesso[^/]*\.md|chave api[^/]*\.md|agent\.conf|\.env(\.[^/]*)?|"
     r"id_rsa[^/]*|id_ed25519[^/]*|[^/]*\.pem|[^/]*\.key|[^/]*\.pfx)$", re.IGNORECASE)
+# Marcador de exemplo dos textos de ajuda ("sk_trilan_COLE_A_KEY_DO_PAINEL"), igual à allowlist do .gitleaks.toml
+MARCADOR_EXEMPLO = re.compile(r"sk_trilan_(COLE|SUA|SEU|EXEMPLO|XXXX)[A-Za-z_]*")
 EXEMPLOS_PERMITIDOS = re.compile(r"\.example$|agent\.conf\.example$", re.IGNORECASE)
 LIMITE_BINARIO = 5 * 1024 * 1024
 
@@ -86,7 +88,7 @@ def main():
 
     for arquivo, n, texto in linhas_adicionadas(base, fim):
         for padrao, nome in SEGREDOS:
-            if padrao.search(texto):
+            if padrao.search(MARCADOR_EXEMPLO.sub("", texto)):
                 print(f"::error file={arquivo},line={n}::possível segredo ({nome}) em linha adicionada")
                 erros += 1
         if eh_comentario(texto):

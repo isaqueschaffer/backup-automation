@@ -27,7 +27,7 @@ from schemas import (
 )
 from services import senhas
 from services.contas import obter_conta_plataforma_id, resumo_da_conta, rotulos_da_conta
-from services.dashboards.compartilhamento import LimitadorJanela, ip_do_cliente
+from services.dashboards.compartilhamento import LimitadorJanela, chave_limite_ip, ip_do_cliente
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +76,7 @@ def gravar_senha_admin(db: Session, senha: str) -> None:
 
 @router.post("/login", response_model=TokenResponse)
 def login(body: LoginRequest, request: Request, db: Session = Depends(get_db)):
-    ip = ip_do_cliente(request)
+    ip = chave_limite_ip(ip_do_cliente(request))
     if not limite_login.disponivel(ip):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,

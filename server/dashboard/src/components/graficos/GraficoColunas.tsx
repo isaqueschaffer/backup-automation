@@ -53,7 +53,7 @@ export default function GraficoColunas({
               return (
                 <g key={col.chave} onPointerEnter={() => setAlvo(i)} onPointerDown={() => setAlvo(i)}>
                   <rect x={MARGEM.esq + i * faixa} y={MARGEM.topo} width={faixa} height={H}
-                    fill={alvo === i ? "rgba(255,255,255,0.05)" : "transparent"} />
+                    fill={alvo === i ? "rgb(var(--tinta) / 0.05)" : "transparent"} />
                   {col.valores.map((v, j) => {
                     if (!v) return null;
                     const alt = (v / topo) * H;

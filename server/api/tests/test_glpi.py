@@ -187,7 +187,7 @@ def test_abrir_chamado_da_maquina_vai_para_a_auditoria():
          patch.object(rotas.glpi, "criar_chamado", return_value={"id": 99, "link": "l"}) as criar:
         r = rotas.abrir_chamado_cliente(cliente.id, _novo(machine_id=maquina.id), db=db, ctx=_ctx(True))
     assert r == {"id": 99, "link": "l"}
-    assert criar.call_args.args[0] == 16 and "Aberto pelo painel Trilan Backups por teste" in criar.call_args.args[2]
+    assert criar.call_args.args[0] == 16 and "Aberto pelo painel Trilan Integrations por teste" in criar.call_args.args[2]
     assert auditoria.call_args.args[1] == maquina.id and "#99" in auditoria.call_args.args[3]
     db.commit.assert_called_once()
 
@@ -246,3 +246,96 @@ def test_anexo_so_se_for_do_chamado():
     baixar.assert_called_once_with(1763)
     assert r.body == b"PNG" and r.media_type == "application/octet-stream"
     assert r.headers["content-disposition"].startswith('attachment; filename="foto __o.png"')
+
+
+# ── Registro de horas ──────────────────────────────────────────────────────────────────────────
+
+USUARIOS = [
+    {"id": 2, "username": "glpi", "category": {"id": 3, "name": "Interno"}, "emails": []},
+    {"id": 89, "username": "wellington.faria", "firstname": "Wellington", "realname": "Almeida",
+     "category": {"id": 3, "name": "Interno"}, "emails": [{"email": "Wellington@ms.trilan.com.br"}]},
+    {"id": 115, "username": "castelo.concierge", "category": {"id": 1, "name": "Cliente"},
+     "emails": [{"email": "castelo@cliente.com"}]},
+    {"id": 97, "username": "isaque.schaffer", "firstname": "Isaque", "realname": "Schaffer",
+     "category": {"id": 3, "name": "Interno"}, "emails": [{"email": "isaque.schaffer@ms.trilan.com.br"}]},
+]
+
+
+def test_tecnicos_so_internos_com_email_e_match_pelo_email(glpi_configurado):
+    glpi._tecnicos.update(lista=None, em=0.0)
+    with patch.object(glpi, "_get", return_value=USUARIOS) as get:
+        tecnicos = glpi.listar_tecnicos()
+        glpi.listar_tecnicos()  # segunda vez vem do cache
+    get.assert_called_once()
+    glpi._tecnicos.update(lista=None, em=0.0)
+    assert [(t["id"], t["nome"]) for t in tecnicos] == [(97, "Isaque Schaffer"), (89, "Wellington Almeida")]
+    assert glpi.tecnico_do_email(tecnicos, "wellington@ms.trilan.com.br") == 89
+    assert glpi.tecnico_do_email(tecnicos, "isaque.schaffer@trilan.com.br") == 97  # mesma parte antes do @
+    assert glpi.tecnico_do_email(tecnicos, "outro@trilan.com.br") is None
+    assert glpi.tecnico_do_email(tecnicos, None) is None
+
+
+def test_registrar_horas_cria_tarefa_feita_com_duracao(glpi_configurado):
+    with patch.object(glpi, "_pedir", return_value={"id": 501, "href": "x"}) as pedir:
+        r = glpi.registrar_horas(34, "Troca do HD\nok", 90, 89, data_local=datetime(2026, 12, 14, 10, 30), privado=True)
+    assert r == {"id": 501}
+    metodo, caminho = pedir.call_args.args
+    corpo = pedir.call_args.kwargs["corpo"]
+    assert (metodo, caminho) == ("POST", "/Assistance/Ticket/34/Timeline/Task")
+    assert corpo["duration"] == 5400 and corpo["state"] == 2 and corpo["user_tech"] == {"id": 89}
+    assert corpo["is_private"] is True and corpo["date"] == "2026-12-14T10:30:00-03:00"
+    assert corpo["content"] == "<p>Troca do HD</p><p>ok</p>"
+    with patch.object(glpi, "_pedir", return_value={"id": 502}) as pedir:
+        glpi.registrar_horas(34, "x", 15, 89)
+    assert "date" not in pedir.call_args.kwargs["corpo"]  # sem data, o GLPI usa a hora atual
+
+
+def test_erro_400_do_glpi_traz_o_motivo(glpi_configurado):
+    glpi._token.update(valor="tok", vence_em=10**12)
+    with patch.object(glpi.requests, "request", return_value=_resposta(400, {"detail": "Ticket is closed"})), \
+         pytest.raises(glpi.GlpiErro) as e:
+        glpi.registrar_horas(34, "x", 15, 89)
+    assert "Ticket is closed" in str(e.value)
+
+
+def _horas(**kw):
+    dados = {"descricao": "Troca do HD", "minutos": 60, "tecnico_id": 89}
+    dados.update(kw)
+    return rotas.GlpiRegistrarHorasRequest(**dados)
+
+
+def test_rota_de_horas_confere_chamado_tecnico_e_fechado():
+    cliente = SimpleNamespace(id=uuid4(), glpi_entidade_id=16)
+    tecnicos = [{"id": 89, "nome": "Wellington", "login": "wellington.faria", "emails": []}]
+    with patch.object(rotas, "obter_cliente", return_value=cliente), \
+         patch.object(rotas.glpi, "listar_tecnicos", return_value=tecnicos), \
+         patch.object(rotas.glpi, "registrar_horas", return_value={"id": 7}) as registrar:
+        with patch.object(rotas.glpi, "obter_chamado", return_value={"id": 5, "entidade_id": 99}), \
+             pytest.raises(HTTPException) as e:
+            rotas.registrar_horas_chamado(cliente.id, 5, _horas(), db=MagicMock(), ctx=_ctx(True))
+        assert e.value.status_code == 404  # chamado de outra entidade
+        with patch.object(rotas.glpi, "obter_chamado", return_value={"id": 5, "entidade_id": 16, "status_id": 6}), \
+             pytest.raises(HTTPException) as e:
+            rotas.registrar_horas_chamado(cliente.id, 5, _horas(), db=MagicMock(), ctx=_ctx(True))
+        assert e.value.status_code == 409  # fechado
+        with patch.object(rotas.glpi, "obter_chamado", return_value={"id": 5, "entidade_id": 16, "status_id": 2}):
+            with pytest.raises(HTTPException) as e:
+                rotas.registrar_horas_chamado(cliente.id, 5, _horas(tecnico_id=1), db=MagicMock(), ctx=_ctx(True))
+            assert e.value.status_code == 400  # técnico fora da lista
+            registrar.assert_not_called()
+            r = rotas.registrar_horas_chamado(cliente.id, 5, _horas(data="2026-12-14T10:30"), db=MagicMock(),
+                                              ctx=_ctx(True))
+    assert r == {"id": 7}
+    args, kwargs = registrar.call_args
+    assert args[0] == 5 and args[2] == 60 and args[3] == 89
+    assert "Registrado pelo painel Trilan Integrations por teste" in args[1]
+    assert kwargs["data_local"] == datetime(2026, 12, 14, 10, 30)
+
+
+def test_linha_do_tempo_traz_duracao_e_tecnico_da_tarefa(glpi_configurado):
+    linha = [{"type": "Task", "item": {"id": 2, "content": "<p>x</p>", "duration": 5400,
+                                       "date": "2026-11-12T16:00:00-03:00", "user": {"id": 89, "name": "w"},
+                                       "user_tech": {"id": 89, "name": "w"}}}]
+    with patch.object(glpi, "_get", side_effect=lambda caminho, params=None: linha):
+        itens = glpi.linha_do_tempo(1, {"w": "Wellington Almeida"})
+    assert itens[0]["duracao_s"] == 5400 and itens[0]["tecnico"] == "Wellington Almeida"

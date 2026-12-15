@@ -29,7 +29,7 @@ from sqlalchemy.orm import Session
 from database import get_db
 from models import McpOauthCliente, McpOauthCodigo, McpToken, Usuario
 from services import senhas
-from services.dashboards.compartilhamento import LimitadorJanela, ip_do_cliente
+from services.dashboards.compartilhamento import LimitadorJanela, chave_limite_ip, ip_do_cliente
 
 from .tokens import (
     ACCESS_VALIDADE, PREFIXO_ACCESS, PREFIXO_REFRESH, REFRESH_VALIDADE,
@@ -58,7 +58,7 @@ def metadados_recurso(request: Request):
         "authorization_servers": [base],
         "bearer_methods_supported": ["header"],
         "scopes_supported": [ESCOPO],
-        "resource_name": "Trilan Backups",
+        "resource_name": "Trilan Integrations",
     }
 
 
@@ -175,7 +175,7 @@ def _erro_oauth(codigo: str, descricao: str, status: int = 400) -> JSONResponse:
 
 @router.post("/oauth/register")
 async def registrar_cliente(request: Request, db: Session = Depends(get_db)):
-    ip = ip_do_cliente(request)
+    ip = chave_limite_ip(ip_do_cliente(request))
     if not limite_registro.disponivel(ip):
         return _erro_oauth("invalid_request", "Muitos registros. Tente mais tarde.", 429)
     limite_registro.registrar(ip)
@@ -240,7 +240,7 @@ background:transparent;color:var(--txt);font-size:15px}}button{{width:100%;margi
 border-radius:8px;background:var(--ac);color:#fff;font-weight:600;font-size:15px;cursor:pointer}}
 .erro{{color:var(--err);margin:12px 0 0}}.marca{{font-weight:700;letter-spacing:.04em;font-size:12px;color:var(--sec);
 margin-bottom:14px}}small{{display:block;color:var(--sec);margin-top:14px;font-size:12px}}
-</style></head><body><main class="card"><div class="marca">TRILAN BACKUPS</div>{corpo}</main></body></html>"""
+</style></head><body><main class="card"><div class="marca">TRILAN INTEGRATIONS</div>{corpo}</main></body></html>"""
     return HTMLResponse(doc, status_code=status, headers={
         **_SEM_CACHE, "X-Frame-Options": "DENY",
         "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
@@ -255,7 +255,7 @@ def _tela_login(cliente: McpOauthCliente, campos: dict, erro: str = "", email: s
     destino = urlparse(campos.get("redirect_uri") or "").hostname or "o aplicativo"
     msg_erro = f'<p class="erro">{html.escape(erro)}</p>' if erro else ""
     corpo = f"""<h1>Conectar {html.escape(cliente.nome or "aplicativo")}</h1>
-<p>Entre com o seu login do Trilan Backups. A IA vai poder ver e alterar o sistema com as mesmas permissões que
+<p>Entre com o seu login do Trilan Integrations. A IA vai poder ver e alterar o sistema com as mesmas permissões que
 você tem no painel, e cada alteração fica na Auditoria.</p>
 <form method="post" action="/oauth/authorize" autocomplete="on">{ocultos}
 <label for="email">E-mail</label><input id="email" name="email" type="email" required value="{html.escape(email)}" autofocus>
@@ -263,7 +263,7 @@ você tem no painel, e cada alteração fica na Auditoria.</p>
 {msg_erro}<button type="submit">Entrar e conectar</button></form>
 <small>O acesso será entregue a <strong>{html.escape(destino)}</strong>. Só continue se foi você quem pediu a conexão
 nesse aplicativo agora. Para desconectar depois, use "Minha conta" no painel.</small>"""
-    return _pagina("Conectar IA - Trilan Backups", corpo)
+    return _pagina("Conectar IA - Trilan Integrations", corpo)
 
 
 def _validar_pedido(db: Session, campos: dict):
@@ -292,7 +292,7 @@ def _voltar_com_erro(campos: dict, codigo: str, descricao: str) -> RedirectRespo
 
 
 def _pagina_erro(erro: str) -> HTMLResponse:
-    return _pagina("Erro - Trilan Backups", f"<h1>Não foi possível conectar</h1><p>{html.escape(erro)}</p>", 400)
+    return _pagina("Erro - Trilan Integrations", f"<h1>Não foi possível conectar</h1><p>{html.escape(erro)}</p>", 400)
 
 
 @router.get("/oauth/authorize")
@@ -325,7 +325,7 @@ def _autorizar_login(request: Request, db: Session, form) -> HTMLResponse | Redi
 
     email = str(form.get("email") or "").strip().lower()
     senha = str(form.get("senha") or "")
-    ip = ip_do_cliente(request)
+    ip = chave_limite_ip(ip_do_cliente(request))
     if not limite_login.disponivel(ip):
         return _tela_login(cliente, campos, "Muitas tentativas. Tente de novo em alguns minutos.", email)
     usuario = db.query(Usuario).filter(Usuario.email == email).first() if email else None

@@ -22,6 +22,91 @@ def _ambiente_habilitado() -> bool:
     return os.environ.get("TRILAN_TESTE_ISOLAMENTO") == "1"
 
 
+def _verificar_auditoria_imutavel(client, headers_admin, mA_id, mX_id, contaA_id, cA_id, hash_A, raw_key_A):
+    """Gatilho de auditoria imutável (services/auditoria_imutavel.py), contra o PostgreSQL de verdade."""
+    from sqlalchemy import text
+    from sqlalchemy.exc import DBAPIError
+    from database import SessionLocal, engine
+    from models import AgentLog, Machine
+    from services.agent_logs import DIAS_RETENCAO_AUDITORIA, podar_logs
+
+    agora = datetime.utcnow()
+
+    def _bloqueado(acao):
+        """Executa `acao(db)`; tem de falhar com a mensagem do gatilho. Devolve o erro."""
+        with SessionLocal() as db:
+            try:
+                acao(db)
+                db.commit()
+            except DBAPIError as e:
+                db.rollback()
+                assert "imutavel" in str(e).lower() or "bloqueado" in str(e).lower(), f"erro inesperado: {e}"
+                return e
+        raise AssertionError("o gatilho de auditoria deveria ter bloqueado a operação")
+
+    # Máquina descartável + linhas: auditoria recente, auditoria velha (além da retenção) e log comum do agente
+    with SessionLocal() as db:
+        db.add(Machine(id=mX_id, conta_id=contaA_id, customer_id=cA_id, name=f"MachineX-{mX_id.hex[:8]}",
+                       api_key_hash=hash_A + "x", api_key_prefix=raw_key_A[:9] + "x", active=True))
+        db.commit()
+        recente = AgentLog(machine_id=mA_id, event_type="alteracao_usuario", message="teste alterou algo",
+                           usuario="auditoria-teste@teste.local", created_at=agora)
+        velha = AgentLog(machine_id=mA_id, event_type="alteracao_usuario", message="teste alterou algo antigo",
+                         usuario="auditoria-teste@teste.local",
+                         created_at=agora - timedelta(days=DIAS_RETENCAO_AUDITORIA + 5))
+        comum = AgentLog(machine_id=mA_id, event_type="agent_log", message="log comum do agente", usuario=None,
+                         created_at=agora)
+        de_x = AgentLog(machine_id=mX_id, event_type="alteracao_usuario", message="teste alterou algo em X",
+                        usuario="auditoria-teste@teste.local", created_at=agora)
+        db.add_all([recente, velha, comum, de_x])
+        db.commit()
+        recente_id, velha_id, comum_id = recente.id, velha.id, comum.id
+
+    # UPDATE e DELETE de auditoria recente: bloqueados
+    _bloqueado(lambda db: db.execute(text("UPDATE agent_logs SET message = 'adulterada' WHERE id = :i"), {"i": recente_id}))
+    _bloqueado(lambda db: db.execute(text("UPDATE agent_logs SET usuario = NULL WHERE id = :i"), {"i": recente_id}))
+    _bloqueado(lambda db: db.execute(text("DELETE FROM agent_logs WHERE id = :i"), {"i": recente_id}))
+    _bloqueado(lambda db: db.query(AgentLog).filter(AgentLog.id == recente_id).delete(synchronize_session=False))
+    # auditoria "velha" também não se altera, só se apaga (retenção)
+    _bloqueado(lambda db: db.execute(text("UPDATE agent_logs SET message = 'adulterada' WHERE id = :i"), {"i": velha_id}))
+
+    # TRUNCATE: bloqueado (dentro de transação sempre desfeita: se o gatilho falhasse, nada seria perdido)
+    with engine.connect() as conn:
+        tx = conn.begin()
+        try:
+            try:
+                conn.execute(text("TRUNCATE agent_logs"))
+            except DBAPIError as e:
+                assert "bloqueado" in str(e).lower(), f"erro inesperado no TRUNCATE: {e}"
+            else:
+                raise AssertionError("TRUNCATE em agent_logs deveria ter sido bloqueado")
+        finally:
+            tx.rollback()
+
+    # Log comum (usuario NULL): continua podendo ser alterado e apagado, como a poda precisa
+    with SessionLocal() as db:
+        db.execute(text("UPDATE agent_logs SET message = 'log editado' WHERE id = :i"), {"i": comum_id})
+        db.commit()
+        assert db.query(AgentLog).filter(AgentLog.id == comum_id).one().message == "log editado"
+        db.execute(text("DELETE FROM agent_logs WHERE id = :i"), {"i": comum_id})
+        db.commit()
+
+    # Poda da retenção (caminho real do ping): apaga só a auditoria além da retenção e mantém a recente
+    with SessionLocal() as db:
+        podar_logs(db, mA_id, datetime.utcnow())
+        db.commit()
+        restantes = {l.id for l in db.query(AgentLog).filter(AgentLog.machine_id == mA_id)}
+        assert velha_id not in restantes, "a poda deveria apagar a auditoria além da retenção"
+        assert recente_id in restantes, "a poda não pode apagar a auditoria recente"
+
+    # Exclusão da máquina pela rota: a auditoria dela vai junto (ON DELETE CASCADE) e a rota não quebra
+    r = client.delete(f"/api/v1/machines/{mX_id}", headers=headers_admin)
+    assert r.status_code == 204, f"excluir máquina com auditoria deveria dar 204: {r.status_code} {r.text}"
+    with SessionLocal() as db:
+        assert db.query(Machine).filter(Machine.id == mX_id).count() == 0
+        assert db.query(AgentLog).filter(AgentLog.machine_id == mX_id).count() == 0
+
+
 def test_isolamento_contas():
     if not _ambiente_habilitado():
         # skip, não return: com return o teste aparecia como "passou" sem ter verificado nada (API-03)
@@ -48,6 +133,7 @@ def test_isolamento_contas():
     mA_id = uuid4()
     mB_id = uuid4()
     mV_id = uuid4()
+    mX_id = uuid4()  # máquina descartável do teste da auditoria imutável
     nvrV_id = uuid4()
     notifA_id = uuid4()
     usr_adminA_id = uuid4()
@@ -408,6 +494,9 @@ def test_isolamento_contas():
         assert r.status_code == 200, f"adminA PUT config de notificação falhou: {r.status_code}"
         assert r.json().get("ativo") is False, f"Esperado ativo=False, obteve {r.json()}"
 
+        # 10b. Auditoria imutável (item 7.11): o gatilho de agent_logs só existe no PostgreSQL, por isso o teste mora aqui
+        _verificar_auditoria_imutavel(client, headers_A, mA_id, mX_id, contaA_id, cA_id, hash_A, raw_key_A)
+
         # 11. adminA POST /api/v1/auth/trocar-senha -> 200; token ANTIGO em GET /auth/me -> 401
         r = client.post(
             "/api/v1/auth/trocar-senha",
@@ -432,8 +521,9 @@ def test_isolamento_contas():
                 db_clean.query(ConfiguracaoNotificacao).filter(ConfiguracaoNotificacao.conta_id.in_([contaA_id, contaB_id, contaV_id])).delete(synchronize_session=False)
                 db_clean.query(NVR).filter(NVR.machine_id.in_([mA_id, mB_id, mV_id])).delete(synchronize_session=False)
                 db_clean.query(Backup).filter(Backup.machine_id.in_([mA_id, mB_id, mV_id])).delete(synchronize_session=False)
-                db_clean.query(AgentLog).filter(AgentLog.machine_id.in_([mA_id, mB_id, mV_id])).delete(synchronize_session=False)
-                db_clean.query(Machine).filter(Machine.id.in_([mA_id, mB_id, mV_id])).delete(synchronize_session=False)
+                # Sem apagar AgentLog à mão: as linhas de auditoria (usuario preenchido) só saem pela exclusão da
+                # Máquina (ON DELETE CASCADE), único caminho que o gatilho aceita
+                db_clean.query(Machine).filter(Machine.id.in_([mA_id, mB_id, mV_id, mX_id])).delete(synchronize_session=False)
                 db_clean.query(Customer).filter(Customer.id.in_([cA_id, cB_id])).delete(synchronize_session=False)
                 db_clean.query(Usuario).filter(Usuario.id.in_([usr_adminA_id, usr_leituraA_id, usr_adminB_id, usr_adminV_id])).delete(synchronize_session=False)
                 db_clean.query(Conta).filter(Conta.id.in_([contaA_id, contaB_id, contaV_id])).delete(synchronize_session=False)

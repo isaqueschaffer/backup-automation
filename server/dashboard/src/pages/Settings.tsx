@@ -133,11 +133,13 @@ export default function Settings() {
           <div className="section-title" id="cfg-retencao"><Database size={15} />Tempo de guarda dos backups</div>
           <div className="form-group">
             <label className="form-label" htmlFor="cfg-dias">Manter os backups por (dias)</label>
-            <input id="cfg-dias" className="form-input" type="number" min={1} max={365}
+            <input id="cfg-dias" className="form-input" type="number" min={0} max={365}
               value={form.retention_days} onChange={mudar("retention_days")} style={{ maxWidth: 120 }} />
           </div>
           <p className="text-sm text-muted">
-            Backups mais antigos que isso são apagados sozinhos do disco do servidor.
+            Backups mais antigos que isso são apagados sozinhos do disco do servidor (a cada 6 h). Os 7 mais novos
+            de cada máquina e os backups guardados ficam sempre; o mínimo é 7 dias e 0 desliga. A cópia no OneDrive
+            não é apagada.
           </p>
         </section>
 

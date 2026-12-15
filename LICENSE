@@ -1,0 +1,19 @@
+Copyright (c) 2026 Trilan. Todos os direitos reservados.
+
+Este repositório é público apenas para consulta. O código-fonte, a documentação, os executáveis e os demais
+arquivos aqui contidos são de propriedade da Trilan e NÃO são licenciados para uso por terceiros.
+
+Sem autorização prévia e por escrito da Trilan, é proibido:
+- usar, executar, copiar, modificar, adaptar ou criar obras derivadas deste software, no todo ou em parte;
+- distribuir, sublicenciar, vender, alugar ou oferecer este software como serviço a terceiros.
+
+Ver o código não concede nenhum direito sobre ele. Os agentes publicados nas releases deste repositório
+destinam-se exclusivamente às máquinas dos clientes da Trilan, dentro do serviço Trilan Integrations.
+
+As fontes Inter e Plus Jakarta Sans em server/dashboard/public/fonts/ são de terceiros e seguem a
+SIL Open Font License 1.1 (textos ao lado dos arquivos). Bibliotecas de terceiros seguem as próprias licenças.
+
+O SOFTWARE É FORNECIDO "NO ESTADO EM QUE SE ENCONTRA", SEM GARANTIA DE QUALQUER TIPO.
+
+All rights reserved. This repository is publicly visible for reference only; no license is granted to use,
+copy, modify or distribute its contents without prior written permission from Trilan.

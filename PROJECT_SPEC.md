@@ -1,5 +1,5 @@
 # PROJECT_SPEC.md
-# Trilan Backups — Especificação Técnica e Fonte de Verdade
+# Trilan Integrations — Especificação Técnica e Fonte de Verdade
 
 > **Este documento é a fonte de verdade do projeto.**
 > Qualquer alteração de arquitetura, banco de dados, API, contrato de dados ou decisão técnica
@@ -394,6 +394,10 @@ A tabela nasce por `Base.metadata.create_all` (`main.py`), sem migração inline
 
 **Chaves:** `smtp_server`, `smtp_port`, `smtp_email`, `smtp_password`, `retention_days`, `admin_password_hash`
 
+`retention_days` (desde 14/12/2026 de fato aplicado): `services/retencao_backups.py`, tarefa de fundo a cada 6 h (a primeira na partida), apaga da pasta de cada máquina os ZIPs mais velhos que o prazo. Sempre ficam os 7 mais novos de cada máquina, `GUARDADO/`, imagens e arquivos `.parcial`; vazio ou 0 desliga e abaixo de 7 vale 7. A data vem do nome (DD-MM-AAAA ou DD_MM_AAAA) ou, sem ela, da modificação. O registro em `backups` fica; a cópia no OneDrive não é apagada (robocopy /XO).
+
+**Cópia do banco (desde 14/12/2026):** fora da API, na VM do Dokploy: `/usr/local/sbin/trilan-backup-banco.sh` (cron `/etc/cron.d/trilan-backup-banco`, 03:10) faz `pg_dump -Fc` do Postgres do sistema, confere o índice e grava em `/opt/trilan/backups/_banco_de_dados/` (`banco-<dia da semana>.dump` e `banco-mensal-AAAA-MM.dump`, 12 meses), que vai para o OneDrive com os backups. Log em `/var/log/trilan-backup-banco.log`. Restaurar: `pg_restore -U postgres -d <banco vazio> --no-owner <arquivo>`; num servidor novo é preciso também a `FERNET_KEY`.
+
 #### `agent_versions`
 
 | Coluna | Tipo SQL | Tipo Python | Nullable | Notas |
@@ -580,6 +584,19 @@ Senhas de equipamentos (`nvrs.password`) e senhas de ZIP (`clients.zip_password`
 sao criptografadas com Fernet antes de salvar no banco.
 
 **Chave:** Variavel de ambiente `FERNET_KEY` (Base64-encoded, 32 bytes).
+
+**Cobertura (14/12/2026):** alem de `nvrs.password` e `clients.zip_password`/`client_groups.zip_password`, ficam cifrados
+`nvr_cameras.password`, as senhas `*_enc` dentro de `nvrs.config_extra`, `nvr_planilhas.dados` e a senha do SMTP
+(`settings.smtp_password`, antes em texto puro; `services/smtp_segredo.py`: a rota `PUT /settings` grava cifrada, o envio
+le por `obter_senha_smtp(db)` aceitando legado em texto puro e a partida da API cifra o legado). Senha em branco no
+`PUT /settings` mantem a atual.
+
+**Rotacao da chave:** `services/crypto_service.py` usa `MultiFernet([FERNET_KEY, *FERNET_KEYS_ANTIGAS])`: cifra sempre com a
+atual e decifra com qualquer uma. Procedimento: pôr a chave nova em `FERNET_KEY` e a anterior em `FERNET_KEYS_ANTIGAS`
+(Dokploy, aba Environment do Backend) e redeploy; rodar `python tools/recifrar_segredos.py --dry-run` e depois sem a
+opcao (em `server/api`, com as variaveis do Backend; faca backup do banco antes) para recifrar todas as colunas acima;
+conferir com novo `--dry-run` (`recifrados` = 0) e so entao tirar a chave antiga. O script e idempotente e nunca altera o
+que nao abre com nenhuma chave. Detalhes no topo do proprio script.
 
 ---
 
@@ -792,6 +809,8 @@ Todas as rotas de dados abaixo (máquinas, equipamentos, Clientes/Setores, dashb
 | POST | `/api/v1/clients/{id}/chamados` | Abre chamado no GLPI na entidade ligada (cabeçalho `GLPI-Entity`): `{titulo, descricao, tipo: INCIDENTE\|REQUISICAO, urgencia 1-5, categoria_id?, machine_id?}` → 201 `{id, link}`; 409 sem entidade, 400 se a máquina não é do Cliente; com `machine_id`, registra na Auditoria da máquina |
 | GET | `/api/v1/clients/{id}/chamados/{chamado_id}` | Conteúdo do chamado: dados, `descricao` e `linha_do_tempo` (ACOMPANHAMENTO, TAREFA, SOLUCAO, VALIDACAO, ANEXO; autor, data, `privado`, texto) do mais antigo ao mais novo. O HTML do GLPI chega como texto simples. 404 se o chamado não for da entidade ligada ao Cliente |
 | GET | `/api/v1/clients/{id}/chamados/{chamado_id}/anexos/{documento_id}` | Baixa um anexo do chamado (sempre `application/octet-stream` + `attachment`; até 50 MB); 404 se o anexo não for daquele chamado |
+| GET | `/api/v1/glpi/tecnicos` | Técnicos da Trilan no GLPI (usuários ativos da categoria "Interno" com e-mail; cache de 10 min): `{tecnicos: [{id, nome, login}], meu_id}`; `meu_id` = técnico com o e-mail de quem está logado (ou a mesma parte antes do @) |
+| POST | `/api/v1/clients/{id}/chamados/{chamado_id}/horas` | Registra horas no chamado: cria uma tarefa feita (`state` 2) com `duration` = `minutos`×60, `user_tech` = `tecnico_id` e o texto + "Registrado pelo painel ... por <usuário>". Corpo `{descricao, minutos (1–1440), tecnico_id, data?, privado?}`; `data` = hora de Brasília sem fuso (vai ao GLPI com -03:00; vazio = agora). 404 se o chamado não for do Cliente, 409 se fechado, 400 se o técnico não estiver na lista. A `linha_do_tempo` passa a trazer `duracao_s` e `tecnico` nas tarefas |
 | GET | `/api/v1/clients/{id}/chamados?limite=50&so_abertos=false` | Chamados do GLPI da entidade ligada, do mais novo ao mais antigo (datas em UTC sem fuso; `link` abre o chamado no GLPI); sem vínculo, lista vazia |
 | GET/PUT | `/api/v1/visao-geral/dashboard` | Visão Geral do usuário conectado (layout e versão; 409 em conflito) |
 | POST | `/api/v1/visao-geral/dashboard/restore-default` | Volta a Visão Geral ao padrão |
@@ -1025,7 +1044,7 @@ Historico: o merge de 06/10 (`538600f`) levou datas com fuso (ADR-006), compose 
 |---|---|
 | `DATABASE_URL` | URL de conexao PostgreSQL |
 | `SECRET_KEY` | Assinatura JWT (32 bytes hex) |
-| `FERNET_KEY` | Criptografia Fernet (base64 32 bytes) |
+| `FERNET_KEY` | Criptografia Fernet atual (base64 32 bytes); ver a rotacao em REGRA-004 |
 | `ADMIN_PASSWORD` | Senha do painel admin |
 | `POSTGRES_DB` | Nome do banco |
 | `POSTGRES_USER` | Usuario do banco |
@@ -1038,6 +1057,7 @@ Historico: o merge de 06/10 (`538600f`) levou datas com fuso (ADR-006), compose 
 | `ACCESS_TOKEN_EXPIRE_HOURS` | `8` | Expiracao do JWT |
 | `CORS_ORIGINS` | `""` | Origens permitidas (separadas por virgula) |
 | `BACKUP_STORAGE_PATH` | `/data/backups` | Raiz do armazenamento de ZIPs: `<CLIENTE>_<uuid>/<MAQUINA>_<uuid>/` (maquina sem Cliente em `_sem_cliente/`; `lixeira/` para maquinas excluidas). Ver o changelog de 23/10/2026 |
+| `FERNET_KEYS_ANTIGAS` | `""` | Chaves Fernet aposentadas, separadas por virgula: so decifram o que foi gravado com elas (rotacao da `FERNET_KEY`, REGRA-004) |
 | `PUBLIC_URL` | None | URL publica do servidor |
 | `SMTP_SERVER` | None | Servidor SMTP |
 | `SMTP_PORT` | `587` | Porta SMTP |

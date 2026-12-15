@@ -1,0 +1,42 @@
+# Configuração do gitleaks (item 5.17 do relatório de conformidade de 14/12/2026). O repositório é espelhado em um
+# público: nenhum segredo pode entrar. O CI ("Regras da auditoria de merge") varre os commits do push/PR e o hook
+# opcional tools/hooks/pre-commit varre o que está em stage. Mantém coerência com tools/verificar_regras.py.
+title = "Trilan: gitleaks"
+
+[extend]
+useDefault = true   # regras padrão (chaves de nuvem, tokens do GitHub, chaves privadas etc.)
+
+[[rules]]
+id = "trilan-chave-api-agente"
+description = "Chave de API do agente (sk_trilan_...)"
+regex = '''sk_trilan_[A-Za-z0-9_\-]{20,}'''
+keywords = ["sk_trilan_"]
+
+[[rules]]
+id = "trilan-token-dashboard"
+description = "Token de link público do dashboard (dsh_...)"
+regex = '''\bdsh_[A-Za-z0-9_\-]{40,}\b'''
+keywords = ["dsh_"]
+
+# Falsos positivos reais, achados na varredura de todo o histórico em 14/12/2026 (22 achados, todos abaixo):
+# 1) chaves fictícias de teste (SECRET_KEY/FERNET_KEY de teste, cabeçalho de chave privada falso do teste de
+#    mascaramento) e valores de exemplo dos arquivos .example. Só as regras genéricas são dispensadas nesses caminhos;
+#    as regras específicas (sk_trilan_, AWS, GitHub...) continuam valendo neles.
+[[allowlists]]
+description = "Chaves fictícias em testes e valores de exemplo em arquivos .example"
+targetRules = ["generic-api-key", "private-key"]
+condition = "OR"
+paths = [
+  '''^server/api/tests/''',
+  '''^agent/tests/''',
+  '''\.example$''',
+]
+
+# 2) Texto de exemplo da documentação ("sk_trilan_COLE_A_KEY_DO_PAINEL"), que não é uma chave.
+[[allowlists]]
+description = "Marcador de exemplo da chave do agente nos textos de ajuda"
+targetRules = ["trilan-chave-api-agente"]
+regexTarget = "match"
+regexes = [
+  '''sk_trilan_(COLE|SUA|SEU|EXEMPLO|XXXX)[A-Za-z_]*''',
+]
