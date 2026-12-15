@@ -1,8 +1,9 @@
-import { Activity, Archive, Cable, CalendarClock, CloudLightning, Download, Edit2, FolderOpen, Image, MonitorCheck, Pause, Phone, PlugZap, RadioTower, RefreshCw, Siren, Trash2, Video } from "lucide-react";
+import { Activity, Archive, Cable, CalendarClock, CloudLightning, Download, Edit2, FileText, FolderOpen, Image, MonitorCheck, Pause, Phone, PlugZap, RadioTower, RefreshCw, Siren, Trash2, Video } from "lucide-react";
 import MenuAcoes from "../../../../components/MenuAcoes";
 import { useState } from "react";
 import { NVR } from "../../../../api/types";
-import { linkBackupIndividual } from "../../../../api/client";
+import { baixarRelatorioEquipamento, linkBackupIndividual } from "../../../../api/client";
+import { extractBlobError, saveBlob } from "../../../../utils/download";
 import { fmtDate } from "../../../../utils/date";
 import { apiErrorMessage } from "../../../../utils/errors";
 import { AgendaBackup, fmtAgenda, normalizarAgenda } from "../../../../utils/agenda";
@@ -103,6 +104,24 @@ export default function EqCard({ eq, machineId, sobDemandaCliente, agendaMaquina
   const [erroDownload, setErroDownload] = useState("");
   const mId = eq.machine_id || machineId;
   const temBackup = Boolean(eq.backup_guardado || eq.ultimo_backup_em);
+
+  const temPdf = ["OLT", "NVR", "DIGIFORT", "DEFENSE", "PABX"].includes(eq.tipo);
+  const [gerandoPdf, setGerandoPdf] = useState(false);
+
+  // PDF com a última leitura guardada (o servidor não pede leitura nova ao agente)
+  const baixarPdf = async () => {
+    if (!mId) return;
+    setGerandoPdf(true);
+    setErroDownload("");
+    try {
+      const { blob, nome } = await baixarRelatorioEquipamento(mId, eq.id);
+      saveBlob(blob, nome, "application/pdf");
+    } catch (e) {
+      setErroDownload(await extractBlobError(e));
+    } finally {
+      setGerandoPdf(false);
+    }
+  };
 
   const baixarIndividual = async () => {
     if (!mId || !temBackup) return;
@@ -218,6 +237,13 @@ export default function EqCard({ eq, machineId, sobDemandaCliente, agendaMaquina
           <button className="btn btn-secondary btn-sm" onClick={onViewHikCentral} title="Alarmes, saúde, backup e licença lidos do HikCentral"
             style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <MonitorCheck size={13} /> Situação
+          </button>
+        )}
+        {temPdf && (
+          <button type="button" className="btn btn-secondary btn-sm" onClick={baixarPdf} disabled={gerandoPdf || !mId}
+            title="PDF com a última leitura guardada deste equipamento"
+            style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <FileText size={13} /> {gerandoPdf ? "Gerando..." : "PDF"}
           </button>
         )}
         {fazBackup && (

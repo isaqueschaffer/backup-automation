@@ -13,3 +13,4 @@ python-dotenv==1.0.1
 requests==2.31.0
 pyzipper==0.3.6
 bcrypt==4.2.1
+reportlab==5.1.3
