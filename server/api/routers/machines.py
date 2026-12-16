@@ -9,11 +9,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload, selectinload
 
-from auth import generate_api_key, Contexto, get_contexto
+from auth import generate_api_key, Contexto, get_contexto, get_contexto_visualizador, operacao
 from database import get_db
 from models import Machine, Backup, AgentLog
 from routers._comum import escapar_like
-from schemas import MachineCreate, MachineUpdate, MachineResponse, MachineWithKey, AgentLogResponse
+from schemas import MachineCreate, MachineRenomear, MachineUpdate, MachineResponse, MachineWithKey, AgentLogResponse
 from services.agent_logs import EVENTO_DETALHE, registrar_alteracao
 from services.agenda import ONLINE_LIMITE_S, agenda_do_registro, aplicar_agenda, montar_agenda
 from services.crypto_service import encrypt
@@ -101,7 +101,7 @@ def list_machines(
     return [machine_to_response(m) for m in machines]
 
 
-@router.post("", response_model=MachineWithKey, status_code=status.HTTP_201_CREATED)
+@router.post("", response_model=MachineWithKey, status_code=status.HTTP_201_CREATED, dependencies=[operacao("maquinas")])
 def create_machine(
     body: MachineCreate,
     db: Session = Depends(get_db),
@@ -166,7 +166,7 @@ _ROTULOS_MAQUINA = {
 }
 
 
-@router.put("/{machine_id}", response_model=MachineResponse)
+@router.put("/{machine_id}", response_model=MachineResponse, dependencies=[operacao("maquinas")])
 def update_machine(
     machine_id: UUID,
     body: MachineUpdate,
@@ -245,7 +245,19 @@ def update_machine(
     return machine_to_response(machine)
 
 
-@router.delete("/{machine_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.put("/{machine_id}/nome", response_model=MachineResponse, dependencies=[operacao("maquinas", get_contexto_visualizador)])
+def renomear_machine(
+    machine_id: UUID,
+    body: MachineRenomear,
+    db: Session = Depends(get_db),
+    ctx: Contexto = Depends(get_contexto_visualizador),
+):
+    """Renomeia a máquina, sem mexer em mais nada. ADMIN e VISUALIZADOR podem; LEITURA não. O nome vale para todos
+    os usuários e aparece nos e-mails. Fica na Auditoria como as outras alterações."""
+    return update_machine(machine_id, MachineUpdate(name=body.name), db, ctx)
+
+
+@router.delete("/{machine_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[operacao("maquinas")])
 def delete_machine(
     machine_id: UUID,
     db: Session = Depends(get_db),
@@ -278,7 +290,7 @@ def delete_machine(
         logger.exception("Falha ao mover imagens da máquina %s para a lixeira", machine_name)
 
 
-@router.post("/{machine_id}/rotate-key", response_model=MachineWithKey)
+@router.post("/{machine_id}/rotate-key", response_model=MachineWithKey, dependencies=[operacao("maquinas")])
 def rotate_api_key(
     machine_id: UUID,
     db: Session = Depends(get_db),
@@ -315,7 +327,7 @@ def _flag_all_online(db: Session, flag: str, ctx: Contexto, descricao: str) -> d
     return {"queued": queued, "skipped_offline": skipped}
 
 
-@router.post("/trigger-backup-all")
+@router.post("/trigger-backup-all", dependencies=[operacao("backups")])
 def trigger_backup_all(
     db: Session = Depends(get_db),
     ctx: Contexto = Depends(get_contexto),
@@ -324,7 +336,7 @@ def trigger_backup_all(
     return _flag_all_online(db, "backup_requested", ctx, "solicitou o backup")
 
 
-@router.post("/restart-agent-all")
+@router.post("/restart-agent-all", dependencies=[operacao("agentes")])
 def restart_agent_all(
     db: Session = Depends(get_db),
     ctx: Contexto = Depends(get_contexto),
@@ -333,7 +345,7 @@ def restart_agent_all(
     return _flag_all_online(db, "restart_requested", ctx, "solicitou o reinício do agente")
 
 
-@router.post("/{machine_id}/trigger-backup")
+@router.post("/{machine_id}/trigger-backup", dependencies=[operacao("backups")])
 def trigger_backup(
     machine_id: UUID,
     db: Session = Depends(get_db),
@@ -348,7 +360,7 @@ def trigger_backup(
     return {"status": "ok", "message": "Backup da máquina solicitado via dashboard"}
 
 
-@router.post("/{machine_id}/restart-agent")
+@router.post("/{machine_id}/restart-agent", dependencies=[operacao("agentes")])
 def request_agent_restart(
     machine_id: UUID,
     db: Session = Depends(get_db),

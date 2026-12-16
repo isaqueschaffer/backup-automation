@@ -21,6 +21,7 @@ import { apiErrorMessage } from "../../utils/errors";
 import { StatusContaBadge, TIPO_CONTA_LABEL, textoValidade } from "./contaUi";
 import ContaFormModal from "./ContaFormModal";
 import UsuariosSection from "./UsuariosSection";
+import OperacoesContaSection from "./OperacoesContaSection";
 import HistoricoValidade from "./HistoricoValidade";
 
 export default function ContaDetalhePage() {
@@ -456,6 +457,13 @@ export default function ContaDetalhePage() {
           </div>
         </div>
       </div>
+
+      {/* Operações que o ADMIN da conta (e os demais usuários dela) pode fazer */}
+      {!conta.plataforma && (
+        <div style={{ marginTop: 24 }}>
+          <OperacoesContaSection conta={conta} onSalvo={setConta} />
+        </div>
+      )}
 
       {/* Seção de Usuários da Conta */}
       <div style={{ marginTop: 24 }}>

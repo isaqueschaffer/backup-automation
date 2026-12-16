@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session, joinedload
 
-from auth import Contexto, get_contexto
+from auth import Contexto, get_contexto, operacao
 from config import settings
 from database import get_db
 from models import Backup, CustomerBackupRun, Machine
@@ -186,7 +186,7 @@ def public_download_run_zip(run_id: UUID, db: Session = Depends(get_db)):
     return responder_zip_da_rodada(db, run)
 
 
-@router.post("/{backup_id}/resend-email")
+@router.post("/{backup_id}/resend-email", dependencies=[operacao("backups")])
 def resend_backup_email(
     backup_id: UUID,
     request: Request,

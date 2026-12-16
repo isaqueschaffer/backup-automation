@@ -286,6 +286,19 @@ class MachineUpdate(BaseModel):
     agente_tipo: Optional[Literal["WINDOWS", "MIKROTIK"]] = None
 
 
+class MachineRenomear(BaseModel):
+    """Só o nome da máquina: a rota que o VISUALIZADOR também pode usar (PUT /machines/{id}/nome)."""
+    name: str = Field(..., min_length=1, max_length=255)
+
+    @field_validator("name")
+    @classmethod
+    def _sem_vazio(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("Informe o nome da máquina.")
+        return v
+
+
 class MachineResponse(MachineBase):
     # Sem limites na saída: registros antigos fora da faixa não podem derrubar a listagem (500)
     backup_hour: int
@@ -1295,6 +1308,8 @@ class MeResponse(BaseModel):
     somente_leitura: bool
     pode_testar: bool = False  # captura ao vivo e "Testar conexão" (ADMIN e VISUALIZADOR)
     rotulos: Rotulos
+    # Grupos de operação que a conta não pode fazer (o painel esconde os botões); vazio para o super admin
+    operacoes_bloqueadas: List[str] = []
 
 
 class PlanoCreate(BaseModel):
@@ -1342,6 +1357,20 @@ def _validar_tipos_notificacao(v):
     if invalidos:
         raise ValueError(f"Tipo de notificação inválido: {invalidos[0]}")
     return list(dict.fromkeys(v))
+
+
+class MinhasNotificacoes(BaseModel):
+    """O que o PRÓPRIO usuário recebe por e-mail (GET/PUT /notificacoes/minhas): ADMIN e VISUALIZADOR escolhem."""
+    notif_email: bool
+    notif_tipos: Optional[List[str]] = None  # None = todos os tipos
+
+    @field_validator("notif_tipos")
+    @classmethod
+    def _check_notif_tipos(cls, v):
+        v = _validar_tipos_notificacao(v)
+        if v is not None and not v:
+            raise ValueError("Marque pelo menos um tipo de notificação, ou escolha todos os tipos.")
+        return v
 
 
 class UsuarioCreate(BaseModel):
@@ -1524,6 +1553,14 @@ class ContaUpdate(BaseModel):
     telefone: Optional[str] = None
     observacoes: Optional[str] = None
     expira_em: Optional[datetime] = None
+    # Grupos de operação BLOQUEADOS para os usuários da conta (services/permissoes.GRUPOS_OPERACAO); [] = tudo liberado
+    operacoes_bloqueadas: Optional[List[str]] = None
+
+    @field_validator("operacoes_bloqueadas")
+    @classmethod
+    def _check_operacoes(cls, v: Optional[List[str]]) -> Optional[List[str]]:
+        from services.permissoes import validar_grupos
+        return None if v is None else validar_grupos(v)
 
     @field_validator("nome")
     @classmethod
@@ -1590,5 +1627,13 @@ class ContaResponse(ContaResumo):
 
 class ContaDetalheResponse(ContaResponse):
     renovacoes: List[RenovacaoResponse] = []
+    operacoes_bloqueadas: List[str] = []
+
+
+class GrupoOperacaoResponse(BaseModel):
+    """Um grupo de operação que o super admin libera ou bloqueia para a conta (tela da conta)."""
+    chave: str
+    rotulo: str
+    descricao: str
 
     model_config = {"from_attributes": True}

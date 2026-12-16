@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, FormEvent } from "react";
-import { useAuth } from "../contexts/AuthContext";
+import { useAuth, useSomenteLeitura } from "../contexts/AuthContext";
 import { fetchMinhaConta, trocarSenha } from "../api/contas";
 import { ContaDetalhe } from "../api/types";
 import { useToast } from "../components/Toast";
@@ -11,6 +11,7 @@ import ConexaoIA from "./ConexaoIA";
 
 export default function MinhaConta() {
   const { me, recarregarMe } = useAuth();
+  const semUsuarios = useSomenteLeitura("usuarios");
   const { toast } = useToast();
 
   const [conta, setConta] = useState<ContaDetalhe | null>(null);
@@ -335,7 +336,7 @@ export default function MinhaConta() {
       {/* Seção de Usuários da Conta */}
       {podeVerUsuarios && (
         <div style={{ marginBottom: 24 }}>
-          <UsuariosSection podeEditar={!me?.somente_leitura} />
+          <UsuariosSection podeEditar={!semUsuarios} />
         </div>
       )}
 

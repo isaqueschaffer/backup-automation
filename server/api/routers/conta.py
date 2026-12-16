@@ -5,7 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from auth import Contexto, exigir_admin_conta, get_contexto
+from auth import Contexto, exigir_admin_conta, get_contexto, operacao
 from database import get_db
 from models import Conta, Machine, Usuario, UsuarioMaquina
 from schemas import (
@@ -16,6 +16,7 @@ from schemas import (
     UsuarioUpdate,
 )
 from services import senhas
+from services.permissoes import GRUPOS_OPERACAO, bloqueadas_da_conta
 from services.contas import (
     atualizar_credenciais_usuario,
     contagens_por_conta,
@@ -46,6 +47,7 @@ def montar_conta_detalhe(conta: Conta, db: Session, plataforma_id: Optional[UUID
         total_maquinas=mac,
         total_usuarios=usr,
         renovacoes=renovacoes,
+        operacoes_bloqueadas=[g for g in GRUPOS_OPERACAO if g in bloqueadas_da_conta(conta)],
     )
 
 
@@ -92,7 +94,7 @@ def listar_usuarios(
     return db.query(Usuario).filter(Usuario.conta_id == ctx.conta_id).order_by(Usuario.nome.asc()).all()
 
 
-@router.post("/usuarios", status_code=status.HTTP_201_CREATED, response_model=UsuarioResponse)
+@router.post("/usuarios", status_code=status.HTTP_201_CREATED, response_model=UsuarioResponse, dependencies=[operacao("usuarios")])
 def criar_usuario(
     body: UsuarioCreate,
     ctx: Contexto = Depends(exigir_admin_conta),
@@ -123,7 +125,7 @@ def criar_usuario(
     return usuario
 
 
-@router.put("/usuarios/{id}", response_model=UsuarioResponse)
+@router.put("/usuarios/{id}", response_model=UsuarioResponse, dependencies=[operacao("usuarios")])
 def atualizar_usuario(
     id: UUID,
     body: UsuarioUpdate,

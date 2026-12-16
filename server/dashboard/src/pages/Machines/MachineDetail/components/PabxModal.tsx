@@ -102,7 +102,7 @@ export default function PabxModal({ machineId, nvrId, nvrName, onAlterado, onClo
   onClose: () => void;
 }) {
   const { toast } = useToast();
-  const somenteLeitura = useSomenteLeitura();
+  const somenteLeitura = useSomenteLeitura("equipamentos");
   const [dados, setDados] = useState<PabxStatusResponse | null>(null);
   const [carregando, setCarregando] = useState(true);
   const [salvando, setSalvando] = useState(false);

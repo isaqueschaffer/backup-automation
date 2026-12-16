@@ -92,7 +92,7 @@ export default function NVRCamerasGalleryModal({ machineId, nvrId, nvrName, eqTi
   const { toast } = useToast();
   const confirmar = useConfirm();
   // Somente leitura e visualizador não alteram a Galeria; quem pode testar (admin e visualizador) captura ao vivo sem salvar
-  const somenteLeitura = useSomenteLeitura();
+  const somenteLeitura = useSomenteLeitura("equipamentos");
   const podeTestar = usePodeTestar();
   const [aoVivo, setAoVivo] = useState<{ canal: number; imagem?: string; erro?: string; hora: string } | null>(null);
   const [testandoAoVivo, setTestandoAoVivo] = useState(false);

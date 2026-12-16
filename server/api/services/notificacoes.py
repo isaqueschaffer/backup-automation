@@ -1,7 +1,8 @@
 """Notificações operacionais: as automáticas (licença da UNM2000 vencendo, backup com falha, agente offline, disco do
 servidor com problema no SMART), as
-opt-in por item (câmera offline, alarmes das centrais do DEFENSE) e as personalizadas (criadas pelo usuário). Geradas periodicamente (chamado por `main.py` a cada 10 min), aparecem no
-painel (pop-up ao logar + aba Notificações) e, quando configurado, por e-mail."""
+opt-in por item (câmera offline, alarmes das centrais do DEFENSE) e as personalizadas (criadas pelo usuário). Geradas periodicamente (chamado por `main.py` a cada 15 min), aparecem no
+painel (pop-up ao logar + aba Notificações) e, quando configurado, por e-mail: um só por dia e por pessoa, às 7h de
+Brasília, com todos os avisos (fila em NotificacaoEmailFila; ver `enviar_resumo_diario`)."""
 import html
 import logging
 from datetime import date, datetime, timedelta
@@ -11,8 +12,8 @@ from typing import Optional
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, selectinload
 
-from models import ConfiguracaoNotificacao, Conta, Machine, NotificacaoPersonalizada, NVR, NVRCamera, Notificacao, Usuario
-from database import encerrar_transacao
+from models import (ConfiguracaoNotificacao, Conta, Machine, NotificacaoEmailFila, NotificacaoEmailReenvio,
+                    NotificacaoPersonalizada, NVR, NVRCamera, Notificacao, Usuario)
 from services import eventos_sistema
 from services import pabx as servico_pabx
 from services.camera_offline import formatar_offline_ha, opcoes_cameras_sem_fotos, segundos_offline
@@ -134,21 +135,179 @@ def destinatarios_notificacao(db: Session, conta: Conta, tipo: Optional[str] = N
 
 def _enviar_email(db: Session, conta: Conta, assunto: str, texto_puro: str, corpo_html: str, contexto: str,
                   tipo: Optional[str] = None, machine_id=None) -> bool:
-    cfg = _smtp_config(db)
-    if cfg is None:
+    """Põe o aviso na fila do e-mail diário (NotificacaoEmailFila) em vez de mandar na hora: cada pessoa recebe um
+    e-mail só por dia, às 7h de Brasília, com todos os avisos (ver `enviar_resumo_diario`). Retorna True quando
+    enfileirou, para quem chama marcar o aviso como dado (ultimo_email_em), como fazia com o envio. Sem SMTP
+    configurado ou sem nenhum destinatário, não enfileira (False), como antes."""
+    if _smtp_config(db) is None:
         return False
-    para = destinatarios_notificacao(db, conta, tipo, machine_id)
-    if not para:
+    if not destinatarios_notificacao(db, conta, tipo, machine_id):
         logger.warning("%s (conta %s) sem destinatários para o e-mail.", contexto, conta.id)
         return False
+    db.add(NotificacaoEmailFila(
+        conta_id=conta.id, tipo=tipo, machine_id=machine_id, assunto=(assunto or "")[:255],
+        texto=texto_puro or "", corpo_html=corpo_html or "",
+    ))
+    return True
+
+
+# ─── E-mail diário ─────────────────────────────────────────────────────────────────────────────────────────
+HORA_RESUMO_UTC = 10        # 7h em Brasília (UTC-3, sem horário de verão)
+GUARDA_FILA_DIAS = 30       # linhas já enviadas ficam esse tempo (consulta de "o que foi no e-mail") e são apagadas
+LIMITE_ITENS_EMAIL = 300    # mais que isso num dia: lista os primeiros e diz quantos ficaram de fora
+INTERVALO_REENVIO = timedelta(hours=1)  # e-mail diário recusado pelo SMTP: tenta de novo 1 h depois...
+TENTATIVAS_EMAIL = 3                    # ...até 3 tentativas no total (a das 7h + 2)
+
+
+def corte_do_resumo(agora: datetime) -> datetime:
+    """Último horário de envio (7h de Brasília) que já passou: entra no e-mail o que foi enfileirado antes dele."""
+    corte = agora.replace(hour=HORA_RESUMO_UTC, minute=0, second=0, microsecond=0)
+    return corte if agora >= corte else corte - timedelta(days=1)
+
+
+def _hora_brasilia(momento: datetime) -> str:
+    return (momento - timedelta(hours=3)).strftime("%d/%m %H:%M")
+
+
+def _montar_resumo(itens: list, dia: str) -> tuple:
+    """(assunto, texto, html) do e-mail diário com os avisos `itens` (NotificacaoEmailFila), do mais antigo ao mais novo."""
+    total = len(itens)
+    mostrados = itens[:LIMITE_ITENS_EMAIL]
+    assunto = f"Resumo das notificações de {dia}: {total} aviso(s)"
+    linhas = [f"Avisos das últimas 24 horas ({total}):", ""]
+    partes = [f"<p>Avisos das últimas 24 horas (<strong>{total}</strong>):</p>",
+              "<table style='border-collapse:collapse;width:100%;font-family:Arial,sans-serif;font-size:14px'>"]
+    for item in mostrados:
+        hora = _hora_brasilia(item.criado_em)
+        linhas += [f"[{hora}] {item.assunto}", item.texto, ""]
+        partes.append(
+            "<tr><td style='vertical-align:top;padding:8px 10px;border-top:1px solid #ddd;color:#666;white-space:nowrap'>"
+            f"{html.escape(hora)}</td><td style='padding:8px 10px;border-top:1px solid #ddd'>"
+            f"<strong>{html.escape(item.assunto)}</strong>{item.corpo_html}</td></tr>"
+        )
+    partes.append("</table>")
+    if total > len(mostrados):
+        resto = total - len(mostrados)
+        linhas.append(f"E mais {resto} aviso(s). Veja todos na aba Notificações do painel.")
+        partes.append(f"<p>E mais {resto} aviso(s). Veja todos na aba Notificações do painel.</p>")
+    rodape = "Este é o resumo diário das notificações. Para escolher o que recebe, abra a aba Notificações do painel."
+    linhas += ["", rodape]
+    partes.append(f"<p style='color:#888;font-size:12px'>{rodape}</p>")
+    return assunto, "\n".join(linhas), "".join(partes)
+
+
+def _mensagem(cfg: dict, para: list, assunto: str, texto: str, corpo: str) -> EmailMessage:
     msg = EmailMessage()
     msg["Subject"], msg["From"], msg["To"] = assunto, cfg["email"], ", ".join(para)
-    msg.set_content(texto_puro)
-    msg.add_alternative(corpo_html, subtype="html")
-    # O SMTP pode levar até ~100 s (3 tentativas de 30 s): grava o que já foi aberto/atualizado e devolve a conexão
-    # ao pool antes, para a sessão não ficar "idle in transaction" durante o envio
-    encerrar_transacao(db)
-    return _smtp_send(msg, cfg, para)
+    msg.set_content(texto)
+    msg.add_alternative(corpo, subtype="html")
+    return msg
+
+
+def _tentar_envio(cfg: dict, para: list, assunto: str, texto: str, corpo: str) -> bool:
+    try:
+        return bool(_smtp_send(_mensagem(cfg, para, assunto, texto, corpo), cfg, para))
+    except Exception:
+        logger.exception("Falha ao enviar o e-mail diário das notificações")
+        return False
+
+
+def reenviar_resumos_pendentes(db: Session, cfg: dict, agora: datetime) -> int:
+    """Tenta de novo os e-mails diários que o SMTP recusou, quando chega a hora (1 h depois da tentativa anterior).
+    Na 3ª tentativa sem sucesso, desiste e deixa no log. Retorna quantos saíram."""
+    devidos = (
+        db.query(NotificacaoEmailReenvio)
+        .filter(NotificacaoEmailReenvio.proxima_tentativa_em <= agora)
+        .with_for_update(skip_locked=True)
+        .all()
+    )
+    if not devidos:
+        return 0
+    pacotes = [(r.id, [e for e in r.para.split(",") if e], r.assunto, r.texto, r.corpo_html, r.tentativas_feitas) for r in devidos]
+    for r in devidos:  # sai da fila antes do SMTP (até ~100 s): a falha recoloca com a próxima tentativa
+        db.delete(r)
+    db.commit()
+    enviados = 0
+    for _, para, assunto, texto, corpo, feitas in pacotes:
+        if _tentar_envio(cfg, para, assunto, texto, corpo):
+            enviados += 1
+            continue
+        feitas += 1
+        if feitas >= TENTATIVAS_EMAIL:
+            logger.error("E-mail diário das notificações desistido depois de %d tentativas (%d destinatário(s)).",
+                         feitas, len(para))
+            continue
+        db.add(NotificacaoEmailReenvio(para=",".join(para), assunto=assunto, texto=texto, corpo_html=corpo,
+                                       tentativas_feitas=feitas, proxima_tentativa_em=agora + INTERVALO_REENVIO))
+        db.commit()
+    return enviados
+
+
+def enviar_resumo_diario(db: Session, agora: Optional[datetime] = None) -> int:
+    """Uma vez por dia (passou das 7h de Brasília): junta os avisos da fila enfileirados antes desse horário e manda
+    um e-mail por destinatário, só com os avisos que ele recebe (tipo e máquina, como `destinatarios_notificacao`).
+    Quem recebe exatamente os mesmos avisos vai no mesmo e-mail. As linhas são marcadas antes do envio (o SMTP pode
+    levar até ~100 s e não deve segurar a transação); se o SMTP falhar, o e-mail daquele grupo é tentado de novo
+    1 hora depois, até 3 tentativas no total (`reenviar_resumos_pendentes`). Retorna quantos e-mails saíram."""
+    agora = agora or datetime.utcnow()
+    corte = corte_do_resumo(agora)
+    cfg = _smtp_config(db)
+    reenviados = reenviar_resumos_pendentes(db, cfg, agora) if cfg else 0
+    db.query(NotificacaoEmailFila).filter(
+        NotificacaoEmailFila.enviado_em < agora - timedelta(days=GUARDA_FILA_DIAS)
+    ).delete(synchronize_session=False)
+    pendentes = (
+        db.query(NotificacaoEmailFila)
+        .filter(NotificacaoEmailFila.enviado_em.is_(None), NotificacaoEmailFila.criado_em < corte)
+        .order_by(NotificacaoEmailFila.criado_em.asc())
+        .with_for_update(skip_locked=True)
+        .all()
+    )
+    if not pendentes:
+        db.commit()
+        return reenviados
+    if cfg is None:  # SMTP tirado depois de enfileirar: fica na fila até voltar
+        db.commit()
+        return 0
+
+    envios = []  # (destinatários, itens)
+    por_conta: dict = {}
+    for item in pendentes:
+        por_conta.setdefault(item.conta_id, []).append(item)
+    for conta_id, itens in por_conta.items():
+        conta = db.get(Conta, conta_id)
+        if not conta:
+            continue
+        cache: dict = {}
+        por_pessoa: dict = {}
+        for item in itens:
+            chave = (item.tipo, item.machine_id)
+            if chave not in cache:
+                cache[chave] = destinatarios_notificacao(db, conta, item.tipo, item.machine_id)
+            for email in cache[chave]:
+                por_pessoa.setdefault(email, []).append(item)
+        grupos: dict = {}
+        for email, lista in por_pessoa.items():
+            grupos.setdefault(tuple(i.id for i in lista), (lista, []))[1].append(email)
+        envios += [(emails, lista) for lista, emails in grupos.values()]
+
+    dia = _hora_brasilia(corte)[:5]
+    mensagens = [(emails, *_montar_resumo(itens, dia)) for emails, itens in envios]
+    for item in pendentes:
+        item.enviado_em = agora
+    db.commit()
+
+    enviados = reenviados
+    for emails, assunto, texto, corpo in mensagens:
+        if _tentar_envio(cfg, emails, assunto, texto, corpo):
+            enviados += 1
+            continue
+        logger.warning("E-mail diário das notificações recusado para %d destinatário(s); nova tentativa em 1 h.",
+                       len(emails))
+        db.add(NotificacaoEmailReenvio(para=",".join(emails), assunto=assunto[:255], texto=texto, corpo_html=corpo,
+                                       tentativas_feitas=1, proxima_tentativa_em=agora + INTERVALO_REENVIO))
+        db.commit()
+    return enviados
 
 
 def _origem_equipamento(nvr: NVR) -> str:
@@ -1045,7 +1204,7 @@ def verificar_notificacoes(db: Session) -> dict:
     """Roda as verificações (cada uma isolada: uma falhar não impede as outras) e salva. Usada pela tarefa
     de fundo do main.py. Retorna um pequeno resumo para o log."""
     resumo = {"emails_licenca": 0, "emails_personalizadas": 0, "emails_camera_offline": 0, "emails_alarme": 0,
-              "emails_antena": 0, "emails_olt": 0, "emails_disco": 0, "emails_pabx": 0}
+              "emails_antena": 0, "emails_olt": 0, "emails_disco": 0, "emails_pabx": 0, "resumos_enviados": 0}
     etapas = [
         (None, encerrar_sem_alvo, "alertas sem alvo"),
         ("emails_licenca", verificar_licencas_unm2000, "licenças da UNM2000"),
@@ -1058,6 +1217,7 @@ def verificar_notificacoes(db: Session) -> dict:
         ("emails_pabx", verificar_pabx, "PABX"),
         ("emails_disco", verificar_discos_servidor, "discos dos servidores"),
         ("emails_personalizadas", verificar_personalizadas, "notificações personalizadas"),
+        ("resumos_enviados", enviar_resumo_diario, "e-mail diário das notificações"),
     ]
     for chave, verificar, descricao in etapas:
         # Cada etapa grava o seu resultado. Se falhar, desfaz só a parte dela: sem o rollback a sessão ficava em

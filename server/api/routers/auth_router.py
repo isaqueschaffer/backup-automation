@@ -26,6 +26,7 @@ from schemas import (
     UsuarioMe,
 )
 from services import senhas
+from services.permissoes import GRUPOS_OPERACAO
 from services.contas import obter_conta_plataforma_id, resumo_da_conta, rotulos_da_conta
 from services.dashboards.compartilhamento import LimitadorJanela, chave_limite_ip, ip_do_cliente
 
@@ -135,6 +136,7 @@ def get_me(
         somente_leitura=ctx.somente_leitura,
         pode_testar=ctx.pode_testar,
         rotulos=rotulos,
+        operacoes_bloqueadas=[g for g in GRUPOS_OPERACAO if g in ctx.operacoes_bloqueadas],
     )
 
 

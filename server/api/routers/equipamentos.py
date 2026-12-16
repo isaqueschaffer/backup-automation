@@ -13,7 +13,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session, defer, joinedload
 
-from auth import Contexto, get_contexto, get_contexto_teste
+from auth import Contexto, get_contexto, get_contexto_teste, operacao
 from database import SessionLocal, get_db
 from models import AgentLog, Machine, NVR, NVRCamera, NVRPlanilha
 from routers._comum import senha_decifrada
@@ -172,6 +172,7 @@ def _conferir_leitura_hikcentral(config) -> None:
     "",
     response_model=NVRResponse,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[operacao("equipamentos")],
 )
 def create_equipamento(
     machine_id: UUID,
@@ -218,6 +219,7 @@ def create_equipamento(
 @router.put(
     "/{equipamento_id}",
     response_model=NVRResponse,
+    dependencies=[operacao("equipamentos")],
 )
 def update_equipamento(
     machine_id: UUID,
@@ -304,6 +306,7 @@ def update_equipamento(
 @router.delete(
     "/{equipamento_id}",
     status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[operacao("equipamentos")],
 )
 def delete_equipamento(
     machine_id: UUID,
@@ -318,7 +321,7 @@ def delete_equipamento(
     db.commit()
 
 
-@router.post("/{equipamento_id}/trigger-backup")
+@router.post("/{equipamento_id}/trigger-backup", dependencies=[operacao("backups")])
 def trigger_backup_equipamento(
     machine_id: UUID,
     equipamento_id: UUID,
@@ -663,7 +666,7 @@ def andamento_leitura_cameras(
     return leitura_cameras.estado(str(machine_id), str(equipamento_id))
 
 
-@router.post("/{equipamento_id}/discos/vazio", response_model=NVRResponse)
+@router.post("/{equipamento_id}/discos/vazio", response_model=NVRResponse, dependencies=[operacao("equipamentos")])
 def marcar_disco_vazio(
     machine_id: UUID,
     equipamento_id: UUID,
@@ -765,7 +768,7 @@ def get_pabx_status(
     return _resposta_pabx(_obter_pabx(db, ctx, machine_id, id))
 
 
-@router.put("/{id}/pabx-avisos")
+@router.put("/{id}/pabx-avisos", dependencies=[operacao("equipamentos")])
 def put_pabx_avisos(
     machine_id: UUID,
     id: UUID,
@@ -821,7 +824,7 @@ def _registrar_comando_alarme(machine_id: UUID, nvr_nome: str, mensagem: str, ni
         sessao.commit()
 
 
-@router.post("/{id}/alarmes/comando", response_model=ComandoAlarmeResultado)
+@router.post("/{id}/alarmes/comando", response_model=ComandoAlarmeResultado, dependencies=[operacao("alarmes")])
 async def comandar_central_alarme(
     machine_id: UUID,
     id: UUID,
@@ -1115,7 +1118,7 @@ def _camera_response_dict(c: NVRCamera) -> dict:
     }
 
 
-@router.post("/{id}/cameras/import", response_model=List[NVRCameraResponse])
+@router.post("/{id}/cameras/import", response_model=List[NVRCameraResponse], dependencies=[operacao("equipamentos")])
 def import_cameras(
     machine_id: UUID,
     id: UUID,
@@ -1231,7 +1234,7 @@ def import_cameras(
     return [_camera_response_dict(c) for c in sorted(atualizadas, key=lambda c: c.canal)]
 
 
-@router.put("/{id}/cameras/{canal}", response_model=NVRCameraResponse)
+@router.put("/{id}/cameras/{canal}", response_model=NVRCameraResponse, dependencies=[operacao("equipamentos")])
 def set_camera_rtsp(
     machine_id: UUID,
     id: UUID,
@@ -1277,7 +1280,7 @@ def set_camera_rtsp(
     return _camera_response_dict(camera)
 
 
-@router.delete("/{id}/cameras", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{id}/cameras", status_code=status.HTTP_204_NO_CONTENT, dependencies=[operacao("equipamentos")])
 def limpar_planilha_vms(
     machine_id: UUID,
     id: UUID,
@@ -1299,7 +1302,7 @@ def limpar_planilha_vms(
     return None
 
 
-@router.delete("/{id}/cameras/{canal}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{id}/cameras/{canal}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[operacao("equipamentos")])
 def delete_camera(
     machine_id: UUID,
     id: UUID,
@@ -1319,7 +1322,7 @@ def delete_camera(
     db.commit()
 
 
-@router.post("/{id}/cameras/perfect-image", response_model=NVRCameraResponse)
+@router.post("/{id}/cameras/perfect-image", response_model=NVRCameraResponse, dependencies=[operacao("equipamentos")])
 def set_perfect_image(
     machine_id: UUID,
     id: UUID,
@@ -1361,7 +1364,7 @@ def set_perfect_image(
 
 # ─── Planilha VMS (DIGIFORT / DEFENSE) ─────────────────────────────────────
 
-@router.put("/{id}/planilha", response_model=NVRPlanilhaResposta)
+@router.put("/{id}/planilha", response_model=NVRPlanilhaResposta, dependencies=[operacao("equipamentos")])
 def salvar_planilha(
     machine_id: UUID,
     id: UUID,
@@ -1463,7 +1466,7 @@ def obter_planilha(
     )
 
 
-@router.delete("/{id}/planilha", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{id}/planilha", status_code=status.HTTP_204_NO_CONTENT, dependencies=[operacao("equipamentos")])
 def remover_planilha(
     machine_id: UUID,
     id: UUID,

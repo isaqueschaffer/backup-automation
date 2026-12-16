@@ -368,6 +368,10 @@ def test_isolamento_contas():
         assert r.status_code == 404, f"Esperado 404 no PABX de máquina de outra conta, obteve {r.status_code}"
         r = client.get(f"/api/v1/machines/{mB_id}/equipamentos/{uuid4()}/relatorio-pdf", headers=headers_A)
         assert r.status_code == 404, f"Esperado 404 no PDF de equipamento de outra conta, obteve {r.status_code}"
+        r = client.get(f"/api/v1/clients/{cB_id}/relatorio-pdf", headers=headers_A)
+        assert r.status_code == 404, f"Esperado 404 no relatório geral de Cliente de outra conta, obteve {r.status_code}"
+        r = client.put(f"/api/v1/machines/{mB_id}/nome", headers=headers_A, json={"name": "invadida"})
+        assert r.status_code == 404, f"Esperado 404 ao renomear máquina de outra conta, obteve {r.status_code}"
         r = client.put(f"/api/v1/machines/{mB_id}/equipamentos/{uuid4()}/pabx-avisos", headers=headers_A, json={"sem_aviso": []})
         assert r.status_code == 404, f"Esperado 404 ao mudar avisos de PABX de outra conta, obteve {r.status_code}"
 
@@ -451,6 +455,25 @@ def test_isolamento_contas():
         # 8. adminA GET /api/v1/admin/contas -> 403
         r = client.get("/api/v1/admin/contas", headers=headers_A)
         assert r.status_code == 403, f"Esperado 403 para adminA em /admin/contas, obteve {r.status_code}"
+
+        # 8b. Operações por conta: o super admin bloqueia "Máquinas" na conta A; adminA não renomeia (403) nem altera
+        # as próprias operações; o super admin, dentro da conta A, continua podendo; desbloqueado, adminA volta a poder
+        r = client.put(f"/api/v1/admin/contas/{contaA_id}", headers=headers_super, json={"operacoes_bloqueadas": ["maquinas"]})
+        assert r.status_code == 200 and r.json().get("operacoes_bloqueadas") == ["maquinas"], f"bloquear operação: {r.status_code} {r.text}"
+        r = client.put(f"/api/v1/admin/contas/{contaA_id}", headers=headers_A, json={"operacoes_bloqueadas": []})
+        assert r.status_code == 403, f"adminA não pode mudar as próprias operações, obteve {r.status_code}"
+        r = client.get("/api/v1/auth/me", headers=headers_A)
+        assert r.json().get("operacoes_bloqueadas") == ["maquinas"], f"/auth/me deve trazer o bloqueio: {r.json()}"
+        r = client.put(f"/api/v1/machines/{mA_id}/nome", headers=headers_A, json={"name": "Renomeada"})
+        assert r.status_code == 403, f"Esperado 403 ao renomear com Máquinas bloqueado, obteve {r.status_code}"
+        r = client.put(f"/api/v1/machines/{mA_id}/nome", headers=headers_super_A, json={"name": "Renomeada pelo super"})
+        assert r.status_code == 200, f"Super admin dentro da conta deve poder tudo, obteve {r.status_code} {r.text}"
+        r = client.get("/api/v1/clients", headers=headers_A)
+        assert r.status_code == 200, "Bloquear Máquinas não pode impedir de ver"
+        r = client.put(f"/api/v1/admin/contas/{contaA_id}", headers=headers_super, json={"operacoes_bloqueadas": []})
+        assert r.status_code == 200 and r.json().get("operacoes_bloqueadas") == [], f"desbloquear: {r.status_code}"
+        r = client.put(f"/api/v1/machines/{mA_id}/nome", headers=headers_A, json={"name": "Renomeada"})
+        assert r.status_code == 200, f"Desbloqueado, adminA volta a renomear, obteve {r.status_code} {r.text}"
 
         # 9. Agente de mV (X-Client-ID / X-API-Key): GET /agent/config -> equipamentos=[]; POST /agent/backup/report -> 403
         headers_agent = {"X-Client-ID": str(mV_id), "X-API-Key": raw_key_V}

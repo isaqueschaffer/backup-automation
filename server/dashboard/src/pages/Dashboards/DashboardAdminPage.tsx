@@ -19,7 +19,7 @@ import { useRotulos, useSomenteLeitura } from "../../contexts/AuthContext";
 // Página administrativa de configuração do dashboard do cliente
 export default function DashboardAdminPage() {
   const { singular, plural, singularMin } = useRotulos();
-  const somenteLeitura = useSomenteLeitura();
+  const somenteLeitura = useSomenteLeitura("dashboards");
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { toast } = useToast();

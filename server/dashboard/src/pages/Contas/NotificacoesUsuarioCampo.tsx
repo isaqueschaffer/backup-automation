@@ -13,11 +13,12 @@ export const TIPOS_EMAIL_NOTIFICACAO: { valor: string; rotulo: string }[] = [
   { valor: "PERSONALIZADA", rotulo: "Notificações personalizadas" },
 ];
 
-export default function NotificacoesUsuarioCampo({ ativo, onAtivo, tipos, onTipos }: {
+export default function NotificacoesUsuarioCampo({ ativo, onAtivo, tipos, onTipos, rotuloAtivo = "Receber as notificações no e-mail deste usuário" }: {
   ativo: boolean;
   onAtivo: (v: boolean) => void;
   tipos: string[] | null; // null = todos os tipos
   onTipos: (v: string[] | null) => void;
+  rotuloAtivo?: string;
 }) {
   const marcados = new Set(tipos || []);
   const alternar = (valor: string) =>
@@ -28,7 +29,7 @@ export default function NotificacoesUsuarioCampo({ ativo, onAtivo, tipos, onTipo
       <label className="form-label">Notificações por e-mail</label>
       <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
         <input type="checkbox" checked={ativo} onChange={e => onAtivo(e.target.checked)} />
-        Receber as notificações no e-mail deste usuário
+        {rotuloAtivo}
       </label>
       {ativo && (
         <div style={{ marginTop: 8, paddingLeft: 4, display: "grid", gap: 6 }}>
@@ -54,7 +55,7 @@ export default function NotificacoesUsuarioCampo({ ativo, onAtivo, tipos, onTipo
       )}
       <div className="text-xs text-muted" style={{ marginTop: 4 }}>
         Só das máquinas que o usuário enxerga. O e-mail de backup continua sendo a lista de cada máquina/cliente.
-        O e-mail de contato da conta recebe sempre.
+        O e-mail de contato da conta recebe sempre. Os avisos chegam juntos, em um e-mail por dia, às 7h.
       </div>
     </div>
   );

@@ -76,7 +76,7 @@ export default function AntenasModal({ machineId, eq, onAlterado, onClose }: {
 }) {
   const { toast } = useToast();
   const confirmar = useConfirm();
-  const somenteLeitura = useSomenteLeitura();
+  const somenteLeitura = useSomenteLeitura("equipamentos");
   const [dados, setDados] = useState<AntenaStatusResponse | null>(null);
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState("");

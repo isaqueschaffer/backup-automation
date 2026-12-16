@@ -212,7 +212,7 @@ export default function AvisoConta() {
           <Eye size={18} style={{ flexShrink: 0 }} />
           <span style={{ flex: 1 }}>
             {me.usuario.papel === "VISUALIZADOR"
-              ? "Seu acesso é de visualizador: você vê tudo e pode rodar os testes (captura ao vivo, testar conexão), mas não altera nada."
+              ? "Seu acesso é de visualizador: você vê tudo, roda os testes (captura ao vivo, testar conexão), renomeia máquinas e escolhe os seus e-mails de notificação; o resto do cadastro não muda."
               : "Seu acesso é somente leitura."}
           </span>
         </div>

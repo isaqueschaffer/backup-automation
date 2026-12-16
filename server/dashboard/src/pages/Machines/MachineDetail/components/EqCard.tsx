@@ -75,13 +75,15 @@ Testado em ${fmtDate(st.testado_em)}`.trim()
   );
 }
 
-export default function EqCard({ eq, machineId, sobDemandaCliente, agendaMaquina, somenteLeitura, podeTestar = !somenteLeitura, onDelete, onViewRecording, onViewCameras, onViewTelemetry, onViewOlt, onTestConexao, onViewAlarmes, onViewAntenas, onViewHikCentral, onViewPabx, onEdit, onToggleActive, onBackupAgora }: {
+export default function EqCard({ eq, machineId, sobDemandaCliente, agendaMaquina, somenteLeitura, podeBackup = !somenteLeitura, podeTestar = !somenteLeitura, onDelete, onViewRecording, onViewCameras, onViewTelemetry, onViewOlt, onTestConexao, onViewAlarmes, onViewAntenas, onViewHikCentral, onViewPabx, onEdit, onToggleActive, onBackupAgora }: {
   eq: NVR;
   machineId?: string;
   sobDemandaCliente?: boolean;
   // Agenda que o equipamento herda quando não tem a própria (a da máquina ou a do Cliente)
   agendaMaquina?: AgendaBackup;
   somenteLeitura?: boolean;
+  // "Fazer backup só deste" (grupo Backups); o resto do menu e o Editar seguem o somenteLeitura (grupo Equipamentos)
+  podeBackup?: boolean;
   podeTestar?: boolean;
   onDelete: () => void;
   onViewRecording: () => void;
@@ -270,25 +272,29 @@ export default function EqCard({ eq, machineId, sobDemandaCliente, agendaMaquina
             <PlugZap size={13} /> Testar
           </button>
         )}
-        {!somenteLeitura && (
+        {(!somenteLeitura || (podeBackup && fazBackup && eq.active !== false && onBackupAgora)) && (
           <>
-            <button className="btn btn-secondary btn-sm" title="Editar equipamento" onClick={onEdit}
-              style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              <Edit2 size={13} /> Editar
-            </button>
+            {!somenteLeitura && (
+              <button className="btn btn-secondary btn-sm" title="Editar equipamento" onClick={onEdit}
+                style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <Edit2 size={13} /> Editar
+              </button>
+            )}
             {/* Pausar e remover no menu: a lixeira não fica colada aos botões do dia a dia */}
             <MenuAcoes compacto rotulo={`Mais ações de ${eq.name}`} acoes={[
-              ...(fazBackup && eq.active !== false && onBackupAgora ? [{
+              ...(podeBackup && fazBackup && eq.active !== false && onBackupAgora ? [{
                 rotulo: "Fazer backup só deste",
                 icone: <CloudLightning size={14} />,
                 onClick: onBackupAgora,
               }] : []),
-              {
-                rotulo: eq.active === false ? "Retomar backup" : "Pausar backup",
-                icone: eq.active === false ? <RefreshCw size={14} /> : <Pause size={14} />,
-                onClick: onToggleActive,
-              },
-              { rotulo: "Remover equipamento", icone: <Trash2 size={14} />, onClick: onDelete, perigo: true },
+              ...(somenteLeitura ? [] : [
+                {
+                  rotulo: eq.active === false ? "Retomar backup" : "Pausar backup",
+                  icone: eq.active === false ? <RefreshCw size={14} /> : <Pause size={14} />,
+                  onClick: onToggleActive,
+                },
+                { rotulo: "Remover equipamento", icone: <Trash2 size={14} />, onClick: onDelete, perigo: true },
+              ]),
             ]} />
           </>
         )}

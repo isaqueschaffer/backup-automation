@@ -22,14 +22,15 @@ import {
 } from "../../api/types";
 import { useToast } from "../../components/Toast";
 import { useConfirm } from "../../components/ConfirmDialog";
-import { useSomenteLeitura } from "../../contexts/AuthContext";
+import { usePodeTestar, useSomenteLeitura, useSuperAdmin } from "../../contexts/AuthContext";
 import { fmtDate } from "../../utils/date";
 import { COR_NOTIFICACAO, ICONE_NOTIFICACAO, LABEL_NOTIFICACAO } from "../../utils/notificacoes";
 import { eqCor, eqIcone, eqRotulo } from "../Machines/MachineDetail/components/eqTipos";
 import NotificacaoPersonalizadaFormModal from "./NotificacaoPersonalizadaFormModal";
+import MinhasNotificacoesCard from "./MinhasNotificacoesCard";
 
 const DESCRICAO_TIPO: Record<TipoNotificacao, string> = {
-  LICENCA_UNM2000: "Avisa quando a licença de uma OLT UNM2000 está a 10 dias ou menos do vencimento (ou já venceu). Também envia um e-mail por dia enquanto não for renovada.",
+  LICENCA_UNM2000: "Avisa quando a licença de uma OLT UNM2000 está a 10 dias ou menos do vencimento (ou já venceu). Entra no e-mail diário enquanto não for renovada.",
   BACKUP_FALHOU: "Avisa quando o último backup de uma máquina terminou com erro.",
   AGENTE_OFFLINE: "Avisa quando uma máquina ativa fica mais de 15 minutos sem contato com o servidor.",
   PERSONALIZADA: "",
@@ -38,9 +39,9 @@ const DESCRICAO_TIPO: Record<TipoNotificacao, string> = {
   ANTENA_OFFLINE: "",
   ONU_OFFLINE: "",
   SINAL_OPTICO: "",
-  PABX: "Avisa quando um PABX monitorado tem tronco ou registro no provedor fora por mais de 5 minutos, telefonia (Asterisk) parada, disco quase cheio, relógio errado ou fica 10 minutos sem leitura. Os troncos que não interessam são desmarcados na tela \"Telefonia\" do equipamento. Envia um e-mail ao abrir e um por dia enquanto continuar.",
-  PABX_RAMAL: "Avisa quando um ramal do PABX fica offline por mais de 10 minutos; vários ramais vão num e-mail só. Ramal que nunca foi visto online desde o início do monitoramento só passa a avisar depois de entrar uma vez. Os ramais que não interessam são desmarcados na tela \"Telefonia\" do equipamento.",
-  DISCO_SERVIDOR: "Avisa quando o SMART de um disco físico de um servidor com o agente indica problema (falha prevista, disco não íntegro ou com aviso, temperatura alta, erros não corrigidos ou SSD gasto) ou quando o Windows registra nas últimas 24 h bloco defeituoso, erro de controladora ou corrupção do sistema de arquivos. Envia um e-mail ao abrir e um por dia enquanto continuar.",
+  PABX: "Avisa quando um PABX monitorado tem tronco ou registro no provedor fora por mais de 5 minutos, telefonia (Asterisk) parada, disco quase cheio, relógio errado ou fica 10 minutos sem leitura. Os troncos que não interessam são desmarcados na tela \"Telefonia\" do equipamento. Entra no e-mail diário enquanto continuar.",
+  PABX_RAMAL: "Avisa quando um ramal do PABX fica offline por mais de 10 minutos; entra no e-mail diário. Ramal que nunca foi visto online desde o início do monitoramento só passa a avisar depois de entrar uma vez. Os ramais que não interessam são desmarcados na tela \"Telefonia\" do equipamento.",
+  DISCO_SERVIDOR: "Avisa quando o SMART de um disco físico de um servidor com o agente indica problema (falha prevista, disco não íntegro ou com aviso, temperatura alta, erros não corrigidos ou SSD gasto) ou quando o Windows registra nas últimas 24 h bloco defeituoso, erro de controladora ou corrupção do sistema de arquivos. Entra no e-mail diário enquanto continuar.",
 };
 
 const TIPOS_AUTOMATICOS: TipoNotificacao[] = ["LICENCA_UNM2000", "BACKUP_FALHOU", "AGENTE_OFFLINE", "DISCO_SERVIDOR", "PABX", "PABX_RAMAL"];
@@ -77,7 +78,11 @@ function resumoFrequencia(p: NotificacaoPersonalizada): string {
 export default function NotificacoesPage() {
   const { toast } = useToast();
   const confirmar = useConfirm();
-  const somenteLeitura = useSomenteLeitura();
+  const somenteLeitura = useSomenteLeitura("notificacoes");
+  // As próprias preferências de e-mail: ADMIN e VISUALIZADOR (o admin da plataforma não tem conta e não recebe)
+  const podeTestar = usePodeTestar();
+  const superAdmin = useSuperAdmin();
+  const podeEscolherEmails = podeTestar && !superAdmin;
 
   const [abertas, setAbertas] = useState<Notificacao[]>([]);
   const [config, setConfig] = useState<ConfiguracaoNotificacao[]>([]);
@@ -294,6 +299,8 @@ export default function NotificacoesPage() {
           )}
         </div>
 
+        {podeEscolherEmails && <MinhasNotificacoesCard />}
+
         <div className="card">
           <div className="section-title"><Bell size={15} />Preferências de notificação</div>
           <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
@@ -427,7 +434,7 @@ export default function NotificacoesPage() {
           <p className="text-sm text-muted" style={{ marginBottom: 10 }}>
             Escolha, em cada OLT, se quer aviso de ONU offline (sem energia, fibra desconectada ou offline) e/ou de sinal óptico
             crítico (-27 dBm ou pior). Uma ONU entra no aviso depois de 10 minutos no problema; vem um alerta por OLT, com a lista
-            das ONUs, e o e-mail sai quando o alerta abre e quando entram ONUs novas. O agente lê as ONUs de 30 s em 30 s (5 min nos agentes até 1.1.81). OLTs
+            das ONUs, e o alerta entra no e-mail diário quando abre e quando entram ONUs novas. O agente lê as ONUs de 30 s em 30 s (5 min nos agentes até 1.1.81). OLTs
             novas começam com os dois avisos desativados.
           </p>
           {oltPorMaquina.length === 0 ? (

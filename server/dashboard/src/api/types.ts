@@ -744,7 +744,16 @@ export interface Me {
   // Pode rodar os testes (captura ao vivo sem salvar, "Testar conexão"): ADMIN e VISUALIZADOR
   pode_testar?: boolean;
   rotulos: Rotulos;
+  // Grupos de operação que o super admin bloqueou para a conta (o painel esconde os botões); vazio = tudo liberado
+  operacoes_bloqueadas?: GrupoOperacao[];
 }
+
+// Grupos de operação que o super admin libera ou bloqueia por conta (server/api/services/permissoes.py)
+export type GrupoOperacao =
+  | "clientes" | "maquinas" | "equipamentos" | "backups" | "agentes"
+  | "usuarios" | "notificacoes" | "dashboards" | "glpi" | "alarmes";
+
+export interface GrupoOperacaoInfo { chave: GrupoOperacao; rotulo: string; descricao: string }
 
 export interface Plano {
   id: string;
@@ -779,6 +788,7 @@ export interface Conta extends ContaResumo {
 
 export interface ContaDetalhe extends Conta {
   renovacoes: Renovacao[];
+  operacoes_bloqueadas?: GrupoOperacao[];
 }
 
 export interface Usuario {
