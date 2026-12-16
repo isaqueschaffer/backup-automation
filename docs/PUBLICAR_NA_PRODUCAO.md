@@ -54,7 +54,9 @@ aba Environment e redeploy). Nunca coloque o valor no repositório.
 ## O deploy automático
 
 O merge é um push em `producao`. Ele roda o CI de novo e, com os 4 checks verdes, o último job do CI (**Deploy no Dokploy**) faz o deploy
-do Backend e depois o do Frontend no Dokploy, em uns 10 a 15 minutos ao todo. Para acompanhar:
+do Backend e depois o do Frontend no Dokploy, em uns 10 a 15 minutos cada. Desde 16/12/2026 ele só faz o deploy do que
+mudou: `server/api` -> Backend, `server/dashboard` -> Frontend; mudança só no agente ou em documentação não vai ao
+Dokploy. Para acompanhar:
 
 ```bash
 gh run list -R isaqueschaffer/backup-automation -b producao -L 3

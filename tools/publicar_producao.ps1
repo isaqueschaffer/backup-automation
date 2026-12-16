@@ -96,4 +96,4 @@ gh run watch $run -R $Repo --exit-status | Out-Null
 if ($LASTEXITCODE -ne 0) {
     throw "O CI/deploy da producao falhou (execucao $run). Veja 'gh run view $run -R $Repo --log-failed' e o log no Dokploy."
 }
-Write-Host "No ar: Backend e Frontend com $merge."
+Write-Host "No ar com $merge (o CI so faz o deploy do que mudou: server/api -> Backend, server/dashboard -> Frontend)."

@@ -9,6 +9,15 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-16] — Deploy da produção só do que mudou
+
+- **Problema**: cada deploy levava de 15 a 30 min, porque o CI sempre refazia Backend e Frontend, um depois do outro, e cada build leva de 8 a 17 min na VM. Medido pelos logs do Dokploy: o Dokploy cria um BuildKit novo a cada deploy e o apaga no fim, então todo build baixa de novo a imagem `railpack-builder` (~310 MB, 3 a 4 min), reinstala Python/Node e todos os pacotes (`pip install` de 2 a 5 min, com a rede da VM entre 30 kB/s e 2 MB/s) e exporta a imagem (~1,5 min).
+- **Correção**: o job "Deploy no Dokploy" compara o commit com o último CI verde da `producao` (e não só com o push anterior, para levar junto o que um deploy que falhou deixou para trás) e faz o deploy só de quem mudou: `server/api` -> Backend, `server/dashboard` -> Frontend. Mudança só no agente, em documentação ou no CI não vai ao Dokploy. Execução manual (`gh workflow run CI --ref producao`) ou base desconhecida continua fazendo os dois. O `server/deploy_producao.ps1` espera só os deploys que o push dispara e sai logo se nenhum.
+- **Próximo passo possível**: trocar o build de Railpack para os Dockerfiles do repositório, para usar o cache do Docker da VM (build de 1 a 2 min quando os pacotes não mudam).
+- **Arquivos**: `.github/workflows/ci.yml`, `server/deploy_producao.ps1`, `tools/publicar_producao.ps1`, `CLAUDE.md`, `docs/PUBLICAR_NA_PRODUCAO.md`, `.agents/rules/git-deploy.md`.
+
+---
+
 ### [2026-12-16] — Envio de e-mail pelo Resend (SMTP vira reserva)
 
 - **Pedido**: incluir o Resend no envio de e-mails.

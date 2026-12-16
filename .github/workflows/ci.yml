@@ -157,14 +157,52 @@ jobs:
     concurrency:
       group: deploy-producao
       cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read   # para achar o último CI verde da producao
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # Só o que mudou (desde 16/12/2026): cada build leva 8-17 min na VM (o Dokploy recria o BuildKit do Railpack a
+      # cada deploy, sem cache). Compara com o último commit da producao cujo CI terminou verde, e não só com o push
+      # anterior: se um deploy falhou, o próximo leva junto o que ficou para trás. server/api -> Backend,
+      # server/dashboard -> Frontend; nenhum dos dois (agente, docs, CI) -> nada vai ao Dokploy. Execução manual
+      # (workflow_dispatch) ou base desconhecida -> os dois, como antes.
+      - name: O que mudou desde o último deploy
+        id: alvos
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENTO: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          base=""
+          if [ "$EVENTO" != "workflow_dispatch" ]; then
+            base=$(gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?branch=producao&status=success&per_page=20" \
+              --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")] | .[0].head_sha // ""' || true)
+          fi
+          if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null || ! git merge-base --is-ancestor "$base" HEAD; then
+            echo "Base do último deploy verde desconhecida (ou execução manual): Backend e Frontend."
+            alvos="Backend Frontend"
+          else
+            echo "Último deploy verde: $base"
+            mudou=$(git diff --name-only "$base" HEAD)
+            alvos=""
+            grep -q '^server/api/' <<< "$mudou" && alvos="Backend"
+            grep -q '^server/dashboard/' <<< "$mudou" && alvos="$alvos Frontend"
+            alvos=$(echo $alvos)
+            echo "Arquivos alterados: $(wc -l <<< "$mudou")"
+          fi
+          echo "Vai ao Dokploy: ${alvos:-nada}"
+          echo "alvos=$alvos" >> "$GITHUB_OUTPUT"
       - name: Backend e Frontend, um de cada vez
         shell: bash
         env:
           CHAVE: ${{ secrets.DOKPLOY_API_KEY }}
           BACKEND: ${{ vars.DOKPLOY_BACKEND_ID }}
           FRONTEND: ${{ vars.DOKPLOY_FRONTEND_ID }}
-          APENAS: Ambos
+          ALVOS: ${{ steps.alvos.outputs.alvos }}
           COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
@@ -180,10 +218,9 @@ jobs:
             done
             return 1
           }
-          alvos="Backend Frontend"
-          [ "$APENAS" = "Backend" ] && alvos="Backend"
-          [ "$APENAS" = "Frontend" ] && alvos="Frontend"
+          alvos="$ALVOS"
           echo "Commit: $COMMIT"
+          [ -n "$alvos" ] || { echo "Nada em server/api nem server/dashboard: sem deploy no Dokploy."; exit 0; }
           for nome in $alvos; do
             id=$BACKEND; [ "$nome" = "Frontend" ] && id=$FRONTEND
             antes=$(ultimo "$id" | cut -d' ' -f1)
