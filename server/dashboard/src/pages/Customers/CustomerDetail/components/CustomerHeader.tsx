@@ -1,11 +1,11 @@
-import { ArrowLeft, ArrowRightLeft, Clock, CloudLightning, Download, Edit2, LayoutDashboard, RotateCcw, Trash2 } from "lucide-react";
+import { ArrowLeft, ArrowRightLeft, Clock, CloudLightning, Download, Edit2, FileText, LayoutDashboard, RotateCcw, Trash2 } from "lucide-react";
 import { Customer } from "../../../../api/types";
 import { fmtDate } from "../../../../utils/date";
 import { agendaDosCampos, fmtAgenda } from "../../../../utils/agenda";
 import HealthBadge, { QueueBadge } from "../../components/HealthBadge";
 import { useRotulos, useSomenteLeitura, useSuperAdmin } from "../../../../contexts/AuthContext";
 
-export type CustomerAction = "backup" | "stop" | "zip" | "edit" | "delete";
+export type CustomerAction = "backup" | "stop" | "zip" | "pdf" | "edit" | "delete";
 
 // Cabeçalho do cliente: nome, resumo e ações principais
 export default function CustomerHeader({ customer, busy, onBack, onAction, onDashboard, onMoverConta }: {
@@ -17,7 +17,8 @@ export default function CustomerHeader({ customer, busy, onBack, onAction, onDas
   onMoverConta?: () => void;
 }) {
   const { plural, singularMin } = useRotulos();
-  const somenteLeitura = useSomenteLeitura();
+  const somenteLeitura = useSomenteLeitura("clientes");
+  const semBackups = useSomenteLeitura("backups");
   const superAdmin = useSuperAdmin();
   const c = customer;
   return (
@@ -45,7 +46,7 @@ export default function CustomerHeader({ customer, busy, onBack, onAction, onDas
               <ArrowRightLeft size={15} style={{ flexShrink: 0 }} /> Transferir para outra conta
             </button>
           )}
-          {!somenteLeitura && (
+          {!semBackups && (
             c.queue_active ? (
               <button className="btn btn-secondary" disabled={busy === "stop"} onClick={() => onAction("stop")}
                 style={{ color: "var(--err)", borderColor: "rgba(239,68,68,0.4)" }} title="Parar / destravar a fila em andamento">
@@ -61,6 +62,10 @@ export default function CustomerHeader({ customer, busy, onBack, onAction, onDas
           <button className="btn btn-secondary" disabled={busy === "zip"} onClick={() => onAction("zip")}
             title="Baixar um ZIP com o último backup de cada máquina">
             {busy === "zip" ? <span className="spinner spinner-sm" /> : <Download size={15} />} Baixar ZIP
+          </button>
+          <button className="btn btn-secondary" disabled={busy === "pdf"} onClick={() => onAction("pdf")}
+            title={`Relatório geral do ${singularMin} em PDF: resumo e cada gravador, OLT e PABX, com a última leitura guardada`}>
+            {busy === "pdf" ? <span className="spinner spinner-sm" /> : <FileText size={15} />} Relatório PDF
           </button>
           {onDashboard && (
             <button className="btn btn-secondary" onClick={onDashboard}>

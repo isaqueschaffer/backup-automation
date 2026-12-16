@@ -1,5 +1,5 @@
-"""PDF de um equipamento (botão "PDF" do card): ONUs de uma OLT, câmeras de um NVR/Digifort/Defense e ramais/troncos
-de um PABX, sempre a partir da ÚLTIMA leitura guardada (sem pedir leitura nova ao agente). O cabeçalho mostra a hora
+"""PDF de um equipamento (botão "PDF" do card) e relatório geral de um Cliente/Setor (resumo + cada equipamento):
+ONUs de uma OLT, câmeras de um NVR/Digifort/Defense e ramais/troncos de um PABX, sempre a partir da ÚLTIMA leitura guardada (sem pedir leitura nova ao agente). O cabeçalho mostra a hora
 dessa leitura em horário de Brasília (UTC-3, o servidor guarda UTC; REGRA-001/005).
 
 Este módulo só monta o PDF a partir de dicionários: quem busca os dados é a rota (routers/equipamentos.py).
@@ -243,22 +243,21 @@ def _blocos_pabx(status: Dict[str, Any], equipamento: str, contexto: List[Option
 
 # ─── Montagem ───────────────────────────────────────────────────────────
 
-def gerar_pdf(tipo: str, equipamento: str, cliente: Optional[str], maquina: Optional[str], ip: Optional[str],
-              dados: Dict[str, Any], agora: Optional[datetime] = None) -> bytes:
-    """`dados`: OLT -> `olt_status`; PABX -> `pabx_status`; câmeras -> {"cameras": [...], "leitura": "<iso UTC>"}.
-    Levanta ValueError para tipo sem relatório."""
+def _blocos_equipamento(tipo: str, equipamento: str, cliente: Optional[str], maquina: Optional[str], ip: Optional[str],
+                        dados: Dict[str, Any]) -> List[Any]:
     tipo = (tipo or "").upper()
     if tipo not in TIPOS_COM_PDF:
         raise ValueError(f"Tipo sem relatório em PDF: {tipo}")
     contexto = [f"Cliente: {cliente}" if cliente else None, f"Máquina: {maquina}" if maquina else None,
                 f"IP {ip}" if ip and tipo not in ("OLT",) else None]
     if tipo == "OLT":
-        blocos = _blocos_olt(dados or {}, equipamento, contexto[:2])
-    elif tipo == "PABX":
-        blocos = _blocos_pabx(dados or {}, equipamento, contexto)
-    else:
-        blocos = _blocos_cameras((dados or {}).get("cameras") or [], equipamento, tipo, contexto, (dados or {}).get("leitura"))
+        return _blocos_olt(dados or {}, equipamento, contexto[:2])
+    if tipo == "PABX":
+        return _blocos_pabx(dados or {}, equipamento, contexto)
+    return _blocos_cameras((dados or {}).get("cameras") or [], equipamento, tipo, contexto, (dados or {}).get("leitura"))
 
+
+def _construir(blocos: List[Any], titulo: str, agora: Optional[datetime]) -> bytes:
     gerado = ((agora or datetime.utcnow()) - FUSO_BRASILIA).strftime("%d/%m/%Y %H:%M")
 
     def rodape(canvas, doc):
@@ -271,8 +270,117 @@ def gerar_pdf(tipo: str, equipamento: str, cliente: Optional[str], maquina: Opti
 
     saida = BytesIO()
     SimpleDocTemplate(saida, pagesize=A4, leftMargin=15 * mm, rightMargin=15 * mm, topMargin=15 * mm,
-                      bottomMargin=16 * mm, title=f"{tipo} {equipamento}").build(blocos, onFirstPage=rodape, onLaterPages=rodape)
+                      bottomMargin=16 * mm, title=titulo).build(blocos, onFirstPage=rodape, onLaterPages=rodape)
     return saida.getvalue()
+
+
+def gerar_pdf(tipo: str, equipamento: str, cliente: Optional[str], maquina: Optional[str], ip: Optional[str],
+              dados: Dict[str, Any], agora: Optional[datetime] = None) -> bytes:
+    """`dados`: OLT -> `olt_status`; PABX -> `pabx_status`; câmeras -> {"cameras": [...], "leitura": "<iso UTC>"}.
+    Levanta ValueError para tipo sem relatório."""
+    blocos = _blocos_equipamento(tipo, equipamento, cliente, maquina, ip, dados)
+    return _construir(blocos, f"{(tipo or '').upper()} {equipamento}", agora)
+
+
+# ─── Relatório geral do Cliente/Setor ───────────────────────────────────
+
+_ROTULO_TIPO = {"NVR": "NVR/DVR", "DIGIFORT": "Digifort", "DEFENSE": "Defense IA", "OLT": "OLT", "PABX": "PABX"}
+
+
+def resumo_equipamento(tipo: str, dados: Dict[str, Any]) -> Dict[str, int]:
+    """Contagens de um equipamento para o resumo do setor: total e fora (câmeras, ONUs ou ramais) e troncos fora."""
+    tipo = (tipo or "").upper()
+    dados = dados or {}
+    if tipo == "OLT":
+        onus = [o for olt in (dados.get("olts") or []) if isinstance(olt, dict)
+                for o in (olt.get("onus") or []) if isinstance(o, dict)]
+        return {"onus": len(onus), "onus_online": sum(1 for o in onus if o.get("estado") == "ONLINE"),
+                "onus_fora": sum(1 for o in onus if o.get("estado") in ("OFFLINE", "SEM_ENERGIA", "FALHA"))}
+    if tipo == "PABX":
+        ramais = [r for r in (dados.get("ramais") or []) if isinstance(r, dict)]
+        troncos = [t for t in (dados.get("troncos") or []) if isinstance(t, dict) and not t.get("desativado")]
+        return {"ramais": len(ramais), "ramais_online": sum(1 for r in ramais if r.get("status") == "ONLINE"),
+                "ramais_fora": sum(1 for r in ramais if r.get("status") == "OFFLINE"),
+                "troncos": len(troncos), "troncos_fora": sum(1 for t in troncos if t.get("status") == "OFFLINE")}
+    situacoes = [_situacao_camera(c) for c in (dados.get("cameras") or [])]
+    return {"cameras": len(situacoes), "cameras_online": situacoes.count("ONLINE") + situacoes.count("SEM_GRAVACAO"),
+            "cameras_fora": situacoes.count("OFFLINE"), "sem_gravacao": situacoes.count("SEM_GRAVACAO")}
+
+
+def _situacao_equipamento(tipo: str, r: Dict[str, int]) -> str:
+    if tipo == "OLT":
+        if not r["onus"]:
+            return "Sem leitura das ONUs"
+        texto = f"{r['onus_online']} de {r['onus']} ONUs online"
+        return texto + (f", {_status(str(r['onus_fora']) + ' fora', VERMELHO)}" if r["onus_fora"] else "")
+    if tipo == "PABX":
+        if not r["ramais"] and not r["troncos"]:
+            return "Sem leitura do PABX"
+        texto = f"{r['ramais_online']} de {r['ramais']} ramais online"
+        if r["ramais_fora"]:
+            texto += f", {_status(str(r['ramais_fora']) + ' offline', VERMELHO)}"
+        if r["troncos_fora"]:
+            texto += f", {_status(str(r['troncos_fora']) + ' tronco(s) fora', VERMELHO)}"
+        return texto
+    if not r["cameras"]:
+        return "Sem câmeras reportadas"
+    texto = f"{r['cameras_online']} de {r['cameras']} câmeras online"
+    if r["cameras_fora"]:
+        texto += f", {_status(str(r['cameras_fora']) + ' offline', VERMELHO)}"
+    if r["sem_gravacao"]:
+        texto += f", {_status(str(r['sem_gravacao']) + ' sem gravação', AMBAR)}"
+    return texto
+
+
+def gerar_pdf_setor(nome: str, rotulo_grupo: str, maquinas: List[Dict[str, Any]], agora: Optional[datetime] = None) -> bytes:
+    """Relatório geral de um Cliente/Setor: 1ª página com o resumo (máquinas, totais e o que está com problema) e,
+    depois, uma seção por equipamento com relatório (os mesmos blocos do PDF de cada equipamento).
+    `maquinas`: [{"nome", "online", "ultimo_contato" (iso UTC ou None), "equipamentos": [{"tipo", "nome", "ip",
+    "dados"}]}]. Equipamento de outro tipo (Mikrotik, antena...) entra só na contagem da máquina."""
+    blocos = _cabecalho_pagina(f"Relatório geral: {nome}", [f"{rotulo_grupo}: {nome}", f"{len(maquinas)} máquina(s)"])
+    com_pdf = [(m, e, resumo_equipamento(e["tipo"], e.get("dados") or {}))
+               for m in maquinas for e in m.get("equipamentos") or [] if (e.get("tipo") or "").upper() in TIPOS_COM_PDF]
+    soma: Dict[str, int] = {}
+    for _, _, r in com_pdf:
+        for chave, valor in r.items():
+            soma[chave] = soma.get(chave, 0) + valor
+    online = sum(1 for m in maquinas if m.get("online"))
+    tiles = [("Máquinas online", f"{online}/{len(maquinas)}", VERDE if online == len(maquinas) else VERMELHO)]
+    if soma.get("cameras"):
+        tiles.append(("Câmeras online", f"{soma['cameras_online']}/{soma['cameras']}", VERDE if not soma["cameras_fora"] else VERMELHO))
+    if soma.get("onus"):
+        tiles.append(("ONUs online", f"{soma['onus_online']}/{soma['onus']}", VERDE if not soma["onus_fora"] else VERMELHO))
+    if soma.get("ramais"):
+        tiles.append(("Ramais online", f"{soma['ramais_online']}/{soma['ramais']}", VERDE if not soma["ramais_fora"] else VERMELHO))
+    blocos.append(_resumo(tiles))
+
+    blocos.append(Paragraph(f"Máquinas ({len(maquinas)})", _SECAO))
+    if maquinas:
+        linhas = [[_t(m.get("nome")), _status("Online", VERDE) if m.get("online") else _status("Offline", VERMELHO),
+                   hora_brasilia(m.get("ultimo_contato")) if m.get("ultimo_contato") else "nunca",
+                   str(len(m.get("equipamentos") or []))] for m in sorted(maquinas, key=lambda m: (bool(m.get("online")), str(m.get("nome") or "").lower()))]
+        blocos.append(_tabela(["Máquina", "Status", "Último contato", "Equipamentos"], linhas, [.4, .18, .26, .16]))
+    else:
+        blocos.append(_vazio("Nenhuma máquina neste " + rotulo_grupo.lower() + "."))
+
+    blocos.append(Paragraph(f"Equipamentos com relatório ({len(com_pdf)})", _SECAO))
+    if com_pdf:
+        linhas = [[_t(m.get("nome")), _t(e.get("nome")), _ROTULO_TIPO.get(e["tipo"].upper(), e["tipo"]),
+                   _situacao_equipamento(e["tipo"].upper(), r)] for m, e, r in com_pdf]
+        blocos.append(_tabela(["Máquina", "Equipamento", "Tipo", "Situação na última leitura"], linhas, [.22, .26, .12, .4]))
+    else:
+        blocos.append(_vazio("Nenhum gravador, OLT ou PABX neste " + rotulo_grupo.lower() + "."))
+    offline = [m for m in maquinas if not m.get("online")]
+    if offline:
+        blocos.append(Spacer(1, 3 * mm))
+        blocos.append(Paragraph(
+            f"<font color='{AMBAR}'>Máquina offline: os dados dos equipamentos dela são da última leitura que chegou "
+            "e podem estar desatualizados.</font>", _CELULA))
+
+    for m, e, _ in com_pdf:
+        blocos.append(PageBreak())
+        blocos += _blocos_equipamento(e["tipo"], e.get("nome") or "", None, m.get("nome"), e.get("ip"), e.get("dados") or {})
+    return _construir(blocos, f"Relatório geral {nome}", agora)
 
 
 def nome_do_arquivo(tipo: str, equipamento: str, agora: Optional[datetime] = None) -> str:

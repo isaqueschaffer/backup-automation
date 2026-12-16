@@ -44,6 +44,9 @@ class Conta(Base):
     # Marcos de aviso por e-mail já enviados para o expira_em atual (ex.: [7, 3]); zera ao renovar
     avisos_enviados = Column(JSON, default=list, nullable=False)
     observacoes = Column(Text, nullable=True)
+    # Grupos de operação que os usuários da conta NÃO podem fazer (services/permissoes.GRUPOS_OPERACAO), escolhidos
+    # pelo super admin. Lista vazia = tudo liberado; grupo novo nasce liberado. O super admin nunca é barrado.
+    operacoes_bloqueadas = Column(JSON, default=list, nullable=False)
     criado_em = Column(DateTime, default=datetime.utcnow, nullable=False)
 
     plano = relationship("Plano")
@@ -505,6 +508,40 @@ class Notificacao(Base):
     resolvido_em = Column(DateTime, nullable=True)
     # Dedup do e-mail (LICENCA_UNM2000 e PERSONALIZADA no modo DATA): no máx. 1 por dia corrido enquanto aberto
     ultimo_email_em = Column(Date, nullable=True)
+
+
+class NotificacaoEmailFila(Base):
+    """Fila do e-mail diário das notificações (services/notificacoes.py): cada aviso que antes saía num e-mail próprio
+    vira uma linha aqui, e uma vez por dia (7h de Brasília) cada destinatário recebe um e-mail só com os avisos dele
+    (filtrados por tipo e máquina na hora do envio). enviado_em preenchido = já foi no resumo."""
+    __tablename__ = "notificacoes_email_fila"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    conta_id = Column(UUID(as_uuid=True), ForeignKey("contas.id", ondelete="CASCADE"), nullable=False, index=True)
+    tipo = Column(String(30), nullable=True)
+    # Sem FK de propósito: a máquina apagada não deve levar junto o aviso já enfileirado
+    machine_id = Column(UUID(as_uuid=True), nullable=True)
+    assunto = Column(String(255), nullable=False)
+    texto = Column(Text, nullable=False)
+    corpo_html = Column(Text, nullable=False)
+    criado_em = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    enviado_em = Column(DateTime, nullable=True, index=True)
+
+
+class NotificacaoEmailReenvio(Base):
+    """E-mail diário das notificações que o SMTP recusou: é tentado de novo 1 hora depois, mais 2 vezes
+    (services/notificacoes.py, `reenviar_resumos_pendentes`). Guarda a mensagem já montada; some ao sair ou ao
+    esgotar as tentativas (fica no log)."""
+    __tablename__ = "notificacoes_email_reenvio"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    para = Column(Text, nullable=False)  # destinatários separados por vírgula
+    assunto = Column(String(255), nullable=False)
+    texto = Column(Text, nullable=False)
+    corpo_html = Column(Text, nullable=False)
+    tentativas_feitas = Column(Integer, nullable=False, default=1)  # a do horário normal já conta
+    proxima_tentativa_em = Column(DateTime, nullable=False, index=True)
+    criado_em = Column(DateTime, default=datetime.utcnow, nullable=False)
 
 
 class ConfiguracaoNotificacao(Base):

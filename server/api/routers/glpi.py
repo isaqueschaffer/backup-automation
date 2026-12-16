@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from auth import Contexto, get_contexto
+from auth import Contexto, get_contexto, operacao
 from config import settings
 from database import get_db
 from services import glpi
@@ -117,7 +117,7 @@ def listar_entidades_glpi(
     return entidades
 
 
-@router.put("/api/v1/clients/{customer_id}/glpi-entidade", response_model=GlpiVinculoResponse)
+@router.put("/api/v1/clients/{customer_id}/glpi-entidade", response_model=GlpiVinculoResponse, dependencies=[operacao("glpi")])
 def vincular_entidade_glpi(
     customer_id: UUID,
     body: GlpiVinculoRequest,
@@ -220,7 +220,7 @@ def sugerir_chamado_cliente(
                                 glpi_entidade_nome=cliente.glpi_entidade_nome, **texto)
 
 
-@router.post("/api/v1/clients/{customer_id}/chamados", response_model=GlpiNovoChamadoResponse, status_code=201)
+@router.post("/api/v1/clients/{customer_id}/chamados", response_model=GlpiNovoChamadoResponse, status_code=201, dependencies=[operacao("glpi")])
 def abrir_chamado_cliente(
     customer_id: UUID,
     body: GlpiNovoChamadoRequest,
@@ -369,7 +369,7 @@ def listar_tecnicos_glpi(ctx: Contexto = Depends(exigir_equipe_plataforma)):
 
 
 @router.post("/api/v1/clients/{customer_id}/chamados/{chamado_id:int}/horas",
-             response_model=GlpiRegistrarHorasResponse, status_code=201)
+             response_model=GlpiRegistrarHorasResponse, status_code=201, dependencies=[operacao("glpi")])
 def registrar_horas_chamado(
     customer_id: UUID,
     chamado_id: int,

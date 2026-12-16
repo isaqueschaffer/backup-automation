@@ -50,3 +50,19 @@ def test_pdf_grande_tem_varias_paginas():
 
 def test_nome_do_arquivo():
     assert r.nome_do_arquivo("OLT", "OLT Central/1") == "OLT_OLT_Central_1_" + r.nome_do_arquivo("x", "y")[-14:]
+
+
+def test_relatorio_geral_do_setor():
+    from services.relatorio_pdf import gerar_pdf_setor, resumo_equipamento
+    olt = {"olts": [{"nome": "A", "onus": [{"nome": "x", "estado": "ONLINE"}, {"nome": "y", "estado": "SEM_ENERGIA"}]}]}
+    assert resumo_equipamento("OLT", olt) == {"onus": 2, "onus_online": 1, "onus_fora": 1}
+    cams = {"cameras": [{"status_comunicacao": "ONLINE", "status_gravacao": "SEM_GRAVACAO"}, {"status_comunicacao": "OFFLINE"}]}
+    assert resumo_equipamento("NVR", cams) == {"cameras": 2, "cameras_online": 1, "cameras_fora": 1, "sem_gravacao": 1}
+    maquinas = [{"nome": "PC1", "online": True, "ultimo_contato": "2026-12-16T12:00:00",
+                 "equipamentos": [{"tipo": "OLT", "nome": "OLT", "ip": "1.1.1.1", "dados": olt},
+                                  {"tipo": "NVR", "nome": "NVR", "ip": "2.2.2.2", "dados": cams},
+                                  {"tipo": "MIKROTIK", "nome": "RB", "ip": "3", "dados": {}}]},
+                {"nome": "PC2", "online": False, "ultimo_contato": None, "equipamentos": []}]
+    pdf = gerar_pdf_setor("Navarro", "Setor", maquinas)
+    assert pdf.startswith(b"%PDF")
+    assert gerar_pdf_setor("Vazio", "Cliente", []).startswith(b"%PDF")  # sem máquinas também gera

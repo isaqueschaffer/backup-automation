@@ -8,10 +8,11 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session, selectinload
 
-from auth import Contexto, exigir_admin_conta, get_contexto
+from auth import Contexto, exigir_admin_conta, get_contexto, get_contexto_visualizador, operacao
 from database import get_db
-from models import ConfiguracaoNotificacao, Machine, NVR, NVRCamera, Notificacao, NotificacaoPersonalizada
+from models import ConfiguracaoNotificacao, Machine, NVR, NVRCamera, Notificacao, NotificacaoPersonalizada, Usuario
 from schemas import (
+    MinhasNotificacoes,
     CameraNotificacaoResponse,
     CameraNotificarUpdate,
     CentralAlarmeNotificacaoResponse,
@@ -64,6 +65,37 @@ def listar_notificacoes(
     return consulta.order_by(Notificacao.criado_em.desc()).limit(200).all()
 
 
+def _usuario_do_contexto(db: Session, ctx: Contexto) -> Usuario:
+    """Usuário logado, dono de uma conta. O admin da plataforma (sem conta) não recebe estes e-mails: 400."""
+    usuario = db.query(Usuario).filter(Usuario.id == ctx.usuario_id).first() if ctx.usuario_id else None
+    if not usuario or usuario.conta_id is None:
+        raise HTTPException(status_code=400, detail="Só usuários de uma conta escolhem as notificações por e-mail.")
+    return usuario
+
+
+@router.get("/minhas", response_model=MinhasNotificacoes)
+def ver_minhas_notificacoes(db: Session = Depends(get_db), ctx: Contexto = Depends(get_contexto)):
+    """O que o usuário logado recebe por e-mail: se recebe e quais tipos (null = todos). Os e-mails saem juntos, em
+    um só por dia (às 7h de Brasília)."""
+    usuario = _usuario_do_contexto(db, ctx)
+    return {"notif_email": bool(usuario.notif_email), "notif_tipos": usuario.notif_tipos}
+
+
+@router.put("/minhas", response_model=MinhasNotificacoes)
+def salvar_minhas_notificacoes(
+    body: MinhasNotificacoes,
+    db: Session = Depends(get_db),
+    ctx: Contexto = Depends(get_contexto_visualizador),
+):
+    """O usuário logado escolhe se recebe as notificações por e-mail e quais tipos. Só muda o dele (ADMIN e
+    VISUALIZADOR; LEITURA não). Continua recebendo só o das máquinas que pode ver."""
+    usuario = _usuario_do_contexto(db, ctx)
+    usuario.notif_email = body.notif_email
+    usuario.notif_tipos = body.notif_tipos if body.notif_email else None
+    db.commit()
+    return {"notif_email": usuario.notif_email, "notif_tipos": usuario.notif_tipos}
+
+
 @router.get("/config", response_model=List[ConfiguracaoNotificacaoResponse])
 def listar_config(
     db: Session = Depends(get_db),
@@ -79,7 +111,7 @@ def listar_config(
     return [{"tipo": t, "ativo": salvas.get(t, True)} for t in TIPOS]
 
 
-@router.put("/config/{tipo}", response_model=ConfiguracaoNotificacaoResponse)
+@router.put("/config/{tipo}", response_model=ConfiguracaoNotificacaoResponse, dependencies=[operacao("notificacoes")])
 def atualizar_config(
     tipo: str,
     body: ConfiguracaoNotificacaoUpdate,
@@ -149,7 +181,7 @@ def listar_cameras_notificacao(
     return saida
 
 
-@router.put("/cameras/{camera_id}", response_model=CameraNotificacaoResponse)
+@router.put("/cameras/{camera_id}", response_model=CameraNotificacaoResponse, dependencies=[operacao("notificacoes")])
 def atualizar_camera_notificacao(
     camera_id: UUID,
     body: CameraNotificarUpdate,
@@ -220,7 +252,7 @@ def listar_alarmes_notificacao(
     return [_alarmes_do_equipamento(nvr) for nvr in consulta.order_by(Machine.name, NVR.name).all()]
 
 
-@router.put("/alarmes/{nvr_id}/{central_id}", response_model=CentralAlarmeNotificacaoResponse)
+@router.put("/alarmes/{nvr_id}/{central_id}", response_model=CentralAlarmeNotificacaoResponse, dependencies=[operacao("notificacoes")])
 def atualizar_central_notificacao(
     nvr_id: UUID,
     central_id: str,
@@ -291,7 +323,7 @@ def listar_olts_notificacao(
     return [_olt_para_resposta(nvr) for nvr in consulta.order_by(Machine.name, NVR.name).all()]
 
 
-@router.put("/olts/{nvr_id}", response_model=EquipamentoOltNotificacaoResponse)
+@router.put("/olts/{nvr_id}", response_model=EquipamentoOltNotificacaoResponse, dependencies=[operacao("notificacoes")])
 def atualizar_olt_notificacao(
     nvr_id: UUID,
     body: OltNotificarUpdate,
@@ -339,7 +371,7 @@ def listar_personalizadas(
     return consulta.order_by(NotificacaoPersonalizada.criado_em.desc()).all()
 
 
-@router.post("/personalizadas", response_model=NotificacaoPersonalizadaResponse, status_code=201)
+@router.post("/personalizadas", response_model=NotificacaoPersonalizadaResponse, status_code=201, dependencies=[operacao("notificacoes")])
 def criar_personalizada(
     body: NotificacaoPersonalizadaCreate,
     db: Session = Depends(get_db),
@@ -353,7 +385,7 @@ def criar_personalizada(
     return definicao
 
 
-@router.put("/personalizadas/{id}", response_model=NotificacaoPersonalizadaResponse)
+@router.put("/personalizadas/{id}", response_model=NotificacaoPersonalizadaResponse, dependencies=[operacao("notificacoes")])
 def atualizar_personalizada(
     id: UUID,
     body: NotificacaoPersonalizadaUpdate,
@@ -373,7 +405,7 @@ def atualizar_personalizada(
     return definicao
 
 
-@router.delete("/personalizadas/{id}", status_code=204)
+@router.delete("/personalizadas/{id}", status_code=204, dependencies=[operacao("notificacoes")])
 def apagar_personalizada(
     id: UUID,
     db: Session = Depends(get_db),

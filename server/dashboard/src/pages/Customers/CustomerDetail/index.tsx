@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, FormEvent } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
-  attachMachine, cancelCustomerQueue, deleteCustomer, detachMachine, downloadCustomerZip,
+  attachMachine, baixarRelatorioCliente, cancelCustomerQueue, deleteCustomer, detachMachine, downloadCustomerZip,
   fetchCustomer, fetchCustomerRuns, reorderCustomerQueue, triggerCustomerBackup, updateCustomer,
 } from "../../../api/client";
 import { fetchContas, moverClienteDeConta } from "../../../api/contas";
@@ -11,6 +11,7 @@ import { useToast } from "../../../components/Toast";
 import { useConfirm } from "../../../components/ConfirmDialog";
 import { agendaDosCampos, camposDaAgenda, fmtAgenda } from "../../../utils/agenda";
 import { apiErrorMessage } from "../../../utils/errors";
+import { extractBlobError, saveBlob } from "../../../utils/download";
 import CustomerFormModal, { CustomerForm, parseEmailList } from "../components/CustomerFormModal";
 import CustomerHeader, { CustomerAction } from "./components/CustomerHeader";
 import QueueSection, { moveItem } from "./components/QueueSection";
@@ -179,6 +180,17 @@ export default function CustomerDetail() {
       confirmLabel: "Iniciar backup",
       variant: "info",
     }))) return;
+    if (action === "pdf") {
+      // Gerado na hora pelo servidor com a última leitura guardada; não muda nada na tela, então sem refresh
+      setBusy("pdf");
+      try {
+        const { blob, nome } = await baixarRelatorioCliente(c.id);
+        saveBlob(blob, nome, "application/pdf");
+      } catch (e) {
+        toast(await extractBlobError(e), "error");
+      } finally { setBusy(null); }
+      return;
+    }
     setBusy(action);
     try {
       if (action === "backup") {

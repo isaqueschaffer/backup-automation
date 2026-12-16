@@ -25,7 +25,7 @@ export default function ChamadosGlpi({ customerId, customerName, entidadeId, ent
   entidadeNome: string | null;
   onVinculoMudou: (entidadeId: number | null, entidadeNome: string | null) => void;
 }) {
-  const somenteLeitura = useSomenteLeitura();
+  const somenteLeitura = useSomenteLeitura("glpi");
   const [aberta, setAberta] = useState(true);
   const [soAbertos, setSoAbertos] = useState(false);
   const [chamados, setChamados] = useState<GlpiChamado[] | null>(null);

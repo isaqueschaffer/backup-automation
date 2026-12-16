@@ -44,7 +44,7 @@ export default function QueueSection({
 }) {
   const navigate = useNavigate();
   const { singularMin } = useRotulos();
-  const somenteLeitura = useSomenteLeitura();
+  const somenteLeitura = useSomenteLeitura("clientes");
   const machines = customer.machines;
   const locked = customer.queue_active;
   const canDrag = !locked && !somenteLeitura && !saving && machines.length > 1;

@@ -9,6 +9,30 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-16] — Super admin escolhe o que o administrador de cada conta pode fazer
+
+- **Pedido**: depois de criada a conta, o super admin seleciona quais operações o ADMIN da conta pode fazer; o super admin, ao entrar em qualquer conta, tem acesso a tudo.
+- **Decisões (perguntadas)**: controle por grupo (10 grupos); contas existentes e novas começam com tudo liberado; o botão da operação bloqueada some do painel (e o servidor responde 403, inclusive pela IA via MCP); o bloqueio é o teto da conta inteira (sem "Máquinas", o visualizador também perde o "Renomear"). Ver, consultar, testar conexão e escolher os próprios e-mails continuam sempre liberados.
+- **Servidor**: coluna `contas.operacoes_bloqueadas` (JSON, guarda o que está bloqueado, então grupo novo nasce liberado), `services/permissoes.py` (grupos), `Contexto.operacoes_bloqueadas`/`pode_operacao` e a dependência `operacao(grupo)` em todas as rotas de escrita do painel (55 rotas). `PUT /admin/contas/{id}` aceita `operacoes_bloqueadas`; `GET /admin/operacoes` lista os grupos; `/auth/me` traz os bloqueios.
+- **Painel**: seção "O que o administrador da conta pode fazer" na página da conta (super admin); `useSomenteLeitura("<grupo>")` esconde os botões em Clientes, Máquinas, equipamentos (cards, galeria, antenas, PABX), backups (inclusive reenviar e-mail), reinício de agentes, usuários, notificações, dashboards, GLPI e comandos de alarme.
+- **Testes**: `test_operacoes_conta.py` (novo; falha se uma rota de escrita nova ficar sem grupo) e o item 8b do `test_isolamento_contas.py` (bloqueio, super admin dentro da conta, desbloqueio), rodado também localmente num PostgreSQL.
+- **Breaking change**: nenhum (tudo liberado por padrão).
+
+---
+
+### [2026-12-16] — Visualizador renomeia máquina e escolhe os próprios e-mails; relatório geral do Cliente/Setor em PDF; notificações num e-mail por dia
+
+- **Pedido**: o visualizador poder mudar o nome da máquina e escolher quais notificações recebe; qualquer usuário gerar o relatório geral do setor na hora em que pedir (sem sobrecarregar o servidor); e-mails de notificação num só e não separados, uma vez por dia, com as notificações do painel atualizadas a cada 15 min.
+- **Visualizador**: nova dependência `get_contexto_visualizador` (ADMIN e VISUALIZADOR passam; LEITURA e conta vencida não), usada só em `PUT /machines/{id}/nome` (só o nome; reaproveita o `update_machine`, então entra na Auditoria e move a pasta de imagens) e `PUT /notificacoes/minhas` (só o `notif_email`/`notif_tipos` do próprio usuário). Painel: botão "Renomear" no cabeçalho da máquina e o quadro "O que eu recebo por e-mail" na página Notificações. O "Editar máquina" e o resto do cadastro continuam fechados ao visualizador.
+- **Relatório geral**: `GET /clients/{id}/relatorio-pdf`, para qualquer papel, botão "Relatório PDF" na página do Cliente/Setor. Página de resumo (máquinas online, câmeras/ONUs/ramais online, situação de cada equipamento) e depois o detalhe de cada gravador, OLT e PABX, com os mesmos blocos do PDF do equipamento. Gerado só quando pedido, com a última leitura guardada (nada é pedido aos agentes) e no máximo 2 ao mesmo tempo (429 além disso).
+- **E-mail diário**: `_enviar_email` (services/notificacoes.py) não envia mais: põe o aviso na fila `notificacoes_email_fila`. A última etapa da verificação, `enviar_resumo_diario`, às 7h de Brasília manda um e-mail por destinatário com os avisos dele (mesmo filtro de tipo e máquina de antes). As regras de quando um aviso "envia e-mail" (ao abrir, um por dia enquanto continuar, ONUs novas...) não mudaram; só passaram a sair juntas. O horário foi escolha nossa (a pedido de "uma vez por dia"): `HORA_RESUMO_UTC`.
+- **Verificação**: `NOTIFICACOES_INTERVAL_SECONDS` 600 -> 900 (15 min). OLT, PABX, antenas e alarmes continuam atualizando na hora em que o agente manda o status.
+- **Arquivos**: `server/api/auth.py`, `mcp_server/ferramentas.py`, `models.py` (`NotificacaoEmailFila`), `schemas.py` (`MachineRenomear`, `MinhasNotificacoes`), `routers/machines.py`, `routers/notificacoes.py`, `routers/customers.py`, `services/notificacoes.py`, `services/relatorio_pdf.py` (`gerar_pdf_setor`), `main.py`; painel: `api/client.ts`, `MachineHeader.tsx`, `RenomearMaquinaModal.tsx`, `CustomerHeader.tsx`, `CustomerDetail/index.tsx`, `NotificacoesPage.tsx`, `MinhasNotificacoesCard.tsx`, `NotificacoesUsuarioCampo.tsx`, `AvisoConta.tsx`. Testes: `test_resumo_diario_notificacoes.py` (novo), `test_visualizador.py`, `test_relatorio_pdf.py`, `test_pool_e_datas.py`, `test_isolamento_contas.py`.
+- **Nova tentativa**: se o SMTP recusar o e-mail diário, ele é tentado de novo 1 hora depois, mais 2 vezes (tabela `notificacoes_email_reenvio`, `reenviar_resumos_pendentes`); na 3ª falha fica só no log.
+- **Breaking change**: os alertas por e-mail deixam de chegar na hora; chegam todos às 7h do dia seguinte.
+
+---
+
 ### [2026-12-15] — OLT UNM2000: aceita OLT com prompt diferente de "Admin" (Hot Beach You)
 
 - **Problema**: o "Testar conexão" de uma OLT FiberHome dava "senha enable recusada pela OLT" mesmo com a senha certa (conferida à mão no PuTTY). O agente só reconhecia o prompt `Admin#`; essa OLT mostra `fiberhome#` depois do `enable`, então esperava 20 s e acusava senha errada. A mensagem também escondia o que a OLT respondeu.

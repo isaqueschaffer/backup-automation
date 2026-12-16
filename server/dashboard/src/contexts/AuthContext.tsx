@@ -8,7 +8,7 @@ import {
 } from "react";
 import { login as apiLogin, renovarSessao, CONTA_KEY, NOTIF_POPUP_KEY } from "../api/client";
 import { fetchMe } from "../api/contas";
-import type { Me } from "../api/types";
+import type { GrupoOperacao, Me } from "../api/types";
 
 export interface AuthCtx {
   isAuthenticated: boolean;
@@ -182,7 +182,15 @@ export function useRotulos() {
   return { singular, plural, singularMin: singular.toLowerCase(), pluralMin: plural.toLowerCase() };
 }
 
-export const useSomenteLeitura = () => !!useAuth().me?.somente_leitura;
+// Sem grupo: o usuário é somente leitura (papel ou conta vencida). Com grupo: também quando o super admin bloqueou
+// esse grupo de operação para a conta (o botão some; o servidor responde 403). O super admin nunca é bloqueado.
+export const useSomenteLeitura = (grupo?: GrupoOperacao) => {
+  const me = useAuth().me;
+  return !!me?.somente_leitura || (!!grupo && !!me?.operacoes_bloqueadas?.includes(grupo));
+};
+
+// O grupo de operação está liberado para a conta (independe do papel; o VISUALIZADOR usa no "Renomear")
+export const useOperacaoLiberada = (grupo: GrupoOperacao) => !useAuth().me?.operacoes_bloqueadas?.includes(grupo);
 
 // Testes do painel (captura ao vivo sem salvar, "Testar conexão", atualizar ONUs): ADMIN e VISUALIZADOR.
 // Servidor antigo sem `pode_testar`: vale o contrário do somente leitura.

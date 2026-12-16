@@ -2,6 +2,8 @@ import api from "./client";
 import {
   Conta,
   ContaDetalhe,
+  GrupoOperacao,
+  GrupoOperacaoInfo,
   Me,
   Plano,
   TipoConta,
@@ -74,6 +76,14 @@ export const updateConta = (
   id: string,
   data: Partial<EditarContaPayload>
 ): Promise<ContaDetalhe> => api.put(`/admin/contas/${id}`, data).then((r) => r.data);
+
+// Grupos de operação que o super admin libera ou bloqueia em cada conta
+export const fetchGruposOperacao = (): Promise<GrupoOperacaoInfo[]> =>
+  api.get("/admin/operacoes").then((r) => r.data);
+
+// Grava a lista de grupos BLOQUEADOS da conta ([] = tudo liberado)
+export const salvarOperacoesBloqueadas = (id: string, bloqueadas: GrupoOperacao[]): Promise<ContaDetalhe> =>
+  api.put(`/admin/contas/${id}`, { operacoes_bloqueadas: bloqueadas }).then((r) => r.data);
 
 export const renovarConta = (id: string, plano_id: string): Promise<ContaDetalhe> =>
   api.post(`/admin/contas/${id}/renovar`, { plano_id }).then((r) => r.data);

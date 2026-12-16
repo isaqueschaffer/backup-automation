@@ -14,6 +14,7 @@ from schemas import (
     ContaDetalheResponse,
     ContaResponse,
     ContaUpdate,
+    GrupoOperacaoResponse,
     MoverContaRequest,
     PlanoCreate,
     PlanoResponse,
@@ -25,6 +26,7 @@ from schemas import (
 )
 from routers.conta import montar_conta_detalhe as _montar_conta_detalhe
 from services import senhas
+from services.permissoes import GRUPOS_OPERACAO
 from services.contas import (
     ajustar_validade,
     atualizar_credenciais_usuario,
@@ -133,6 +135,13 @@ def atualizar_plano(
 
 
 # ─── Contas ───────────────────────────────────────────────────────────────────
+
+@router.get("/operacoes", response_model=List[GrupoOperacaoResponse])
+def listar_grupos_operacao(ctx: Contexto = Depends(exigir_super_admin)):
+    """Só administrador da plataforma: os grupos de operação que podem ser liberados ou bloqueados em cada conta
+    (campo `operacoes_bloqueadas` de PUT /admin/contas/{id})."""
+    return [{"chave": k, "rotulo": r, "descricao": d} for k, (r, d) in GRUPOS_OPERACAO.items()]
+
 
 @router.get("/contas", response_model=List[ContaResponse])
 def listar_contas(
@@ -252,6 +261,10 @@ def atualizar_conta(
         conta.telefone = body.telefone
     if "observacoes" in body.model_fields_set:
         conta.observacoes = body.observacoes
+    if body.operacoes_bloqueadas:
+        _recusar_conta_plataforma(conta, plataforma_id, "A conta da plataforma tem todas as operações liberadas.")
+    if body.operacoes_bloqueadas is not None:
+        conta.operacoes_bloqueadas = body.operacoes_bloqueadas
 
     db.commit()
     db.refresh(conta)

@@ -281,6 +281,8 @@ _MIGRACOES_COLUNAS = [
     # Integração com o GLPI: entidade ligada ao Cliente (14/12/2026)
     ("client_groups", "glpi_entidade_id", "ALTER TABLE client_groups ADD COLUMN glpi_entidade_id INTEGER;"),
     ("client_groups", "glpi_entidade_nome", "ALTER TABLE client_groups ADD COLUMN glpi_entidade_nome VARCHAR(500);"),
+    # Operações que o ADMIN da conta (e os demais usuários dela) não podem fazer, escolhidas pelo super admin (16/12/2026)
+    ("contas", "operacoes_bloqueadas", "ALTER TABLE contas ADD COLUMN operacoes_bloqueadas JSON NOT NULL DEFAULT '[]';"),
 ]
 
 _colunas_cache: dict = {}
@@ -532,9 +534,10 @@ app.include_router(mcp_oauth.router)
 RUN_CLOSER_INTERVAL_SECONDS = 30
 # Contas: e-mails de 7/3/1 dia e do vencimento (marcos em contas.avisos_enviados)
 VENCIMENTOS_INTERVAL_SECONDS = 3600
-# Notificações do painel (licença UNM2000, backup com falha, agente offline...): abre, atualiza e resolve; a de
-# licença também manda e-mail (1 por dia corrido, dedup em notificacoes.ultimo_email_em) quando faltam <= 10 dias
-NOTIFICACOES_INTERVAL_SECONDS = 600
+# Notificações do painel (licença UNM2000, backup com falha, agente offline...): abre, atualiza e resolve a cada
+# 15 min. Os e-mails vão para uma fila e saem juntos, um por pessoa e por dia, às 7h de Brasília
+# (services/notificacoes.enviar_resumo_diario, que roda como a última etapa deste laço)
+NOTIFICACOES_INTERVAL_SECONDS = 900
 # Histórico: a cada minuto grava que a API está de pé (um buraco vira o período "sistema fora do ar"); de hora em
 # hora apaga o detalhe vencido (services/historico.py)
 HISTORICO_INTERVAL_SECONDS = 60

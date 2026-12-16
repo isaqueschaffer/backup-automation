@@ -4,17 +4,19 @@ import MenuAcoes from "../../../../components/MenuAcoes";
 import { Machine } from "../../../../api/types";
 import StatusBadge from "../../../../components/StatusBadge";
 import { fmtDate } from "../../../../utils/date";
-import { useRotulos, useSomenteLeitura } from "../../../../contexts/AuthContext";
+import { useOperacaoLiberada, usePodeTestar, useRotulos, useSomenteLeitura } from "../../../../contexts/AuthContext";
 
 // Cabeçalho da máquina: nome, conexão, último backup, ações e aviso de comando pendente.
 // Na fileira ficam só as ações do dia a dia; reiniciar o agente e trocar a chave vão para "Mais ações"
 // (trocar a chave desconecta o agente até ele receber a nova).
-export default function MachineHeader({ machine, isAgentOnline, nextPingStr, onBack, onEdit, onRotateKey, onTriggerBackup, onRestartAgent, onAbrirChamado }: {
+export default function MachineHeader({ machine, isAgentOnline, nextPingStr, onBack, onEdit, onRenomear, onRotateKey, onTriggerBackup, onRestartAgent, onAbrirChamado }: {
   machine: Machine;
   isAgentOnline: boolean;
   nextPingStr: string;
   onBack: () => void;
   onEdit: () => void;
+  // Só o nome: para o VISUALIZADOR, que não abre o "Editar máquina"
+  onRenomear: () => void;
   onRotateKey: () => void;
   onTriggerBackup: () => void;
   onRestartAgent: () => void;
@@ -23,6 +25,36 @@ export default function MachineHeader({ machine, isAgentOnline, nextPingStr, onB
 }) {
   const { singular, singularMin } = useRotulos();
   const somenteLeitura = useSomenteLeitura();
+  // Cada ação some se o super admin bloqueou o grupo dela para a conta (services/permissoes.py no servidor)
+  const podeMaquinas = !useSomenteLeitura("maquinas");
+  const podeBackup = !useSomenteLeitura("backups");
+  const podeAgente = !useSomenteLeitura("agentes");
+  const podeGlpi = !useSomenteLeitura("glpi");
+  // ADMIN e VISUALIZADOR (conta em dia) com "Máquinas" liberado, como a rota PUT /machines/{id}/nome
+  const podeTestar = usePodeTestar();
+  const maquinasLiberadas = useOperacaoLiberada("maquinas");
+  const podeRenomear = podeTestar && maquinasLiberadas;
+  const acoes = [
+    ...(onAbrirChamado && podeGlpi ? [{
+      rotulo: "Abrir chamado no GLPI",
+      icone: <Ticket size={14} />,
+      onClick: onAbrirChamado,
+      dica: `Abre um chamado na entidade do GLPI ligada ao ${singularMin}, já com os problemas desta máquina`,
+    }] : []),
+    ...(podeAgente ? [{
+      rotulo: "Reiniciar agente",
+      icone: <RotateCcw size={14} />,
+      onClick: onRestartAgent,
+      dica: !isAgentOnline ? "Agente offline — o reinício será feito no próximo contato" : "Reiniciar o programa do agente nesta máquina",
+    }] : []),
+    ...(podeMaquinas ? [{
+      rotulo: "Gerar nova chave do agente",
+      icone: <RefreshCw size={14} />,
+      onClick: onRotateKey,
+      perigo: true,
+      dica: "Invalida a chave atual: o agente para de se comunicar até receber a nova",
+    }] : []),
+  ];
   const isPendingAction = machine.backup_requested || machine.restart_requested;
   const emBackup = !!machine.telemetry?.backup_em_andamento; // agente >= 1.1.8
   return (
@@ -53,36 +85,27 @@ export default function MachineHeader({ machine, isAgentOnline, nextPingStr, onB
             </p>
           </div>
         </div>
+        {somenteLeitura && podeRenomear && (
+          <div className="flex gap-2">
+            <button className="btn btn-secondary" onClick={onRenomear} title="Trocar o nome desta máquina">
+              <Edit2 size={15} /> Renomear
+            </button>
+          </div>
+        )}
         {!somenteLeitura && (
           <div className="flex gap-2">
-            <button className="btn btn-primary" onClick={onTriggerBackup}
-              title={!isAgentOnline ? "Agente offline — o backup começará no próximo contato" : "Fazer o backup desta máquina agora"}>
-              <CloudLightning size={15} /> Fazer backup agora
-            </button>
-            <button className="btn btn-secondary" onClick={onEdit}>
-              <Edit2 size={15} /> Editar máquina
-            </button>
-            <MenuAcoes acoes={[
-              ...(onAbrirChamado ? [{
-                rotulo: "Abrir chamado no GLPI",
-                icone: <Ticket size={14} />,
-                onClick: onAbrirChamado,
-                dica: `Abre um chamado na entidade do GLPI ligada ao ${singularMin}, já com os problemas desta máquina`,
-              }] : []),
-              {
-                rotulo: "Reiniciar agente",
-                icone: <RotateCcw size={14} />,
-                onClick: onRestartAgent,
-                dica: !isAgentOnline ? "Agente offline — o reinício será feito no próximo contato" : "Reiniciar o programa do agente nesta máquina",
-              },
-              {
-                rotulo: "Gerar nova chave do agente",
-                icone: <RefreshCw size={14} />,
-                onClick: onRotateKey,
-                perigo: true,
-                dica: "Invalida a chave atual: o agente para de se comunicar até receber a nova",
-              },
-            ]} />
+            {podeBackup && (
+              <button className="btn btn-primary" onClick={onTriggerBackup}
+                title={!isAgentOnline ? "Agente offline — o backup começará no próximo contato" : "Fazer o backup desta máquina agora"}>
+                <CloudLightning size={15} /> Fazer backup agora
+              </button>
+            )}
+            {podeMaquinas && (
+              <button className="btn btn-secondary" onClick={onEdit}>
+                <Edit2 size={15} /> Editar máquina
+              </button>
+            )}
+            {acoes.length > 0 && <MenuAcoes acoes={acoes} />}
           </div>
         )}
       </div>
