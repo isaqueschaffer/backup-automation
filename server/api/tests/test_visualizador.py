@@ -86,6 +86,34 @@ def test_visualizador_so_captura_ao_vivo():
         assert e.value.status_code == 403
 
 
+class _PassouDaTrava(Exception):
+    pass
+
+
+class _DbSentinela:
+    def query(self, *a, **k):
+        raise _PassouDaTrava()
+
+
+def test_noite_do_digifort_so_super_admin():
+    """Digifort: a imagem da noite (captura ao vivo gravada como noite) só o super admin captura; o ADMIN da conta
+    continua com a referência do Digifort e com a noite dos outros tipos (16/12/2026)."""
+    from routers import equipamentos as eqr
+    dig = SimpleNamespace(id="e", tipo="DIGIFORT", last_recording_status=[])
+    nvr = SimpleNamespace(id="e", tipo="NVR", ip="10.0.0.1", config_extra={}, username="admin", password=None,
+                          last_recording_status=[])
+    with patch.object(eqr, "_obter_equipamento", return_value=(None, dig)):
+        with pytest.raises(HTTPException) as e:
+            eqr._preparar_teste_rtsp(_DbSentinela(), _ctx("ADMIN"), "m", "e", 1, "noite", None, "m-1")
+        assert e.value.status_code == 403
+        for ctx, modo in ((_ctx("SUPER_ADMIN"), "noite"), (_ctx("ADMIN"), "referencia")):
+            with pytest.raises(_PassouDaTrava):
+                eqr._preparar_teste_rtsp(_DbSentinela(), ctx, "m", "e", 1, modo, None, "m-1")
+    with patch.object(eqr, "_obter_equipamento", return_value=(None, nvr)):
+        task, is_vms, _ = eqr._preparar_teste_rtsp(_DbSentinela(), _ctx("ADMIN"), "m", "e", 1, "noite", None, "m-1")
+        assert task["modo"] == "noite" and not is_vms
+
+
 def test_visualizador_renomeia_e_escolhe_notificacoes_mas_leitura_nao():
     """get_contexto_visualizador (renomear máquina, as próprias notificações): ADMIN e VISUALIZADOR passam; LEITURA e
     conta vencida não."""
