@@ -21,7 +21,7 @@ from routers._comum import (
     responder_zip_da_rodada,
 )
 from schemas import BackupResponse, PaginatedBackups
-from services.email_service import send_backup_report
+from services.email_service import _clean_recipients, send_backup_report
 from services.escopo import filtrar_maquinas, filtrar_por_conta, maquina_permitida
 from services.storage_service import _sanitize_name, get_zip_path, pasta_canonica_da_maquina
 
@@ -201,16 +201,23 @@ def resend_backup_email(
     date_str = _data_do_backup(b)
     zip_path = _arquivo_zip(b, date_str) if b.zip_filename else None
 
+    cliente = b.machine.customer
     incluir_saude = (
-        bool(b.machine.customer.email_incluir_saude)
-        if b.machine.customer is not None
+        bool(cliente.email_incluir_saude)
+        if cliente is not None
         else bool(b.machine.email_incluir_saude)
     )
+    # Máquina de um Cliente não tem e-mails próprios: os destinatários são os do Cliente (como no envio da rodada).
+    destinatarios = list((cliente.email_to if cliente is not None else b.machine.email_to) or [])
+    if not _clean_recipients(destinatarios):
+        dono = f"no cliente {cliente.name}" if cliente is not None else f"na máquina {b.machine.name}"
+        raise HTTPException(status_code=400, detail=f"Nenhum e-mail de destino cadastrado {dono}. Cadastre e tente de novo.")
+
     email_sent = send_backup_report(
         machine_name=b.machine.name,
         date_str=date_str,
         nvr_results=b.nvr_results or [],
-        recipients=b.machine.email_to or [],
+        recipients=destinatarios,
         db=db,
         zip_path=zip_path,
         backup_id=str(b.id),
@@ -225,6 +232,6 @@ def resend_backup_email(
     db.commit()
 
     if not email_sent:
-        raise HTTPException(status_code=500, detail="Falha ao reenviar e-mail. Verifique os logs e configurações SMTP.")
+        raise HTTPException(status_code=500, detail="Falha ao reenviar e-mail. Verifique os logs e a configuração de envio (Resend/SMTP).")
 
     return {"status": "ok", "message": "E-mail reenviado com sucesso!"}

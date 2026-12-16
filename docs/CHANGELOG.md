@@ -9,6 +9,14 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-16] — "Reenviar e-mail" de máquina de Cliente usava os e-mails da máquina (vazios)
+
+- **Problema**: o botão "Reenviar e-mail" do histórico de backups respondia 500 ("Verifique os logs e configurações SMTP") nas máquinas "FOZ SERVER OLT" e "Hot Beach You OLT". O log mostrava `No valid recipients configured ... (received: [])`: a rota usava `machine.email_to`, mas máquina vinculada a Cliente não tem e-mails próprios (eles são do Cliente, e a edição da máquina recusa mudá-los). O envio automático, por rodada, já usava os do Cliente. Não tinha relação com o Resend.
+- **Correção**: `POST /api/v1/backups/{id}/resend-email` usa os e-mails do Cliente quando a máquina tem Cliente (avulsa continua com os da máquina). Sem nenhum destinatário, responde 400 com o motivo ("Nenhum e-mail de destino cadastrado no cliente X"), em vez de 500 falando de SMTP.
+- **Arquivos**: `server/api/routers/backups.py`, `server/api/tests/test_email_saude.py`.
+
+---
+
 ### [2026-12-16] — Deploy da produção só do que mudou
 
 - **Problema**: cada deploy levava de 15 a 30 min, porque o CI sempre refazia Backend e Frontend, um depois do outro, e cada build leva de 8 a 17 min na VM. Medido pelos logs do Dokploy: o Dokploy cria um BuildKit novo a cada deploy e o apaga no fim, então todo build baixa de novo a imagem `railpack-builder` (~310 MB, 3 a 4 min), reinstala Python/Node e todos os pacotes (`pip install` de 2 a 5 min, com a rede da VM entre 30 kB/s e 2 MB/s) e exporta a imagem (~1,5 min).

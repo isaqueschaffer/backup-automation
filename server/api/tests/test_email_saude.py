@@ -529,6 +529,29 @@ def test_rotas_agent_e_backups_passam_incluir_saude_por_precedencia(db, tmp_path
          patch("routers.backups._arquivo_zip", return_value=None):
         resend_backup_email(backup.id, req, db=db, ctx=_ctx(conta))
     assert mock_resend.call_args.kwargs["incluir_saude"] is False
+    # Máquina de Cliente: os destinatários do reenvio são os do Cliente, não os da máquina
+    assert mock_resend.call_args.kwargs["recipients"] == ["z@z.com"]
+
+
+def test_reenvio_sem_destinatario_responde_400_com_motivo(db):
+    """Máquina de Cliente sem e-mails no Cliente: antes caía em 500 "verifique o SMTP" (16/12/2026)."""
+    conta, maquina, nvr_results = _criar_cenario_completo(db, incluir_saude_maquina=False)
+    cliente = Customer(id=uuid.uuid4(), conta_id=conta.id, name="Cliente Sem Email", email_to=[])
+    maquina.customer_id = cliente.id
+    backup = Backup(id=uuid.uuid4(), machine_id=maquina.id, started_at=datetime(2026, 12, 11, 5, 0, 0),
+                    finished_at=datetime(2026, 12, 11, 5, 2, 0), status="OK", nvr_results=nvr_results)
+    db.add_all([cliente, backup])
+    db.commit()
+    db.refresh(maquina)
+    req = SimpleNamespace(base_url="http://localhost:8000/")
+
+    with patch("routers.backups.send_backup_report", return_value=True) as mock_send, \
+         patch("routers.backups._arquivo_zip", return_value=None):
+        with pytest.raises(HTTPException) as exc:
+            resend_backup_email(backup.id, req, db=db, ctx=_ctx(conta))
+    assert exc.value.status_code == 400
+    assert "Cliente Sem Email" in exc.value.detail
+    mock_send.assert_not_called()
 
 
 def test_crud_e_bloqueio_edicao_maquina_vinculada(db):
