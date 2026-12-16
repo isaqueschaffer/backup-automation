@@ -424,6 +424,9 @@ def _preparar_teste_rtsp(db: Session, ctx: Contexto, machine_id: UUID, equipamen
         raise HTTPException(status_code=403, detail="Seu usuário só pode capturar a imagem ao vivo, sem salvar.")
     _, eq = _obter_equipamento(db, ctx, machine_id, equipamento_id)
     is_vms = _eh_vms(eq)
+    if modo == "noite" and (eq.tipo or "").upper() == "DIGIFORT" and not ctx.super_admin:
+        # No Digifort a "noite" é uma captura ao vivo; só a Trilan (super admin) grava a imagem da noite (16/12/2026)
+        raise HTTPException(status_code=403, detail="A captura da imagem da noite do Digifort é feita só pela Trilan.")
     if is_vms and not canal:
         raise HTTPException(status_code=422, detail="Informe o canal da câmera.")
     if modo != "ao_vivo" and not canal:

@@ -9,6 +9,15 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-16] — Imagem da noite do Digifort só pelo super admin
+
+- **Pedido**: o Digifort não deve permitir a captura da imagem da noite a quem não for super admin.
+- **Por quê**: no Digifort a "noite" é uma captura ao vivo gravada como imagem da noite; feita fora de hora vira uma imagem diurna que passa a valer como referência noturna.
+- **Correção**: `POST .../test-rtsp?modo=noite` em equipamento DIGIFORT responde 403 para quem não é super admin (inclusive pela IA via MCP); na Galeria de câmeras, o bloco "Imagem da noite" e o botão da noite de cada câmera somem para esses usuários. A referência e o teste ao vivo continuam como antes; DEFENSE e NVR não mudam.
+- **Arquivos**: `server/api/routers/equipamentos.py` (`_preparar_teste_rtsp`), `NVRCamerasGalleryModal.tsx`, `tests/test_visualizador.py` (`test_noite_do_digifort_so_super_admin`).
+
+---
+
 ### [2026-12-16] — "Reenviar e-mail" de máquina de Cliente usava os e-mails da máquina (vazios)
 
 - **Problema**: o botão "Reenviar e-mail" do histórico de backups respondia 500 ("Verifique os logs e configurações SMTP") nas máquinas "FOZ SERVER OLT" e "Hot Beach You OLT". O log mostrava `No valid recipients configured ... (received: [])`: a rota usava `machine.email_to`, mas máquina vinculada a Cliente não tem e-mails próprios (eles são do Cliente, e a edição da máquina recusa mudá-los). O envio automático, por rodada, já usava os do Cliente. Não tinha relação com o Resend.
