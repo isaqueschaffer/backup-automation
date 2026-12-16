@@ -1075,6 +1075,8 @@ Historico: o merge de 06/10 (`538600f`) levou datas com fuso (ADR-006), compose 
 | `SMTP_PORT` | `587` | Porta SMTP |
 | `SMTP_EMAIL` | None | E-mail remetente |
 | `SMTP_PASSWORD` | None | Senha do e-mail |
+| `RESEND_API_KEY` | None (desligado) | Chave da API do Resend. Definida, todo e-mail (relatórios, alertas, avisos de conta) sai pelo Resend (`POST https://api.resend.com/emails`) e o SMTP vira reserva, usado só se o Resend falhar. A tela de Configurações mostra quando está ativo; a chave nunca é devolvida pela API |
+| `RESEND_FROM` | None | Remetente do Resend, ex. `Trilan Backups <backups@dominio.com.br>` (domínio verificado no Resend). Vazio = usa o e-mail remetente do SMTP |
 | `PUBLISH_TOKEN` | `""` (desativado) | Token só para registrar versões do agente (`POST /api/v1/admin/agent-version`), enviado em `X-Publish-Token`; não dá acesso ao painel (REGRA-003) |
 | `GLPI_URL`, `GLPI_CLIENT_ID`, `GLPI_CLIENT_SECRET`, `GLPI_USUARIO`, `GLPI_SENHA` | `""` (desligada) | Integração com o GLPI (API v2, OAuth2 grant `password`): raiz do GLPI, cliente OAuth e o usuário GLPI com que o sistema consulta. Faltando qualquer uma, as rotas do GLPI respondem 503 |
 | `MAX_UPLOAD_MB` | `1024` | Tamanho máximo do ZIP enviado pelo agente (413 acima) |

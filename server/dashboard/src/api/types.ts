@@ -653,6 +653,8 @@ export interface Settings {
   smtp_port: string | null;
   smtp_email: string | null;
   retention_days: string | null;
+  resend_ativo: boolean; // envio pelo Resend ligado (RESEND_API_KEY no servidor)
+  resend_remetente: string | null;
 }
 
 // Cliente: a empresa atendida (Cliente → Máquinas → Equipamentos)

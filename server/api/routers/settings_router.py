@@ -5,12 +5,14 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from auth import verify_admin_token
+from config import settings
 from database import get_db
 from models import Setting
 from routers.auth_router import CHAVE_SENHA_ADMIN, gravar_senha_admin
 from schemas import SettingsResponse
 from services import senhas
 from services.smtp_segredo import CHAVE as CHAVE_SENHA_SMTP, cifrar_senha_smtp
+from services.email_service import resend_ativo
 
 router = APIRouter(prefix="/api/v1/settings", tags=["settings"])
 
@@ -28,6 +30,8 @@ def _resposta(db: Session) -> SettingsResponse:
         smtp_port=rows.get("smtp_port"),
         smtp_email=rows.get("smtp_email"),
         retention_days=rows.get("retention_days"),
+        resend_ativo=resend_ativo(),
+        resend_remetente=((settings.RESEND_FROM or "").strip() or rows.get("smtp_email")) if resend_ativo() else None,
     )
 
 

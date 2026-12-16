@@ -787,6 +787,9 @@ class SettingsResponse(BaseModel):
     smtp_port: Optional[str]
     smtp_email: Optional[str]
     retention_days: Optional[str]
+    # Envio pelo Resend (variáveis RESEND_API_KEY/RESEND_FROM do servidor; a chave nunca sai daqui)
+    resend_ativo: bool = False
+    resend_remetente: Optional[str] = None
 
 
 # ─────────────────────────────────────────────

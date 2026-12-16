@@ -9,6 +9,17 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-16] — Envio de e-mail pelo Resend (SMTP vira reserva)
+
+- **Pedido**: incluir o Resend no envio de e-mails.
+- **Como funciona**: com `RESEND_API_KEY` no ambiente do Backend, todos os e-mails (relatório de backup por máquina e por Cliente, respostas encadeadas com as imagens das câmeras offline, notificações e avisos de vencimento da conta) saem pela API HTTP do Resend, com o mesmo texto, HTML, anexos e cabeçalhos `Message-ID`/`In-Reply-To`/`References`. Repete em erro de rede, 429 e 5xx (3 tentativas); erro de dados (4xx) não repete. Usa `Idempotency-Key` = Message-ID, para não duplicar o e-mail se a resposta se perder. Se o Resend falhar e houver SMTP configurado, o envio cai no SMTP (com o remetente do SMTP). Sem a chave, nada muda: só SMTP.
+- **Remetente**: `RESEND_FROM` (ex. `Trilan Backups <backups@dominio.com.br>`); vazio = o e-mail do SMTP. O domínio precisa estar verificado no Resend.
+- **Painel**: a tela de Configurações avisa quando o envio está pelo Resend e mostra o remetente (`GET /api/v1/settings` ganhou `resend_ativo` e `resend_remetente`; a chave nunca sai do servidor).
+- **Para ligar na produção**: criar `RESEND_API_KEY` (e `RESEND_FROM`) na aba Environment do Backend no Dokploy e fazer o redeploy do Backend.
+- **Arquivos**: `server/api/{config.py, schemas.py, routers/settings_router.py, services/email_service.py}`, `server/api/tests/test_email_resend.py`, `server/dashboard/src/{api/types.ts, pages/Settings.tsx}`, `PROJECT_SPEC.md`.
+
+---
+
 ### [2026-12-16] — Super admin escolhe o que o administrador de cada conta pode fazer
 
 - **Pedido**: depois de criada a conta, o super admin seleciona quais operações o ADMIN da conta pode fazer; o super admin, ao entrar em qualquer conta, tem acesso a tudo.
