@@ -11,6 +11,8 @@ from email.utils import make_msgid
 from pathlib import Path
 from typing import List, Optional
 from uuid import UUID
+
+import requests
 from sqlalchemy.orm import Session
 
 from config import settings
@@ -461,10 +463,41 @@ def _send_offline_images_replies(
     return all_ok
 
 
+RESEND_URL = "https://api.resend.com/emails"
+
+
+def resend_ativo() -> bool:
+    """O envio pelo Resend está ligado (variável RESEND_API_KEY no ambiente do Backend)."""
+    return bool((settings.RESEND_API_KEY or "").strip())
+
+
 def _smtp_config(db: Session) -> Optional[dict]:
+    """Configuração de envio. Com RESEND_API_KEY, o provedor é o Resend (API HTTP) e o SMTP, se configurado, vira
+    reserva (`cfg["smtp"]`); sem ela, só SMTP. O remetente do Resend é RESEND_FROM ou, se vazio, o e-mail do SMTP
+    (o domínio precisa estar verificado no Resend). Retorna None (com aviso no log) se não houver como enviar."""
+    smtp_cfg = _smtp_config_puro(db)
+    if resend_ativo():
+        remetente = (settings.RESEND_FROM or "").strip() or (smtp_cfg or {}).get("email")
+        if remetente:
+            return {
+                "provider": "resend",
+                "api_key": settings.RESEND_API_KEY.strip(),
+                "email": remetente,
+                "server": "api.resend.com",
+                "port": 443,
+                "password": None,
+                "smtp": smtp_cfg,
+            }
+        logger.warning("[Resend] RESEND_API_KEY definida, mas sem remetente (RESEND_FROM ou e-mail do SMTP); usando SMTP.")
+    if smtp_cfg is None:
+        logger.warning("Envio de e-mail não configurado (nem Resend nem SMTP) — e-mail ignorado.")
+    return smtp_cfg
+
+
+def _smtp_config_puro(db: Session) -> Optional[dict]:
     """Lê a configuração SMTP (tabela settings com fallback para variáveis de ambiente).
 
-    Retorna None (com aviso no log) se servidor ou e-mail remetente não estiverem configurados.
+    Retorna None se servidor ou e-mail remetente não estiverem configurados.
     """
     smtp_server_setting = db.query(Setting).filter_by(key="smtp_server").first()
     smtp_email_setting = db.query(Setting).filter_by(key="smtp_email").first()
@@ -481,7 +514,7 @@ def _smtp_config(db: Session) -> Optional[dict]:
     smtp_password = obter_senha_smtp(db)  # decifrada (aceita legado em texto puro; cai na variável SMTP_PASSWORD)
 
     if not smtp_server or not smtp_email:
-        logger.warning(f"SMTP not configured (server='{smtp_server}', email='{smtp_email}') — skipping email.")
+        logger.info(f"SMTP não configurado (server='{smtp_server}', email='{smtp_email}').")
         return None
 
     return {"server": smtp_server, "port": smtp_port, "email": smtp_email, "password": smtp_password}
@@ -511,7 +544,79 @@ def _overall_status(nvr_results: List[dict]) -> str:
     return "✅ SUCESSO"
 
 
+def _payload_resend(msg: EmailMessage, clean_recipients: List[str]) -> dict:
+    """Converte o EmailMessage montado para o SMTP no JSON da API do Resend (texto, HTML, anexos e os cabeçalhos
+    de encadeamento, para as respostas com as imagens restantes continuarem na mesma conversa)."""
+    payload: dict = {
+        "from": str(msg["From"]),
+        "to": clean_recipients,
+        "subject": str(msg["Subject"] or ""),
+    }
+    anexos = []
+    for parte in msg.walk():
+        if parte.is_multipart():
+            continue
+        nome = parte.get_filename()
+        if nome or parte.get_content_disposition() == "attachment":
+            dados = parte.get_payload(decode=True) or b""
+            anexos.append({"filename": nome or "anexo", "content": base64.b64encode(dados).decode("ascii")})
+        elif parte.get_content_type() == "text/plain" and "text" not in payload:
+            payload["text"] = parte.get_content()
+        elif parte.get_content_type() == "text/html" and "html" not in payload:
+            payload["html"] = parte.get_content()
+    if anexos:
+        payload["attachments"] = anexos
+    cabecalhos = {k: str(msg[k]) for k in ("Message-ID", "In-Reply-To", "References") if msg[k]}
+    if cabecalhos:
+        payload["headers"] = cabecalhos
+    return payload
+
+
+def _resend_send(msg: EmailMessage, cfg: dict, clean_recipients: List[str]) -> bool:
+    """Envio pela API do Resend com retentativas (erro de rede, 429 e 5xx). Erro 4xx de dados não repete.
+    A Idempotency-Key (Message-ID) evita e-mail duplicado se uma tentativa chegou ao Resend e a resposta se perdeu."""
+    payload = _payload_resend(msg, clean_recipients)
+    headers = {"Authorization": f"Bearer {cfg['api_key']}", "Content-Type": "application/json"}
+    if msg["Message-ID"]:
+        headers["Idempotency-Key"] = str(msg["Message-ID"]).strip("<>")[:256]
+    max_retries = 3
+    last_error = None
+    for attempt in range(1, max_retries + 1):
+        try:
+            logger.info(f"[Resend] Tentativa {attempt}/{max_retries} para {clean_recipients}...")
+            resp = requests.post(RESEND_URL, json=payload, headers=headers, timeout=30)
+            if resp.status_code < 300:
+                logger.info(f"[Resend] E-mail enviado para {clean_recipients} (id {resp.json().get('id')}).")
+                return True
+            last_error = f"HTTP {resp.status_code}: {resp.text[:300]}"
+            if resp.status_code != 429 and resp.status_code < 500:
+                break
+        except Exception as exc:  # rede/timeout
+            last_error = exc
+        logger.warning(f"[Resend] Tentativa {attempt}/{max_retries} falhou: {last_error}")
+        if attempt < max_retries:
+            time.sleep(2 * attempt)
+    logger.error(f"[Resend] Falha no envio para {clean_recipients}: {last_error}")
+    return False
+
+
 def _smtp_send(msg: EmailMessage, cfg: dict, clean_recipients: List[str]) -> bool:
+    """Envia o e-mail pelo provedor configurado: Resend (com o SMTP de reserva, se houver) ou SMTP.
+    Retorna True em caso de sucesso."""
+    if cfg.get("provider") == "resend":
+        if _resend_send(msg, cfg, clean_recipients):
+            return True
+        reserva = cfg.get("smtp")
+        if not reserva:
+            return False
+        logger.warning("[Resend] Falhou; tentando pelo SMTP de reserva.")
+        del msg["From"]
+        msg["From"] = reserva["email"]
+        cfg = reserva
+    return _smtp_send_puro(msg, cfg, clean_recipients)
+
+
+def _smtp_send_puro(msg: EmailMessage, cfg: dict, clean_recipients: List[str]) -> bool:
     """Envio SMTP com retentativas e suporte a SSL/STARTTLS. Retorna True em caso de sucesso."""
     smtp_server, smtp_port = cfg["server"], cfg["port"]
     max_retries = 3

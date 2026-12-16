@@ -27,14 +27,18 @@ export default function Settings() {
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [resend, setResend] = useState<{ ativo: boolean; remetente: string | null }>({ ativo: false, remetente: null });
   const { toast } = useToast();
 
   const carregar = () => {
     setLoading(true);
     setLoadFailed(false);
     fetchSettings()
-      .then((data: Record<string, string | null>) => {
-        const lido = { ...VAZIO, ...Object.fromEntries(Object.entries(data).filter(([, v]) => v !== null)) } as Form;
+      .then((data: Record<string, string | boolean | null>) => {
+        // resend_* só informam (vêm das variáveis do servidor) e ficam fora do formulário
+        const { resend_ativo, resend_remetente, ...campos } = data;
+        setResend({ ativo: resend_ativo === true, remetente: typeof resend_remetente === "string" ? resend_remetente : null });
+        const lido = { ...VAZIO, ...Object.fromEntries(Object.entries(campos).filter(([, v]) => v !== null)) } as Form;
         setForm(lido);
         setSalvo(lido);
       })
@@ -104,6 +108,12 @@ export default function Settings() {
           <p className="text-sm text-muted" style={{ marginTop: -4, marginBottom: 14 }}>
             Conta usada para mandar os relatórios de backup e os alertas aos clientes.
           </p>
+          {resend.ativo && (
+            <p className="text-sm" role="status" style={{ marginTop: -6, marginBottom: 14 }}>
+              Os e-mails estão saindo pelo <b>Resend</b>{resend.remetente ? <> (remetente {resend.remetente})</> : null}.
+              O SMTP abaixo fica como reserva, usado só se o Resend falhar.
+            </p>
+          )}
           <div className="flex gap-3" style={{ flexWrap: "wrap" }}>
             <div className="form-group" style={{ flex: "2 1 220px" }}>
               <label className="form-label" htmlFor="cfg-smtp-servidor">Servidor de envio (SMTP)</label>
