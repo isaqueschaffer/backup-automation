@@ -442,6 +442,8 @@ class PingResponse(BaseModel):
     conexao_task: Optional[dict] = None
     # Armar/desarmar central do DEFENSE (agente >= 1.1.50; os antigos não recebem)
     alarme_task: Optional[dict] = None
+    # Autorizar/configurar ONU numa OLT FiberHome (agente >= 1.2.2, recurso "provisionar_onu"; os antigos não recebem)
+    onu_task: Optional[dict] = None
     # Ler câmeras e gravações sem backup (agente >= 1.1.78; os antigos não recebem)
     cameras_task: Optional[dict] = None
     # Só online/offline das câmeras, na hora, para as consultas das IAs (agente >= 1.1.79): todos de uma vez
@@ -628,6 +630,44 @@ class ComandoAlarmeResultado(BaseModel):
     """Resultado do comando: enviado pelo agente e devolvido ao painel."""
     sucesso: bool
     mensagem: Optional[str] = Field(default=None, max_length=500)
+
+
+MODOS_ONU = ("SO_AUTORIZAR", "PPPOE", "DHCP", "BRIDGE")
+PORTAS_WAN_ONU = ("fe1", "fe2", "fe3", "fe4", "ssid1", "ssid2", "ssid3", "ssid4")
+
+
+class ProvisionarOnuRequest(BaseModel):
+    """Autorizar e configurar uma ONU numa OLT FiberHome (services/provisionamento_onu.py valida e monta os comandos)."""
+    olt_ip: Optional[str] = Field(default=None, max_length=64, description=(
+        "IP da OLT, como aparece em consultar_onus. Obrigatório só quando o equipamento tem mais de uma OLT."))
+    slot: int = Field(ge=1, le=20, description="Slot da placa PON.")
+    pon: int = Field(ge=1, le=16, description="Porta PON da placa.")
+    onu: Optional[int] = Field(default=None, ge=1, le=128, description=(
+        "Número da ONU na PON. Vazio = o menor número livre na última leitura da OLT."))
+    serial: str = Field(min_length=12, max_length=17, description=(
+        "Serial GPON da ONU (ex.: FHTT1234ABCD) ou MAC de 12 dígitos (EPON)."))
+    tipo_onu: str = Field(min_length=1, max_length=32, description=(
+        "Modelo da ONU como a OLT reconhece (ex.: HG6145F, AN5506-04-FA, 5006-04)."))
+    modo: Literal["SO_AUTORIZAR", "PPPOE", "DHCP", "BRIDGE"] = Field(description=(
+        "SO_AUTORIZAR = só a autorização (whitelist); PPPOE/DHCP = WAN roteada na ONU; BRIDGE = VLAN numa porta LAN."))
+    vlan: Optional[int] = Field(default=None, ge=1, le=4085, description="VLAN de serviço (obrigatória fora de SO_AUTORIZAR).")
+    cos: int = Field(default=0, ge=0, le=7, description="Prioridade 802.1p (0 a 7).")
+    pppoe_usuario: Optional[str] = Field(default=None, max_length=64, description="Usuário PPPoE (só no modo PPPOE).")
+    pppoe_senha: Optional[str] = Field(default=None, max_length=64, description="Senha PPPoE (só no modo PPPOE).")
+    portas_wan: Optional[List[Literal["fe1", "fe2", "fe3", "fe4", "ssid1", "ssid2", "ssid3", "ssid4"]]] = Field(
+        default=None, max_length=8, description="Portas ligadas à WAN (PPPOE/DHCP). Vazio = fe1 a fe4 e ssid1.")
+    porta_lan: int = Field(default=1, ge=1, le=4, description="Porta LAN da ONU que recebe a VLAN (só no modo BRIDGE).")
+    salvar: bool = Field(default=True, description="Salvar a configuração na flash da OLT no fim.")
+
+
+class ProvisionarOnuResultado(BaseModel):
+    """Resultado do provisionamento: enviado pelo agente (sem os campos do servidor) e devolvido ao painel/IA."""
+    sucesso: bool
+    mensagem: Optional[str] = Field(default=None, max_length=500)
+    familia: Optional[str] = Field(default=None, max_length=20)  # CLI detectado: classico (AN5516) ou config (AN6000)
+    saida: List[dict] = Field(default_factory=list, max_length=40)  # [{"comando", "resposta", "ok"}], senha mascarada
+    indice: Optional[str] = None  # slot/pon/onu
+    modo: Optional[str] = None
 
 
 # ─────────────────────────────────────────────

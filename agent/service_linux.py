@@ -49,8 +49,9 @@ ULTIMO_PING_OK = [0.0]
 PING_INTERVALO_S = 15
 # Backup que passa disso (equipamento que não responde) prende o loop: o processo sai e o launcher o religa
 LIMITE_BACKUP_S = 6 * 3600
-# O servidor só entrega o alarme_task (leva a senha do DEFENSE) a quem declara saber executá-lo
-RECURSOS_EXTRA = ("comando_alarme",)
+# O servidor só entrega o alarme_task (leva a senha do DEFENSE) e o onu_task (senha Telnet da OLT e do PPPoE, >= 1.2.2)
+# a quem declara saber executá-los
+RECURSOS_EXTRA = ("comando_alarme", "provisionar_onu")
 # Releitura da config para a agenda por equipamento (1.1.75): mudar a agenda no painel não exige reiniciar o agente
 INTERVALO_AGENDA_S = 300
 
@@ -112,6 +113,17 @@ def run_alarm_command(conf, task):
         (LOG.info if sucesso else LOG.error)("Comando de alarme %s concluido: sucesso=%s", task.get("acao"), sucesso)
     except Exception:
         LOG.exception("Falha no comando de alarme")
+
+def run_onu_provisioning(conf, task):
+    """Autorizar/configurar ONU numa OLT FiberHome pedido pelo painel ou pela IA (mesma rotina do agente Windows)."""
+    try:
+        from src.olt.provisionar_onu import atender_provisionamento_onu
+        LOG.info("Provisionamento de ONU pedido: %s modo %s na OLT %s (%s)", task.get("indice"), task.get("modo"),
+                 task.get("olt_ip"), task.get("equipamento"))
+        sucesso = atender_provisionamento_onu(task, conf)
+        (LOG.info if sucesso else LOG.error)("Provisionamento da ONU %s concluido: sucesso=%s", task.get("indice"), sucesso)
+    except Exception:
+        LOG.exception("Falha no provisionamento de ONU")
 
 def _equipamentos(conf):
     return equipamentos_do_config(fetch_server_config(conf))
@@ -242,6 +254,8 @@ def heartbeat(conf, pending, pedidos=None):
                 updater_linux.confirmar()
                 if isinstance(response.get("alarme_task"), dict):
                     threading.Thread(target=run_alarm_command, args=(conf, response["alarme_task"]), daemon=True).start()
+                if isinstance(response.get("onu_task"), dict):
+                    threading.Thread(target=run_onu_provisioning, args=(conf, response["onu_task"]), daemon=True).start()
                 if response.get("restart"):
                     if estado.backup_em_andamento:
                         # O servidor só manda reiniciar com backup em andamento quando ele passou do razoável
