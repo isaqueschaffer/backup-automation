@@ -209,6 +209,10 @@ def resumir_onus(onus: list) -> tuple:
 TIMEOUT_LOGIN_S = 20           # cada passo do login (a OLT ocupada demora a mostrar o pedido)
 ESPERA_NOVA_TENTATIVA_S = 5    # login que falhou por demora/falta de vaga: tenta mais uma vez depois disso
 _RE_PEDE_LOGIN = re.compile(r"Login:\s*$")
+_RE_PEDE_SENHA = re.compile(r"Password:\s*$")
+INTERVALO_DIGITACAO_S = 0.05   # entre as letras da senha enable "digitada" (ver SessaoOlt._enviar_enable)
+# OLTs em que a senha enable so foi aceita digitada letra a letra (lembrado ate o agente reiniciar)
+_enable_digitado: set = set()
 _RECUSA = ("incorrect", "failed", "invalid", "wrong", "denied")
 _SEM_VAGA = ("exceed", "too many", "maximum", "limit", "busy", "no more")  # so lidos se o prompt nao veio
 
@@ -262,6 +266,7 @@ def _limpar_telnet(dados: bytes) -> str:
 
 class SessaoOlt:
     def __init__(self, ip, porta=PORTA_PADRAO):
+        self.ip = ip
         self.sock = socket.create_connection((ip, porta), timeout=TIMEOUT_CONEXAO_S)
         self.sock.settimeout(1.0)
         self.versao = {}
@@ -291,6 +296,20 @@ class SessaoOlt:
 
     def enviar(self, texto):
         self.sock.sendall((texto + "\r\n").encode("latin-1", "replace"))
+
+    def _enviar_enable(self, enable, digitado) -> str:
+        """Manda a senha enable e devolve a resposta (ate o prompt ou um novo pedido de senha).
+        `digitado`: letra a letra e so um CR no fim, como uma pessoa no terminal. A OLT FiberHome com o prompt
+        `fiberhome#` (Hot Beach You, firmware novo) recusava a senha enable mandada inteira com CR LF, mas aceitava
+        a mesma senha digitada (17/12/2026, agente 1.2.1)."""
+        if digitado:
+            for letra in enable:
+                self.sock.sendall(letra.encode("latin-1", "replace"))
+                time.sleep(INTERVALO_DIGITACAO_S)
+            self.sock.sendall(b"\r")
+        else:
+            self.enviar(enable)
+        return self._ler_ate(lambda b: bool(_RE_PROMPT.search(b)) or bool(_RE_PEDE_SENHA.search(b)), TIMEOUT_LOGIN_S)
 
     def esperar(self, *trechos, limite_s=8) -> str:
         return self._ler_ate(lambda b: any(t in b for t in trechos), limite_s)
@@ -364,8 +383,16 @@ class SessaoOlt:
         if "User>" in resposta:
             self.enviar("enable")
             self._passo_login("Password:", TIMEOUT_LOGIN_S, "senha enable")
-            self.enviar(enable)
-            resposta = self._ler_ate(lambda b: bool(_RE_PROMPT.search(b)), TIMEOUT_LOGIN_S)
+            ip = getattr(self, "ip", None)
+            digitado = ip in _enable_digitado
+            resposta = self._enviar_enable(enable, digitado)
+            if not _RE_PROMPT.search(resposta) and not digitado and _RE_PEDE_SENHA.search(resposta):
+                # A OLT pediu a senha de novo na mesma sessao (limite de 5 erros por sessao; aqui sao no maximo 2):
+                # tenta mais uma vez digitando, e lembra que esta OLT precisa assim.
+                logging.info(f"[OLT] {ip}: senha enable recusada; tentando de novo letra a letra")
+                resposta = self._enviar_enable(enable, True)
+                if _RE_PROMPT.search(resposta):
+                    _enable_digitado.add(ip)
             if not _RE_PROMPT.search(resposta):
                 # Mostra o que a OLT disse: sem isso, "senha errada" e "prompt que nao reconhecemos" ficam iguais
                 raise PermissionError(f"senha enable recusada pela OLT: {_trecho(resposta)}")
