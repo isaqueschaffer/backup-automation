@@ -289,7 +289,10 @@ def test_registro_semanal_do_backup_ok_solucionado_e_so_uma_vez_por_semana(db):
         assert auto.processar(db, AGORA + timedelta(days=7, hours=2)) == 1  # semana seguinte
     args, kwargs = criar.call_args_list[0]
     assert args[1] == "Navarro POP" and kwargs["urgencia"] == kwargs["impacto"] == kwargs["prioridade"] == 3
-    assert "Máquina Servidor: OK" in args[2] and "NVR Portaria: OK" in args[2] and "Nenhuma câmera offline" in args[2]
+    texto = args[2]
+    assert "\x01Máquina: Servidor\x02" in texto and "✅ NVR Portaria: OK" in texto  # como no e-mail, negrito marcado
+    assert "Backup de Equipamentos" in texto and "Data e hora: 16/12/2026" in texto
+    assert not any(set(l.strip()) <= set("─═-_=") and len(l.strip()) >= 3 for l in texto.splitlines())  # sem traços
     assert kwargs["categoria_id"] == 21 and kwargs["tipo"] == "REQUISICAO"
     assert atribuir.call_args.args == (950, "Group", 12)
     assert solucionar.call_count == 2
@@ -359,3 +362,27 @@ def test_sem_categoria_manutencao_abre_sem_categoria(monkeypatch):
     auto._categoria.update(id=None, em=0.0)
     assert auto.id_da_categoria() == 5  # sem acento e em maiúsculas também vale
     auto._categoria.update(id=None, em=0.0)
+
+
+def test_texto_sem_tracos_e_negrito_no_html():
+    assert auto.sem_tracos("A\n" + "─" * 40 + "\n\n\n" + "═" * 58 + "\n___\n----\nB") == "A\n\nB"
+    assert glpi._html("\x01Máquina: X\x02 <b>") == "<p><strong>Máquina: X</strong> &lt;b&gt;</p>"
+
+
+def test_chamado_da_camera_traz_a_secao_de_cameras_do_email(db):
+    conta, _, _, nvr = _cenario(db, tipos={"CAMERA": "SEMPRE"})
+    nvr.last_recording_status = [
+        {"canal": 1, "nome": "P1", "status_comunicacao": "OFFLINE", "status_gravacao": "SEM_GRAVACAO",
+         "offline_desde": (AGORA - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%S")},
+        {"canal": 2, "nome": "P2", "status_comunicacao": "ONLINE", "status_gravacao": "COM_GRAVACAO"}]
+    db.commit()
+    _alerta(db, conta, nvr)
+    with patch.object(glpi, "chamados_para_historico", return_value=[]), \
+         patch.object(glpi, "listar_chamados", return_value=[]), \
+         patch.object(glpi, "criar_chamado", return_value={"id": 991, "link": "x"}) as criar, \
+         patch.object(glpi, "atribuir"):
+        auto.processar(db, AGORA)
+    texto = criar.call_args.args[2]
+    assert "Verificação de Câmeras dos CFTVs" in texto and "Total de câmeras: 2" in texto
+    assert "Câmeras offline: 1" in texto and "❌ P1: (OFFLINE)" in texto
+    assert "─" not in texto and "═" not in texto

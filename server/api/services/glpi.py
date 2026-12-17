@@ -223,7 +223,8 @@ def listar_categorias() -> list:
 
 def _html(texto: str) -> str:
     """Texto simples para o HTML do conteúdo do chamado (escapado; uma linha vira um parágrafo)."""
-    linhas = [html.escape(l) for l in (texto or "").splitlines()]
+    # \x01...\x02 = negrito (as marcas do texto do e-mail, services/email_service._b)
+    linhas = [html.escape(l).replace("\x01", "<strong>").replace("\x02", "</strong>") for l in (texto or "").splitlines()]
     return "".join(f"<p>{l}</p>" if l.strip() else "<p>&nbsp;</p>" for l in linhas) or "<p></p>"
 
 

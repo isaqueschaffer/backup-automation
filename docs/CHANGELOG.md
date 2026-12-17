@@ -9,6 +9,14 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-17] — Chamados automáticos do GLPI no formato do e-mail do backup
+
+- **Pedido:** o texto dos chamados automáticos igual ao e-mail do backup (câmeras e backup dos equipamentos), sem as linhas de traço.
+- **Câmera offline:** cabeçalho "<Cliente> - Câmera offline", data e hora, o alerta, máquina, equipamento e câmera, e a seção "Verificação de Câmeras dos CFTVs" do e-mail para aquele equipamento (totais e câmeras com problema, pelo último status do agente).
+- **Registro semanal do backup:** cabeçalho e "Serviço executado" do e-mail da rodada e, por máquina, as seções de câmeras e de "Backup de Equipamentos" com o resultado por equipamento; no fim, as câmeras offline no momento (as das imagens).
+- **Sem traços:** as linhas só de `─`, `═`, `-`, `_` ou `=` saem (`glpi_automatico.sem_tracos`); os títulos do e-mail viram negrito no GLPI (`glpi._html` troca as marcas de `email_service._b` por `<strong>`).
+- **Arquivos:** `services/glpi_automatico.py`, `services/glpi.py`, `tests/test_glpi_automatico.py`.
+
 ### [2026-12-17] — Merge da `producao` no `isaque` (publicações da Helena e do Wellington)
 
 - **Entrou:** 27 commits da `producao` (PRs #11 a #20): agente 1.2.1 (UNM2000), relatório mensal e PDFs, senha provisória com troca obrigatória, operações bloqueáveis por conta, e-mail pelo Resend, e-mail diário das notificações, deploy só do que mudou.

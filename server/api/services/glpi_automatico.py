@@ -230,25 +230,47 @@ def _chamado_aberto_do_mesmo_problema(db: Session, notif: Notificacao, tipo: str
     return None
 
 
+# Linhas só de traço (as barras ─/═ do e-mail, ---, ___): fora do chamado, a pedido (17/12/2026)
+_SO_TRACO = re.compile(r"^\s*[─═\-_=]{3,}\s*$")
+
+
+def sem_tracos(texto: str) -> str:
+    """Tira as linhas de separação e junta as linhas em branco repetidas."""
+    saida: List[str] = []
+    for linha in texto.split("\n"):
+        if _SO_TRACO.match(linha):
+            continue
+        if not linha.strip() and saida and not saida[-1].strip():
+            continue
+        saida.append(linha)
+    return "\n".join(saida).strip()
+
+
+def _cabecalho(titulo: str, quando: datetime) -> str:
+    from services.email_service import _b
+    return f"{_b(titulo)}\n\nData e hora: {(quando + timedelta(hours=HORAS_BRASILIA)).strftime('%d/%m/%Y – %H:%M')}\n"
+
+
 def _descricao(notif: Notificacao, cliente: Customer, maquina: Machine, nvr: NVR, tipo: str, modo: str,
                analise_tipo: dict) -> str:
-    linhas = [
-        notif.mensagem or notif.titulo,
-        "",
-        f"Cliente: {cliente.name}",
-        f"Máquina: {maquina.name}",
-        f"Equipamento: {nvr.name}",
-        f"Câmera: {_nome_camera(notif)}",
-        f"Alerta desde: {_hora_brasilia(notif.criado_em)} (horário de Brasília)",
-        "",
-    ]
+    """Texto no formato do e-mail do backup: cabeçalho, máquina e a seção "Verificação de Câmeras" do equipamento
+    (último status das câmeras mandado pelo agente), sem as linhas de traço. Negrito com as marcas do e-mail."""
+    from services.email_service import _b, _build_camera_section
+
+    texto = _cabecalho(f"{cliente.name} - Câmera offline", notif.criado_em)
+    texto += (f"Alerta: {notif.mensagem or notif.titulo}\n"
+              f"\n{_b(f'Máquina: {maquina.name}')}\n"
+              f"Equipamento: {nvr.name}\nCâmera: {_nome_camera(notif)}\n")
+    cameras = nvr.last_recording_status if isinstance(nvr.last_recording_status, list) else []
+    if cameras:
+        texto += _build_camera_section([{"nome": nvr.name, "tipo": nvr.tipo, "status": "OK", "cameras": cameras}], 1)
     if modo == "HISTORICO":
-        linhas.append(f"Aberto automaticamente pelo painel Trilan Integrations: este cliente teve "
-                      f"{analise_tipo.get('quantidade', 0)} chamados de {ROTULOS[tipo].lower()} nos últimos "
-                      f"{JANELA_DIAS} dias.")
+        texto += (f"\nAberto automaticamente pelo painel Trilan Integrations: este cliente teve "
+                  f"{analise_tipo.get('quantidade', 0)} chamados de {ROTULOS[tipo].lower()} nos últimos "
+                  f"{JANELA_DIAS} dias.\n")
     else:
-        linhas.append("Aberto automaticamente pelo painel Trilan Integrations.")
-    return "\n".join(linhas)
+        texto += "\nAberto automaticamente pelo painel Trilan Integrations.\n"
+    return sem_tracos(texto)
 
 
 def _abrir_ou_acompanhar(db: Session, notif: Notificacao, nvr: NVR, maquina: Machine, cliente: Customer,
@@ -376,28 +398,37 @@ def cameras_offline_do_cliente(db: Session, cliente: Customer, agora: datetime) 
 
 
 def _texto_backup(db: Session, cliente: Customer, rodada: CustomerBackupRun, offline: List[dict]) -> str:
+    """Texto no formato do e-mail da rodada (cabeçalho, serviço executado e, por máquina, as seções de câmeras e de
+    backup dos equipamentos), sem as linhas de traço, mais as câmeras offline de agora (das imagens abaixo)."""
     from services.backup_runs import run_entries
+    from services.email_service import (
+        _b, _build_backup_section, _build_camera_section, _overall_status, _texto_servico, _tem_cameras,
+        _tipo, _tipos_cadastrados, _titulo_relatorio,
+    )
 
-    linhas = [f"Backup das configurações de {cliente.name} concluído com sucesso em todas as máquinas "
-              f"({_hora_brasilia(rodada.closed_at)}, horário de Brasília).", ""]
-    for e in run_entries(db, rodada):
-        b = e["backup"]
-        quando = _hora_brasilia(b.finished_at or b.created_at) if b and (b.finished_at or b.created_at) else "—"
-        tamanho = f", {b.zip_size / 1024 / 1024:.1f} MB" if b and b.zip_size else ""
-        linhas.append(f"Máquina {e['name']}: {b.status if b else 'sem relatório'} ({quando}{tamanho})")
-        for r in (b.nvr_results or []) if b else []:
-            if isinstance(r, dict):
-                linhas.append(f"  - {r.get('nome') or '?'}: {r.get('status') or '?'}")
-    linhas.append("")
+    entradas = [e for e in run_entries(db, rodada) if e["backup"] is not None]
+    tipos = {_tipo(r) for e in entradas for r in (e["backup"].nvr_results or []) if isinstance(r, dict)}
+    tipos |= _tipos_cadastrados(db, [e["machine_id"] for e in entradas])
+    texto = _cabecalho(f"{cliente.name} - {_titulo_relatorio(tipos)}", rodada.closed_at)
+    texto += f"Serviço executado:\n{_texto_servico(tipos)}\n"
+    for e in entradas:
+        resultados = [r for r in (e["backup"].nvr_results or []) if isinstance(r, dict)]
+        texto += "\n" + _b(f"Máquina: {e['name']}") + "\n"
+        numero = 1
+        if any(_tem_cameras(r) for r in resultados):
+            texto += _build_camera_section(resultados, numero)
+            numero += 1
+        texto += _build_backup_section(resultados, _overall_status(resultados), numero)
     if offline:
-        linhas.append(f"Câmeras offline agora ({len(offline)}):")
-        linhas += [f"- {c['maquina']} > {c['equipamento']} > {c['camera']} (offline {c['offline_ha']})" for c in offline]
+        texto += f"\n{_b(f'Câmeras offline agora ({len(offline)}):')}\n"
+        texto += "".join(f"❌ {c['maquina']} > {c['equipamento']} > {c['camera']} (offline {c['offline_ha']})\n"
+                         for c in offline)
         if len(offline) > MAX_IMAGENS_BACKUP:
-            linhas.append(f"(imagens de referência das {MAX_IMAGENS_BACKUP} primeiras abaixo)")
-    else:
-        linhas.append("Nenhuma câmera offline.")
-    linhas += ["", "Registro semanal aberto automaticamente pelo painel Trilan Integrations."]
-    return "\n".join(linhas)
+            texto += f"Imagens de referência das {MAX_IMAGENS_BACKUP} primeiras abaixo.\n"
+        else:
+            texto += "Imagens de referência abaixo.\n"
+    texto += "\nRegistro semanal aberto automaticamente pelo painel Trilan Integrations.\n"
+    return sem_tracos(texto)
 
 
 def _registro_backup_do_cliente(db: Session, cliente: Customer, rodada: CustomerBackupRun, agora: datetime) -> None:
