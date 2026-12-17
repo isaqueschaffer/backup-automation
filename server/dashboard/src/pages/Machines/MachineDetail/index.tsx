@@ -91,7 +91,7 @@ export default function MachineDetail() {
   const [showEqModal, setShowEqModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [showRecordingModal, setShowRecordingModal] = useState<string | null>(null); // id do equipamento
-  const [showNVRCamerasModal, setShowNVRCamerasModal] = useState<{ show: boolean, nvrId: string, nvrName: string, eqTipo: TipoEquipamento }>({ show: false, nvrId: "", nvrName: "", eqTipo: "NVR" });
+  const [showNVRCamerasModal, setShowNVRCamerasModal] = useState<{ show: boolean, nvrId: string, nvrName: string, eqTipo: TipoEquipamento, analiseAtiva?: boolean }>({ show: false, nvrId: "", nvrName: "", eqTipo: "NVR" });
   const [showTelemetryModal, setShowTelemetryModal] = useState<{ show: boolean, nvrId: string, nvrName: string, telemetry: NVRTelemetry | null | undefined }>({ show: false, nvrId: "", nvrName: "", telemetry: null });
   const [showOltModal, setShowOltModal] = useState<{ nvrId: string, nvrName: string } | null>(null);
   const [showAlarmesModal, setShowAlarmesModal] = useState<{ nvrId: string, nvrName: string } | null>(null);
@@ -565,7 +565,7 @@ export default function MachineDetail() {
                           podeTestar={podeTestar}
                           onDelete={() => handleDeleteEquipamento(eq.id, eq.name)}
                           onViewRecording={() => setShowRecordingModal(eq.id)}
-                          onViewCameras={() => setShowNVRCamerasModal({ show: true, nvrId: eq.id, nvrName: eq.name, eqTipo: eq.tipo })}
+                          onViewCameras={() => setShowNVRCamerasModal({ show: true, nvrId: eq.id, nvrName: eq.name, eqTipo: eq.tipo, analiseAtiva: !!eq.analise_imagem_ativa })}
                           onViewTelemetry={() => setShowTelemetryModal({ show: true, nvrId: eq.id, nvrName: eq.name, telemetry: eq.last_telemetry_status })}
                           onViewOlt={() => setShowOltModal({ nvrId: eq.id, nvrName: eq.name })}
                           onTestConexao={() => setTesteConexao({ eqId: eq.id, eqNome: eq.name, eqTipo: eq.tipo, origem: "card" })}
@@ -664,6 +664,7 @@ export default function MachineDetail() {
           nvrId={showNVRCamerasModal.nvrId}
           nvrName={showNVRCamerasModal.nvrName}
           eqTipo={showNVRCamerasModal.eqTipo}
+          analiseAtiva={showNVRCamerasModal.analiseAtiva}
           onDados={() => load(true)}
           onClose={() => setShowNVRCamerasModal({ show: false, nvrId: "", nvrName: "", eqTipo: "NVR" })}
         />

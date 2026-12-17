@@ -340,6 +340,29 @@ export interface NvrCamera {
   night_image_base64?: string | null;
   offline_segundos?: number | null;
   offline_aprox?: boolean;
+  // Verificação diária das imagens: as imagens saem em GET .../cameras/{canal}/imagem?tipo=verificacao
+  perfect_image_hora?: string | null;
+  tem_referencia_noite?: boolean;
+  referencia_noite_date?: string | null;
+  tem_imagem_dia?: boolean;
+  day_image_date?: string | null;
+  analise_imagem?: AnaliseImagemCamera | null;
+}
+
+export type StatusAnaliseImagem = "OK" | "ATENCAO" | "PROBLEMA" | "SEM_REFERENCIA";
+
+export interface AnaliseImagemPeriodo {
+  status: StatusAnaliseImagem;
+  motivos?: string[];
+  semelhanca?: number | null;
+  seguidos?: number;
+  data_imagem?: string | null;
+  analisado_em?: string | null;
+}
+
+export interface AnaliseImagemCamera {
+  dia?: AnaliseImagemPeriodo;
+  noite?: AnaliseImagemPeriodo;
 }
 
 export interface PlanilhaVms {
@@ -393,6 +416,8 @@ export interface NVR {
   backup_sob_demanda_herdado?: boolean;
   backup_guardado?: BackupGuardadoInfo | null;
   backup_guardado_envio?: { nome?: string; tamanho?: number; iniciado_em?: string } | null;
+  // Verificação diária das imagens das câmeras (sujeira, teia, mato, câmera virada)
+  analise_imagem_ativa?: boolean;
   active: boolean;
 }
 

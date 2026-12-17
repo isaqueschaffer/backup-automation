@@ -9,7 +9,7 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, UUID
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import deferred, relationship
 
 from database import Base
 
@@ -328,6 +328,9 @@ class NVR(Base):
     backup_guardado = Column(JSON, nullable=True)
     # Envio em partes em andamento: {id, nome, tamanho, sha256, iniciado_em}; a parte já recebida fica no disco
     backup_guardado_envio = Column(JSON, nullable=True)
+    # Verificação diária das imagens das câmeras (services/analise_imagem.py): o agente captura todo dia a imagem do
+    # dia e a da noite das câmeras com referência e o servidor compara. Desligado até o usuário ligar na Galeria.
+    analise_imagem_ativa = Column(Boolean, default=False, nullable=False)
     active = Column(Boolean, default=True, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -354,6 +357,16 @@ class NVRCamera(Base):
     perfect_image_base64 = Column(Text, nullable=True)
     night_image_base64 = Column(Text, nullable=True)
     night_image_date = Column(DateTime, nullable=True)
+    # Horário (HH:MM, relógio do gravador/Brasília) em que a referência de dia foi tirada: a imagem do dia é capturada
+    # da gravação nesse mesmo horário, para a luz ser parecida. NULL = desconhecido (usa 12:00).
+    perfect_image_hora = Column(String(5), nullable=True)
+    # Referência noturna (uma imagem da noite escolhida na Galeria) e a imagem do dia capturada pelo agente
+    referencia_noite_base64 = deferred(Column(Text, nullable=True))  # carregadas só quando lidas (pesadas)
+    referencia_noite_date = Column(DateTime, nullable=True)
+    day_image_base64 = deferred(Column(Text, nullable=True))
+    day_image_date = Column(DateTime, nullable=True)
+    # Resultado da comparação por período: {"dia": {...}, "noite": {...}} (services/analise_imagem.py)
+    analise_imagem = Column(JSON, nullable=True)
     # Notificação de câmera offline (CAMERA_OFFLINE): opt-in por câmera, desativado até o usuário marcar
     notificar_offline = Column(Boolean, nullable=False, default=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

@@ -90,8 +90,15 @@ class NVRResponse(NVRBase):
     backup_guardado: Optional[BackupGuardadoInfo] = None
     # Envio em partes em andamento: {nome, tamanho, recebido}
     backup_guardado_envio: Optional[Dict[str, Any]] = None
+    # Verificação diária das imagens das câmeras ligada neste equipamento
+    analise_imagem_ativa: bool = False
 
     model_config = {"from_attributes": True}
+
+    @field_validator("analise_imagem_ativa", mode="before")
+    @classmethod
+    def _analise_nula(cls, v):
+        return bool(v)
 
     @field_validator("backup_sob_demanda", mode="before")
     @classmethod
@@ -158,6 +165,13 @@ class NVRCameraResponse(BaseModel):
     captura_horario: Optional[datetime] = None
     offline_segundos: Optional[int] = None
     offline_aprox: bool = False
+    # Verificação diária das imagens (as imagens em si saem em GET .../cameras/{canal}/imagem)
+    perfect_image_hora: Optional[str] = None
+    tem_referencia_noite: bool = False
+    referencia_noite_date: Optional[datetime] = None
+    tem_imagem_dia: bool = False
+    day_image_date: Optional[datetime] = None
+    analise_imagem: Optional[Dict[str, Any]] = None
 
     model_config = {"from_attributes": True}
 
@@ -219,6 +233,10 @@ class NVRCameraSetPerfect(BaseModel):
     canal: int
     nome: str
     image_base64: str
+    # Como a imagem foi obtida: "ao_vivo" (horário = agora), "gravacao" (horário em `horario`, relógio do gravador)
+    # ou "arquivo" (horário desconhecido). Define o horário em que a imagem do dia é capturada para comparar.
+    origem: Optional[Literal["ao_vivo", "gravacao", "arquivo"]] = None
+    horario: Optional[str] = None
 
     @field_validator("image_base64")
     @classmethod
@@ -245,6 +263,18 @@ class NVRCameraNightImage(BaseModel):
     ip: Optional[str] = None
     modelo: Optional[str] = None
     canal_rtsp: Optional[int] = None
+    # Agente >= 1.2.3: "dia" = imagem do dia da verificação diária (a data vem em night_image_date)
+    periodo: Literal["noite", "dia"] = "noite"
+
+
+class NVRCameraReferenciaNoite(BaseModel):
+    """Usa a imagem da noite atual do canal como referência noturna (ou remove a referência)."""
+    canal: int
+    remover: bool = False
+
+
+class AnaliseImagemConfig(BaseModel):
+    ativa: bool
 
 
 # ─────────────────────────────────────────────
@@ -419,6 +449,9 @@ class AgentEquipamento(BaseModel):
     # Agente >= 1.1.96: backup completo só quando pedido, e quando o servidor recebeu o último (UTC; null = nenhum)
     backup_sob_demanda: bool = False
     backup_guardado_em: Optional[datetime] = None
+    # Agente >= 1.2.3: câmeras da verificação diária das imagens ({canal, nome, noite, noite_data, dia_hora,
+    # dia_data}); None = verificação desligada no equipamento
+    analise_imagem: Optional[List[Dict[str, Any]]] = None
 
 
 class AgentConfigResponse(BaseModel):

@@ -240,6 +240,20 @@ def noite_loop(conf):
             LOG.exception("Night image cycle failed")
         STOP.wait(INTERVALO_CICLO_S)
 
+def verificacao_loop(conf):
+    """Verificação diária das imagens (igual ao agente Windows): uma câmera por vez, com a trava do RTSP."""
+    from src.application.verificacao_imagens import INTERVALO_CICLO_S, executar_ciclo
+    if STOP.wait(180):
+        return
+    while not STOP.is_set():
+        try:
+            if not BACKUP_LOCK.locked():
+                executar_ciclo(_equipamentos(conf), conf, trava=RTSP_LOCK,
+                               parar=lambda: STOP.is_set() or BACKUP_LOCK.locked())
+        except Exception:
+            LOG.exception("Image check cycle failed")
+        STOP.wait(INTERVALO_CICLO_S)
+
 def heartbeat(conf, pending, pedidos=None):
     """Ping ao servidor e despacho dos pedidos que vêm nele (alarme, reinício, backup, RTSP, teste de conexão,
     câmeras). Pedidos de backup vão para `pedidos` e acordam o loop principal por `pending`."""
@@ -316,6 +330,8 @@ def main():
     # (decodifica um frame de cada câmera a cada 10 min) liga só com TRILAN_NOITE_AUTOMATICA=true.
     if enabled("TRILAN_NOITE_AUTOMATICA"):
         threading.Thread(target=noite_loop, args=(conf,), daemon=True).start()
+    # Verificação diária das imagens: só age nos equipamentos em que o painel a ligou (poucos quadros por dia)
+    threading.Thread(target=verificacao_loop, args=(conf,), daemon=True).start()
     threading.Thread(target=vigia_backup_loop, args=(conf,), daemon=True).start()
     iniciar_coletas(conf)
     started_at = time.monotonic()

@@ -295,6 +295,15 @@ _MIGRACOES_COLUNAS = [
     ("client_groups", "glpi_backup_chamado_em", "ALTER TABLE client_groups ADD COLUMN glpi_backup_chamado_em TIMESTAMP WITHOUT TIME ZONE;"),
     ("client_groups", "glpi_backup_chamado_id", "ALTER TABLE client_groups ADD COLUMN glpi_backup_chamado_id INTEGER;"),
     ("client_groups", "glpi_auto_chamados", "ALTER TABLE client_groups ADD COLUMN glpi_auto_chamados JSON;"),
+    # Verificação diária das imagens das câmeras (sujeira, teia, mato, câmera virada): liga por equipamento e
+    # guarda a referência noturna, a imagem do dia, o horário da referência de dia e o resultado (17/12/2026)
+    ("nvrs", "analise_imagem_ativa", "ALTER TABLE nvrs ADD COLUMN analise_imagem_ativa BOOLEAN NOT NULL DEFAULT FALSE;"),
+    ("nvr_cameras", "perfect_image_hora", "ALTER TABLE nvr_cameras ADD COLUMN perfect_image_hora VARCHAR(5);"),
+    ("nvr_cameras", "referencia_noite_base64", "ALTER TABLE nvr_cameras ADD COLUMN referencia_noite_base64 TEXT;"),
+    ("nvr_cameras", "referencia_noite_date", "ALTER TABLE nvr_cameras ADD COLUMN referencia_noite_date TIMESTAMP WITHOUT TIME ZONE;"),
+    ("nvr_cameras", "day_image_base64", "ALTER TABLE nvr_cameras ADD COLUMN day_image_base64 TEXT;"),
+    ("nvr_cameras", "day_image_date", "ALTER TABLE nvr_cameras ADD COLUMN day_image_date TIMESTAMP WITHOUT TIME ZONE;"),
+    ("nvr_cameras", "analise_imagem", "ALTER TABLE nvr_cameras ADD COLUMN analise_imagem JSON;"),
 ]
 
 _colunas_cache: dict = {}

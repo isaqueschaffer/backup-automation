@@ -307,6 +307,7 @@ No ambiente local (`docker-compose.local.yml`) o layout é outro: Nginx na porta
 | agenda | JSON | dict | NULL | Agenda própria `{"frequencia", "hora", "minuto", "dia_semana", "dia_mes"}`; NULL = segue a da Máquina/Cliente |
 | ultimo_backup_em | TIMESTAMP WITHOUT TIME ZONE | datetime naive | NULL | Último relatório que trouxe o equipamento (UTC); base do "backup perdido" por equipamento (sem ele, vale `clients.last_backup_at`) |
 | gravacao_lida_em | TIMESTAMP WITHOUT TIME ZONE | datetime naive | NULL | Quando a gravação em `last_recording_status` foi verificada (backup ou leitura pedida pelo painel, UTC); é a data do mapa de 15 dias |
+| analise_imagem_ativa | BOOLEAN | bool | NOT NULL | FALSE. Verificação diária das imagens das câmeras (NVR, DIGIFORT, DEFENSE; desde 17/12/2026, agente >= 1.2.3): ligada na Galeria |
 | active | BOOLEAN | bool | NOT NULL | TRUE |
 | updated_at | TIMESTAMP WITHOUT TIME ZONE | datetime naive | NULL | NOW() |
 
@@ -325,6 +326,10 @@ No ambiente local (`docker-compose.local.yml`) o layout é outro: Nginx na porta
 | pasta_gravacao | VARCHAR(255) | str | NULL | DIGIFORT: pasta de gravação da câmera (chave do vínculo; aprendida pelo nome igual no relatório; a câmera pode ser renomeada depois) |
 | perfect_image_base64 | TEXT | str | NULL | Imagem de referência |
 | night_image_base64 / night_image_date | TEXT / TIMESTAMP WITHOUT TIME ZONE | str / datetime naive | NULL | Imagem da noite e data |
+| perfect_image_hora | VARCHAR(5) | str | NULL | HH:MM em que a referência ideal foi tirada (ao vivo: agora em Brasília; da gravação: o horário dela; arquivo: NULL = 12:00). A imagem do dia da verificação é capturada nesse horário |
+| referencia_noite_base64 / referencia_noite_date | TEXT (deferred) / TIMESTAMP WITHOUT TIME ZONE | str / datetime naive | NULL | Referência noturna: cópia de uma imagem da noite escolhida na Galeria |
+| day_image_base64 / day_image_date | TEXT (deferred) / TIMESTAMP WITHOUT TIME ZONE | str / datetime naive | NULL | Imagem do dia capturada pela verificação diária (data no relógio do gravador) |
+| analise_imagem | JSON | dict | NULL | Resultado por período `{"dia"|"noite": {status OK/ATENCAO/PROBLEMA/SEM_REFERENCIA, motivos, semelhanca, seguidos, data_imagem, analisado_em, metricas, historico}}` (`services/analise_imagem.py`) |
 | updated_at | TIMESTAMP WITHOUT TIME ZONE | datetime naive | NULL | utcnow() |
 
 A tabela nasce por `Base.metadata.create_all` (`main.py`); as colunas `ip`, `username`, `password`, `modelo`, `canal_rtsp` e `pasta_gravacao` vêm da migração inline.
@@ -748,7 +753,7 @@ X-Dashboard-Token: dsh_<token>      (somente nas rotas /api/v1/public/dashboard/
 | POST | `/api/v1/agent/rtsp-result` | Agente devolve o resultado da tarefa RTSP do dashboard |
 | POST | `/api/v1/agent/conexao-progresso` | Agente (>= 1.1.44) envia o estado inteiro do "Testar conexão" a cada etapa: `{"task_id", "etapas": [...], "concluido", "ok", "mensagem"}`; ao concluir grava `nvrs.conexao_status` (só equipamento DA máquina). O pedido chega no ping como `conexao_task` (o equipamento como em `/agent/config` + `task_id`) e só para o agente que manda `"recursos": ["teste_conexao"]` no corpo do ping |
 | POST | `/api/v1/agent/cameras/leitura` | Agente (>= 1.1.78) envia as câmeras lidas a pedido do painel: `{"task_id", "etapa": "lista"\|"final"\|"status", "cameras", "concluido", "ok", "mensagem"}`. `status` (>= 1.1.79) responde aos pedidos "só online/offline" das consultas das IAs, que chegam juntos no ping em `status_cameras_tasks` para quem manda `"status_cameras"` em `recursos`. `lista` atualiza nomes e online/offline sem apagar a gravação conhecida; `final` substitui `last_recording_status` e grava `gravacao_lida_em` (não conta como backup). O pedido chega no ping como `cameras_task` (equipamento como em `/agent/config` + `task_id`), só para quem manda `"leitura_cameras"` em `recursos` |
-| POST | `/api/v1/agent/nvr-cameras/night-image` | Agente envia a imagem da noite de um canal |
+| POST | `/api/v1/agent/nvr-cameras/night-image` | Agente envia a imagem da noite de um canal; com `periodo: "dia"` (agente >= 1.2.3), a imagem do dia da verificação diária (canal sem câmera na Galeria = ignorada). Com a verificação ligada, o servidor compara com a referência do período |
 | POST | `/api/v1/agent/defense/alarmes/comando-resultado` | Agente (>= 1.1.44) devolve o resultado do `alarme_task` recebido no ping: `{"sucesso", "mensagem"}` |
 | POST | `/api/v1/agent/olt/onu/provisionamento-resultado` | Agente (>= 1.2.2) devolve o resultado do `onu_task` recebido no ping: `{"sucesso", "mensagem", "familia", "saida": [{"comando", "resposta", "ok"}]}` (senha PPPoE já mascarada); grava o resultado nos logs da máquina com quem pediu (Auditoria) |
 | POST | `/api/v1/agent/defense/alarmes/status` | Agente envia o status das centrais de alarme dos DEFENSE da máquina: `{"equipamentos": [{"nome", "ip", "erro", "alarmes": [...]}]}`; grava `nvrs.last_alarm_status` e já verifica as notificações ALARME; 403 com conta bloqueada |
@@ -804,7 +809,10 @@ Todas as rotas de dados abaixo (máquinas, equipamentos, Clientes/Setores, dashb
 | GET | `/api/v1/machines/{id}/equipamentos/{nvr_id}/pabx-status` | Último estado de um PABX mais `monitorar` e `sem_aviso` (listas vazias se ainda não chegou); 400 se não for PABX |
 | GET | `/api/v1/machines/{id}/equipamentos/{nvr_id}/relatorio-pdf` | PDF (`application/pdf`) com a última leitura guardada, sem pedir leitura ao agente: ONUs online/offline (OLT), câmeras com IP e status (NVR, DIGIFORT, DEFENSE) ou ramais e troncos (PABX); 400 para outros tipos; botão "PDF" do card do equipamento |
 | PUT | `/api/v1/machines/{id}/equipamentos/{nvr_id}/pabx-avisos` | Define a lista completa de ramais e troncos que não notificam: `{"sem_aviso": ["ramal:1009", "tronco:LINHA"]}` |
-| POST | `/api/v1/machines/{id}/equipamentos/{nvr_id}/cameras/perfect-image` | Salvar imagem de referência |
+| POST | `/api/v1/machines/{id}/equipamentos/{nvr_id}/cameras/perfect-image` | Salvar imagem de referência. Opcional `origem` (`ao_vivo`/`gravacao`/`arquivo`) e `horario` (da gravação) definem `perfect_image_hora`; apaga a imagem do dia e a análise do dia (comparavam com a referência anterior) |
+| POST | `/api/v1/machines/{id}/equipamentos/{nvr_id}/cameras/referencia-noite` | `{canal, remover}`: usa a imagem da noite atual como referência noturna (409 sem imagem da noite) ou remove; zera a análise da noite |
+| PUT | `/api/v1/machines/{id}/equipamentos/{nvr_id}/analise-imagem` | `{ativa}`: liga/desliga a verificação diária das imagens (só NVR, DIGIFORT, DEFENSE; grupo `equipamentos`) |
+| GET | `/api/v1/machines/{id}/equipamentos/{nvr_id}/cameras/{canal}/imagem` | Imagem salva de um canal: `tipo` = `noite`, `referencia`, `as_duas`, `referencia_noite`, `dia` ou `verificacao` (referência noturna + imagem do dia + resultado) |
 | POST | `/api/v1/machines/{id}/equipamentos/{nvr_id}/cameras/import` | Importar câmeras para a galeria (lista `cameras` lida do CSV/XLSX pelo painel) ou, com `sync_from_machine=true`, copiar as câmeras avulsas (tipo `CAMERA`) da máquina |
 | PUT/DELETE | `/api/v1/machines/{id}/equipamentos/{nvr_id}/cameras/{canal}` | Editar / remover uma câmera da galeria (DIGIFORT e DEFENSE) |
 | PUT/GET/DELETE | `/api/v1/machines/{id}/equipamentos/{nvr_id}/planilha` | Salvar / obter / remover a planilha importada na galeria (admin, só DIGIFORT e DEFENSE; GET mascara colunas de senha por padrão, salvo `mostrar_senhas=true`) |

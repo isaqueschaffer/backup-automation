@@ -68,6 +68,7 @@ from services.backup_runs import attach_report_to_run, finish_queue_run
 from services.contas import maquina_bloqueada
 from services.segredos_config import config_extra_para_agente
 from services.camera_offline import aplicar_presenca, atualizar_presenca
+from services.analise_imagem import HORA_PADRAO_DIA, analisar_camera
 from services import historico
 from services import aviso_ping, discos_gravador, eventos_sistema, hardware, leitura_cameras, teste_conexao
 from config import settings
@@ -160,6 +161,32 @@ def _build_cameras_config(machine: Machine, nvr: NVR):
     return out
 
 
+TIPOS_ANALISE_IMAGEM = ("NVR", "DIGIFORT", "DEFENSE")
+
+
+def _analise_imagem_para_agente(nvr: NVR):
+    """Câmeras da verificação diária das imagens (services/analise_imagem.py) que o agente deve capturar: a noite
+    das que têm referência noturna e o dia (no horário da referência ideal) das que têm referência ideal. Com as
+    datas das imagens que o servidor já tem, para o agente não capturar de novo depois de reiniciar."""
+    if not getattr(nvr, "analise_imagem_ativa", False) or (nvr.tipo or "NVR").upper() not in TIPOS_ANALISE_IMAGEM:
+        return None
+    out = []
+    for c in sorted(nvr.cameras_status or [], key=lambda c: c.canal):
+        noite = c.referencia_noite_date is not None
+        dia = c.perfect_image_base64 is not None
+        if not (noite or dia):
+            continue
+        out.append({
+            "canal": c.canal,
+            "nome": c.nome,
+            "noite": noite,
+            "noite_data": c.night_image_date.strftime("%Y-%m-%d") if c.night_image_date else None,
+            "dia_hora": (c.perfect_image_hora or HORA_PADRAO_DIA) if dia else None,
+            "dia_data": c.day_image_date.strftime("%Y-%m-%d") if c.day_image_date else None,
+        })
+    return out
+
+
 def equipamento_para_agente(machine: Machine, nvr: NVR) -> AgentEquipamento:
     """O equipamento como o agente o recebe (senha aberta): usado em /agent/config e no "Testar conexão"."""
     herdado = bool(machine.customer is not None and machine.customer.backup_sob_demanda)
@@ -176,6 +203,7 @@ def equipamento_para_agente(machine: Machine, nvr: NVR) -> AgentEquipamento:
         agenda=agenda_do_equipamento(nvr, machine),
         backup_sob_demanda=sob_demanda,
         backup_guardado_em=_guardado_em(nvr),
+        analise_imagem=_analise_imagem_para_agente(nvr),
     )
 
 
@@ -724,6 +752,8 @@ def receive_night_image(
         camera = db.query(NVRCamera).filter(NVRCamera.nvr_id == nvr.id, NVRCamera.canal == canal).first()
 
     if not camera:
+        if body.periodo == "dia":
+            return {"status": "ignored", "message": "Câmera sem referência na Galeria"}
         camera = NVRCamera(
             nvr_id=nvr.id,
             canal=canal,
@@ -735,13 +765,19 @@ def receive_night_image(
     else:
         if not vms:
             camera.nome = body.nome
-        camera.night_image_base64 = body.image_base64
-        camera.night_image_date = body.night_image_date
+        if body.periodo == "dia":
+            camera.day_image_base64 = body.image_base64
+            camera.day_image_date = body.night_image_date
+        else:
+            camera.night_image_base64 = body.image_base64
+            camera.night_image_date = body.night_image_date
 
     if body.ip and not camera.ip:
         camera.ip = body.ip
         camera.modelo = body.modelo or camera.modelo or "Hikvision"
 
+    if getattr(nvr, "analise_imagem_ativa", False):
+        analisar_camera(camera, body.periodo)
     db.commit()
     return {"status": "ok"}
 

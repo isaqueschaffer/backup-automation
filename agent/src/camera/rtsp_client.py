@@ -1007,3 +1007,124 @@ def capturar_imagens_noite_vms(equipamento_nome: str, cameras_lista: list, conf:
             )
         else:
             cam["imagem_noite"] = {"status": "FALHA", "motivo": res.get("error_message") or "Falha ao capturar a imagem.", "horario": None}
+
+
+# ─── Verificação diária das imagens (src/application/verificacao_imagens.py) ───────────────
+# O servidor compara a imagem do dia com a referência ideal e a da noite com a referência noturna. As duas vêm da
+# gravação do NVR, numa data/horário definidos (e não "a mais recente"), para a luz ser parecida com a da referência.
+JANELA_HORARIO_MIN = 45
+
+
+def _login_motorola(task):
+    from src.nvr.motorola.cameras import buscar_cameras as login_motorola
+    _, sessao = login_motorola(task.get("ip", "").strip(), task.get("username", "admin"), task.get("password", ""))
+    return sessao
+
+
+def capturar_noite_da_data(task: Dict[str, Any], data_str: str, prazo=None) -> dict:
+    """Imagem da madrugada (00h-06h) de `data_str` (AAAA-MM-DD, relógio do NVR), pela marca do NVR."""
+    ip, usuario, senha = task.get("ip", "").strip(), task.get("username", "admin"), task.get("password", "")
+    canal = int(task["canal"])
+    if _eh_motorola(task):
+        return capture_night_image_motorola(ip, usuario, senha, canal, data_str, sessao=_login_motorola(task), prazo=prazo)
+    if _eh_intelbras(task):
+        return capture_night_image_intelbras(ip, usuario, senha, canal, data_str, prazo=prazo)
+    return capture_night_image(ip, usuario, senha, canal, data_str, prazo=prazo)
+
+
+def _trechos_perto(task, inicio, fim, sessao):
+    """Trechos gravados (datetimes naive, relógio do NVR) entre `inicio` e `fim`, ou None se a busca falhou."""
+    ip, usuario, senha = task.get("ip", "").strip(), task.get("username", "admin"), task.get("password", "")
+    canal = int(task["canal"])
+    if _eh_motorola(task):
+        from src.nvr.motorola.recordings import buscar_trechos_motorola
+        if sessao is None:
+            return None
+        brutos = buscar_trechos_motorola(ip, sessao, canal, inicio, fim, max_results=None)
+        return None if brutos is None else [(a.replace(tzinfo=None), b.replace(tzinfo=None)) for a, b in brutos]
+    if _eh_intelbras(task):
+        from src.nvr.intelbras.recordings import buscar_trechos_intelbras
+        return buscar_trechos_intelbras(ip, usuario, senha, canal, inicio, fim, max_results=40)
+    from src.nvr.hikvision.recordings import buscar_trechos
+    trechos = buscar_trechos(ip, usuario, senha, canal, inicio, fim, max_results=40)
+    if trechos is None:
+        return None
+    out = []
+    for st, en in trechos:
+        try:
+            out.append((datetime.strptime(st.replace("Z", "")[:19], "%Y-%m-%dT%H:%M:%S"),
+                        datetime.strptime(en.replace("Z", "")[:19], "%Y-%m-%dT%H:%M:%S")))
+        except ValueError:
+            continue
+    return out
+
+
+def capturar_no_horario(task: Dict[str, Any], alvo: datetime, prazo=None) -> dict:
+    """Quadro da gravação o mais perto possível de `alvo` (relógio do NVR), no máximo JANELA_HORARIO_MIN antes ou
+    depois. Retorna {"image", "horario", "status" (OK | SEM_GRAVACAO | FALHA), "motivo"}."""
+    r = {"image": None, "horario": None, "status": "FALHA", "motivo": None}
+    if _sem_playback(task):
+        r["motivo"] = "Captura pela gravação não suportada neste equipamento."
+        return r
+    sessao = _login_motorola(task) if _eh_motorola(task) else None
+    if _eh_motorola(task) and sessao is None:
+        r["motivo"] = "Falha no login do NVR Motorola."
+        return r
+    janela = timedelta(minutes=JANELA_HORARIO_MIN)
+    trechos = _trechos_perto(task, alvo - janela, alvo + janela, sessao)
+    if trechos is None:
+        candidatos = [(alvo, alvo + timedelta(seconds=10))]  # busca indisponível: tenta o horário direto
+    else:
+        def distancia(t):
+            if t[0] <= alvo <= t[1]:
+                return 0
+            return min(abs((t[0] - alvo).total_seconds()), abs((t[1] - alvo).total_seconds()))
+        candidatos = []
+        for st, en in sorted(trechos, key=distancia)[:2]:
+            if (en - st).total_seconds() < 8:
+                continue
+            ponto = min(max(alvo, st + timedelta(seconds=2)), en - timedelta(seconds=5))
+            candidatos.append((ponto, en))
+        if not candidatos:
+            r.update(status="SEM_GRAVACAO", motivo=f"Sem gravação perto das {alvo:%H:%M} de {alvo:%d/%m}")
+            return r
+
+    ip, usuario = task.get("ip", "").strip(), task.get("username", "admin")
+    senha_enc = urllib.parse.quote(task.get("password", ""), safe='')
+    canal = int(task["canal"])
+    ffmpeg_exe = _ffmpeg_exe()
+    for ponto, en in candidatos:
+        if prazo is not None and time.monotonic() > prazo:
+            r["motivo"] = r["motivo"] or "Tempo limite da captura esgotado"
+            break
+        try:
+            if _eh_motorola(task):
+                jpeg, stderr = _frame_motorola(ffmpeg_exe, ip, usuario, senha_enc, canal, ponto)
+            elif _eh_intelbras(task):
+                jpeg, stderr = _frame_intelbras(ffmpeg_exe, ip, usuario, senha_enc, canal, ponto, en, timeout=25)
+            else:
+                jpeg, stderr = _frame_hikvision(ffmpeg_exe, ip, usuario, senha_enc, canal, ponto, en, timeout=25)
+        except subprocess.TimeoutExpired:
+            jpeg, stderr = None, "TIMEOUT_25S"
+        if jpeg:
+            return {"image": base64.b64encode(jpeg).decode("utf-8"), "horario": ponto.strftime("%Y-%m-%dT%H:%M:%S"),
+                    "status": "OK", "motivo": None}
+        r["motivo"] = _motivo_ffmpeg(stderr)
+        logging.warning(f"Verificação: quadro do canal {canal} em {ponto:%d/%m %H:%M:%S}: {(stderr or '')[-300:]}")
+        if r["motivo"].startswith("Usuário/senha"):
+            break
+    return r
+
+
+def capturar_ao_vivo_vms(cam: dict) -> Dict[str, Any]:
+    """Quadro ao vivo (stream principal) de uma câmera direta da Galeria de DIGIFORT/DEFENSE."""
+    return testar_com_senha_do_defense({
+        "ip": (cam.get("ip") or "").strip(),
+        "username": cam.get("username") or "admin",
+        "password": cam.get("password") or "navarro@123",
+        "modelo": cam.get("modelo") or "Hikvision",
+        "marca": cam.get("marca") or "",
+        "canal": cam.get("canal_rtsp"),
+        "stream_principal": True,
+        "gravador": bool(cam.get("canal_rtsp")),
+    }, test_rtsp_camera)

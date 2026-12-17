@@ -9,6 +9,15 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-17] — Verificação diária das imagens das câmeras (agente 1.2.3)
+
+- **Pedido:** detectar câmera com imagem suja, embaçada, com teia, coberta por mato, virada ou corrompida. Decisões do usuário: a imagem da noite (infravermelho mostra sujeira e teia) é comparada com uma **referência noturna** definida por ele, toda noite; a imagem do dia é comparada com a **referência ideal**, todo dia.
+- **Como funciona:** liga por equipamento na Galeria ("Verificação diária das imagens"; NVR, DIGIFORT, DEFENSE). O `/agent/config` passa a mandar `analise_imagem` (câmeras com referência ideal e/ou noturna, o horário da referência ideal e as datas das imagens que o servidor já tem). A rotina nova do agente (`src/application/verificacao_imagens.py`, ciclo de 10 min fora do backup, até 20 capturas por ciclo, 3 tentativas por dia com 1 h entre elas) busca na gravação do NVR a madrugada do dia (a partir das 7h) e um quadro no horário da referência ideal (15 min depois dele), e envia pelo `night-image` com `periodo`. DIGIFORT/DEFENSE: dia ao vivo até 1 h depois do horário; a noite continua vindo da rotina da noite.
+- **Horário da referência:** `nvr_cameras.perfect_image_hora` = hora da captura ao vivo (Brasília), da gravação usada ou 12:00 para imagem enviada do computador e referências antigas. Trocar a referência apaga a imagem do dia e o histórico do dia.
+- **Comparação (servidor, `services/analise_imagem.py`, Pillow que já vinha com o reportlab):** as duas imagens reduzidas a 320x180 em cinza; nitidez (variância do Laplaciano), imagem lisa, blocos sem detalhe, cena diferente por blocos (correlação, insensível a brilho), véu claro e pontos estourados à noite (infravermelho), aumento de verde de dia (mato). Resultado OK / ATENÇÃO / PROBLEMA com os motivos, semelhança e dias seguidos com problema; histórico de 14 dias por período.
+- **Fase de observação:** por enquanto só aparece na Galeria (filtro "Alerta na verificação", selo "VERIFICAR IMAGEM" e a seção "Verificação diária" com as quatro imagens). Aviso e chamado no GLPI (etapa 4) entram depois de ajustar os limites com câmeras reais.
+- **Arquivos:** `server/api/services/analise_imagem.py` (novo), `models.py`, `main.py` (migrações), `schemas.py`, `routers/agent.py`, `routers/equipamentos.py`, `tests/test_analise_imagem.py`; painel `NVRCamerasGalleryModal.tsx`, `MachineDetail/index.tsx`, `api/types.ts`; agente `src/application/verificacao_imagens.py` (novo), `src/camera/rtsp_client.py` (`capturar_no_horario`, `capturar_noite_da_data`, `capturar_ao_vivo_vms`), `service.py`, `service_linux.py`, `tests/test_verificacao_imagens.py`. Versão 1.2.3.
+
 ### [2026-12-17] — Merge da `producao` no `isaque` (PR #21, Wellington)
 
 - **Entrou:** provisionamento de ONU nova pela IA (MCP) nas OLTs FiberHome e agente 1.2.2 (já publicado por eles).

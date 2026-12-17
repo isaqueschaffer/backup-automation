@@ -32,6 +32,7 @@ def _pyinstaller_hidden_imports():
     import src.application.api_client  # noqa: F401
     import src.application.presenca_cameras  # noqa: F401
     import src.application.captura_noite_vms  # noqa: F401
+    import src.application.verificacao_imagens  # noqa: F401
     import src.application.status_olt  # noqa: F401
     import src.application.status_antena  # noqa: F401
     import src.application.status_pabx  # noqa: F401
@@ -641,6 +642,28 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
             if self._esperar_parada(INTERVALO_CICLO_S):
                 return
 
+    def _verificacao_loop(self, conf: dict):
+        """Verificação diária das imagens: captura da gravação a imagem do dia e a da noite das câmeras com
+        referência (equipamentos com a verificação ligada no painel), fora do backup, uma câmera por vez."""
+        from src.application import estado
+        from src.application.api_client import fetch_server_config
+        from src.application.verificacao_imagens import INTERVALO_CICLO_S, executar_ciclo
+        from src.core.config import equipamentos_do_config
+
+        if self._esperar_parada(180):
+            return
+
+        while not self.stop_requested:
+            try:
+                if not estado.backup_em_andamento:
+                    executar_ciclo(equipamentos_do_config(fetch_server_config(conf)), conf,
+                                   parar=lambda: self.stop_requested or estado.backup_em_andamento)
+            except Exception as e:
+                log(f"Falha no ciclo da verificação das imagens: {e}", is_error=True)
+
+            if self._esperar_parada(INTERVALO_CICLO_S):
+                return
+
     def _olt_loop(self, conf: dict):
         """Status das OLTs (ONUs e sinal), independente do backup diário: de 30 s em 30 s, ou mais em OLT lenta
         (`status_olt.proxima_espera`); a leitura pedida pelo painel ou pela IA tem prioridade."""
@@ -844,6 +867,7 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
             threading.Thread(target=self._ping_loop, args=(conf,), daemon=True).start()
             threading.Thread(target=self._presenca_loop, args=(conf,), daemon=True).start()
             threading.Thread(target=self._noite_loop, args=(conf,), daemon=True).start()
+            threading.Thread(target=self._verificacao_loop, args=(conf,), daemon=True).start()
             threading.Thread(target=self._olt_loop, args=(conf,), daemon=True).start()
             threading.Thread(target=self._alarmes_loop, args=(conf,), daemon=True).start()
             threading.Thread(target=self._antena_loop, args=(conf,), daemon=True).start()
