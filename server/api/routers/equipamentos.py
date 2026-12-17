@@ -1037,7 +1037,8 @@ async def renomear_onu(
 ):
     """Troca o NOME de uma ONU já autorizada numa OLT FiberHome (o nome que aparece no painel e na UNM2000, ex.:
     "BLOCO 07 - AP 7201"). Não mexe na OLT: o agente do servidor da UNM2000 (>= 1.2.4) grava o nome no banco dela, NA
-    HORA. A ONU precisa estar na última leitura (consultar_onus). O painel mostra o nome novo na próxima leitura."""
+    HORA. A ONU precisa estar na última leitura (consultar_onus). O painel mostra o nome novo na próxima leitura; a
+    tela da UNM2000, depois que o agente (>= 1.2.5) reinicia o serviço dela (gerência fora por alguns minutos)."""
     machine_id_str = str(machine_id)
     task, nvr_nome, resumo = await asyncio.to_thread(
         _preparar_renomeacao, db, ctx, machine_id, id, body, machine_id_str)

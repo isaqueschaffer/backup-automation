@@ -9,6 +9,21 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-17] — Reinício da UNM2000 depois de gravar o nome da ONU (agente 1.2.5)
+
+- **Problema:** o nome gravado no banco (1/5/21 da Surfland, "BLOCO 07 - AP 7201") aparece no painel, mas não na tela
+  da UNM2000: o servidor dela carrega os objetos na memória ao subir.
+- **Decisão do usuário:** reiniciar o serviço da UNM2000 sempre depois de gravar um nome (a gerência das ONUs fica
+  fora alguns minutos a cada nome).
+- **Correção:** toda tarefa com nome (`provisionar_onu` com `nome` e `renomear_onu`) leva `reiniciar_unm2000`; o agente
+  1.2.5, depois de gravar o nome, acha os serviços do Windows com "unm" no nome, na exibição ou no caminho do executável
+  (sem MySQL/MariaDB nem o próprio agente), e em segundo plano faz `net stop /y` em cada um em execução e `net start` na
+  ordem inversa (`agent/src/olt/unm_servico.py`). Com mais de 6 candidatos não reinicia nada e só lista (o nome dos
+  serviços da UNM2000 não era conhecido). A mensagem do resultado diz quais serviços foram reiniciados.
+- **Arquivos:** `agent/src/olt/unm_servico.py` (novo), `agent/src/olt/provisionar_onu.py`,
+  `server/api/services/provisionamento_onu.py`, `server/api/routers/equipamentos.py`, testes.
+- **Versão:** 1.2.5.
+
 ### [2026-12-17] — `nome_aplicado` do nome da ONU (correção da entrada anterior)
 
 - **Problema:** o agente 1.2.4 grava o nome da ONU, mas o envio do resultado (`send_resultado_provisionamento_onu`)

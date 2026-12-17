@@ -6,7 +6,9 @@ login como na leitura (unm_telnet.abrir_sessao, que ja deixa a CLI no diretorio 
 recusar ou nao responder. A senha PPPoE (lista `mascarar`) nunca vai ao log nem volta ao servidor.
 
 Nome da ONU (agente >= 1.2.4, recurso "renomear_onu"): a tarefa com `nome` grava, depois dos comandos, o nome na
-UNM2000 (banco MySQL local, unm_nomes.gravar_nome); a tarefa com `acao` = "RENOMEAR" so grava o nome, sem Telnet."""
+UNM2000 (banco MySQL local, unm_nomes.gravar_nome); a tarefa com `acao` = "RENOMEAR" so grava o nome, sem Telnet.
+Com `reiniciar_unm2000` (>= 1.2.5), depois do nome gravado reinicia os servicos da UNM2000 (unm_servico), que so
+mostra o nome novo na tela depois de recarregar."""
 import logging
 import re
 
@@ -59,23 +61,36 @@ def _gravar_nome(task: dict, gravar=None):
         return False, str(e)
 
 
-def executar_renomeacao(task: dict, gravar=None) -> dict:
+def _reiniciar_unm(task: dict, reiniciar=None) -> str:
+    """Com `reiniciar_unm2000` na tarefa (>= 1.2.5), reinicia a UNM2000 para a tela dela mostrar o nome novo."""
+    if not task.get("reiniciar_unm2000"):
+        return ""
+    from src.olt.unm_servico import reiniciar_unm2000
+    try:
+        ok, msg = (reiniciar or reiniciar_unm2000)()
+    except Exception as e:
+        ok, msg = False, str(e)
+    return f" UNM2000: {msg}." if ok else f" UNM2000 NAO reiniciada: {msg}."
+
+
+def executar_renomeacao(task: dict, gravar=None, reiniciar=None) -> dict:
     """So o nome da ONU na UNM2000 (`acao` = RENOMEAR). Nunca levanta erro."""
     ok, msg = _gravar_nome(task, gravar)
+    extra = _reiniciar_unm(task, reiniciar) if ok else ""
     return {"sucesso": ok, "familia": None, "saida": [], "nome_aplicado": ok,
-            "mensagem": (f"ONU {task.get('indice')}: {msg}." if ok else f"Nome nao gravado: {msg}.")[:500]}
+            "mensagem": (f"ONU {task.get('indice')}: {msg}.{extra}" if ok else f"Nome nao gravado: {msg}.")[:500]}
 
 
-def executar_provisionamento(task: dict, abrir=abrir_sessao, gravar=None) -> dict:
+def executar_provisionamento(task: dict, abrir=abrir_sessao, gravar=None, reiniciar=None) -> dict:
     """{'sucesso', 'mensagem', 'familia', 'saida': [{'comando', 'resposta', 'ok'}], 'nome_aplicado'}. Nunca levanta
     erro. Com `nome` na tarefa, grava o nome na UNM2000 depois que a OLT aceitou todos os comandos."""
     if task.get("acao") == "RENOMEAR":
-        return executar_renomeacao(task, gravar)
+        return executar_renomeacao(task, gravar, reiniciar)
     resultado = _executar_comandos(task, abrir)
     if resultado.get("sucesso") and task.get("nome"):
         ok, msg = _gravar_nome(task, gravar)
         resultado["nome_aplicado"] = ok
-        resultado["mensagem"] = (f"{resultado['mensagem']} Nome: {msg}." if ok else
+        resultado["mensagem"] = (f"{resultado['mensagem']} Nome: {msg}.{_reiniciar_unm(task, reiniciar)}" if ok else
                                  f"{resultado['mensagem']} O nome NAO foi gravado: {msg}.")[:500]
     return resultado
 
