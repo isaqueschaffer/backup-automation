@@ -506,3 +506,28 @@ def test_abrir_manual_anexa_referencias_e_fotos_e_atribui(db):
                 db=db, ctx=_ctx_rota())
         assert e.value.status_code == 422 and "texto.txt" in e.value.detail
     criar.assert_not_called()
+
+
+def test_chamado_com_muitas_imagens_fica_abaixo_do_teto_do_glpi(monkeypatch):
+    """17/12/2026: 12 imagens grandes (5,8 MB de texto) deixaram os chamados #1069 a #1071 sem abrir no GLPI. Cada
+    imagem vira miniatura e o total de imagens do texto tem teto (hoje 0: nenhuma vai); as que passam ficam de fora,
+    com aviso."""
+    grande = _foto(1920, 1080, ruido=True, formato="PNG")
+    bloco = glpi.imagem_html(grande, "Câmera 1")
+    assert bloco and 'src="data:image/jpeg;base64,' in bloco
+    assert len(base64.b64decode(bloco.split("base64,", 1)[1].split('"', 1)[0])) <= glpi.TAMANHO_MAX_IMAGEM_CHAMADO
+    extra = "".join(glpi.imagem_html(grande, f"Câmera {i}") for i in range(12))
+
+    # Teto atual (0): nenhuma imagem no texto do chamado, só o aviso
+    with patch.object(glpi, "_pedir", return_value={"id": 5}) as pedir:
+        glpi.criar_chamado(1, "t", "d", html_extra=extra)
+    conteudo = pedir.call_args.kwargs["corpo"]["content"]
+    assert "<img" not in conteudo and "12 imagem(ns) de referência não foram anexadas" in conteudo
+    assert len(conteudo) < 1000
+
+    # Com um teto liberado, entra só o que cabe
+    monkeypatch.setattr(glpi, "LIMITE_HTML_IMAGENS", 200_000)
+    limitado = glpi.limitar_imagens(extra)
+    mantidas = limitado.count("<img ")
+    assert len(limitado) <= 200_000 + 300
+    assert 1 <= mantidas < 12 and f"{12 - mantidas} imagem(ns)" in limitado
