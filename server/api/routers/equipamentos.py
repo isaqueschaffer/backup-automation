@@ -19,6 +19,7 @@ from models import AgentLog, Machine, NVR, NVRCamera, NVRPlanilha
 from routers._comum import senha_decifrada
 from routers.agent import (
     equipamento_para_agente, mascarar_credenciais, pending_alarme_tasks, pending_onu_tasks, pending_rtsp_tasks,
+    recursos_do_agente,
 )
 from routers.machines import check_machine_online
 from services import leitura_cameras, teste_conexao
@@ -997,13 +998,20 @@ async def provisionar_onu(
 
     segredos = task.get("mascarar") or []
     mensagem = provisionamento_onu.mascarar(resultado.mensagem or "", segredos)
-    if dados.get("nome") and resultado.sucesso and resultado.nome_aplicado is None:
-        mensagem = (mensagem + " O nome NÃO foi gravado: o agente desta máquina é anterior à 1.2.4.").strip()[:500]
+    nome_aplicado = resultado.nome_aplicado
+    if dados.get("nome") and resultado.sucesso and nome_aplicado is None:
+        if "renomear_onu" in recursos_do_agente.get(machine_id_str, frozenset()):
+            # o agente 1.2.4 grava o nome mas não manda `nome_aplicado`: a mensagem dele diz se gravou
+            nome_aplicado = "NAO foi gravado" not in (resultado.mensagem or "")
+        else:
+            nome_aplicado = False
+            mensagem = (mensagem + " O nome NÃO foi gravado: o agente desta máquina é anterior à 1.2.4.").strip()[:500]
     saida = [{**passo, "comando": provisionamento_onu.mascarar(str(passo.get("comando", "")), segredos),
               "resposta": provisionamento_onu.mascarar(str(passo.get("resposta", "")), segredos)}
              for passo in resultado.saida if isinstance(passo, dict)]
     return resultado.model_copy(update={
         "saida": saida, "indice": task["indice"], "modo": dados["modo"], "mensagem": mensagem or None,
+        "nome_aplicado": nome_aplicado,
     })
 
 
@@ -1035,7 +1043,8 @@ async def renomear_onu(
         _preparar_renomeacao, db, ctx, machine_id, id, body, machine_id_str)
     resultado = await _executar_tarefa_onu(machine_id, machine_id_str, task, nvr_nome, resumo, ctx, db,
                                            "Renomeação da", "a renomeação da")
-    return resultado.model_copy(update={"indice": task["indice"], "modo": "RENOMEAR"})
+    nome_aplicado = resultado.sucesso if resultado.nome_aplicado is None else resultado.nome_aplicado  # agente 1.2.4
+    return resultado.model_copy(update={"indice": task["indice"], "modo": "RENOMEAR", "nome_aplicado": nome_aplicado})
 
 
 # ─── Relatório em PDF ──────────────────────────────────────────────────────

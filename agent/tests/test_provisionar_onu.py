@@ -100,6 +100,19 @@ class TestProvisionarOnu(unittest.TestCase):
         self.assertFalse(p.resposta_com_erro("Command executes success."))
         self.assertFalse(p.resposta_com_erro("Trying save configuration to flash, please wait ......"))
 
+    def test_envio_leva_nome_aplicado(self):
+        from src.application import api_client
+        enviados = []
+        original = api_client._enviar_json
+        api_client._enviar_json = lambda conf, rota, payload, *a: enviados.append(payload) or True
+        try:
+            api_client.send_resultado_provisionamento_onu({}, {"sucesso": True, "nome_aplicado": True})
+            api_client.send_resultado_provisionamento_onu({}, {"sucesso": True})
+        finally:
+            api_client._enviar_json = original
+        self.assertIs(enviados[0]["nome_aplicado"], True)
+        self.assertNotIn("nome_aplicado", enviados[1])
+
     def test_atender_envia_o_resultado(self):
         enviados = []
         ok = p.atender_provisionamento_onu(_task(), {}, executar=lambda t: {"sucesso": True, "saida": []},
