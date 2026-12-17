@@ -41,6 +41,12 @@ def test_serial_normalizado_e_invalido():
             po.normalizar_serial(ruim)
 
 
+def test_serial_da_cli_classica_em_minusculas():
+    # AN5516 real (Surfland): "FHTT969EBFE8" -> "[Error -598]: Invalid Physical ID."; a OLT lista "FHTT969ebfe8"
+    assert po.serial_cli_classico("FHTT969EBFE8") == "FHTT969ebfe8"
+    assert po.serial_cli_classico("AABBCC001122") == "AABBCC001122"
+
+
 @pytest.mark.parametrize("extra,trecho", [
     (dict(modo="PPPOE", vlan=100, pppoe_usuario="cliente"), "pppoe_senha"),
     (dict(modo="PPPOE", vlan=100, pppoe_usuario="cli ente", pppoe_senha="x"), "pppoe_usuario inválido"),
@@ -76,7 +82,7 @@ def test_comandos_pppoe_das_duas_familias():
     cmds = po.montar_comandos(_dados(modo="PPPOE", vlan=100, cos=1, pppoe_usuario="cliente@isp",
                                      pppoe_senha=SENHA_PPPOE, portas_wan=["fe1", "ssid1"]))
     classico = [c for c, _ in cmds["classico"]]
-    assert classico[0] == ("set whitelist phy_addr address FHTT0000ABCD password null action add slot 2 pon 1 onu 5 "
+    assert classico[0] == ("set whitelist phy_addr address FHTT0000abcd password null action add slot 2 pon 1 onu 5 "
                            "type HG6145E")
     assert classico[1] == ("set wancfg slot 2 1 5 index 1 mode internet type route 100 1 nat enable qos disable dsp "
                            f"pppoe proxy disable cliente@isp {SENHA_PPPOE} null auto active enable")

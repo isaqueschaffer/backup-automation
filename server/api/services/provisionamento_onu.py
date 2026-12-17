@@ -42,6 +42,14 @@ def normalizar_serial(serial: str) -> str:
     return s
 
 
+def serial_cli_classico(serial: str) -> str:
+    """Serial como a AN5516 aceita no `set whitelist`: o hexadecimal em minúsculas ('FHTT969EBFE8' -> 'FHTT969ebfe8').
+    Conferido na Surfland (17/12/2026): em maiúsculas a OLT responde "[Error -598]: Invalid Physical ID.", e
+    `show discovery`/`show authorization` listam o serial assim. MAC (EPON, 12 hexadecimais) segue como veio."""
+    gpon = _RE_SERIAL_GPON.match(serial) and not _RE_MAC.match(serial)
+    return serial[:4] + serial[4:].lower() if gpon else serial
+
+
 def hosts_da_config(cfg: dict) -> List[Dict[str, str]]:
     """OLTs do equipamento (campo `olts`: uma por linha, 'IP' ou 'Nome=IP'), como o agente lê (unm_telnet.parse_hosts)."""
     valor = cfg.get("olts")
@@ -91,8 +99,8 @@ def validar(p: ProvisionarOnuRequest) -> Dict[str, Any]:
 
 def _comandos_classico(d: dict) -> List[Tuple[str, int]]:
     s, p, n = d["slot"], d["pon"], d["onu"]
-    cmds = [f"set whitelist phy_addr address {d['serial']} password null action add slot {s} pon {p} onu {n} "
-            f"type {d['tipo']}"]
+    cmds = [f"set whitelist phy_addr address {serial_cli_classico(d['serial'])} password null action add slot {s} "
+            f"pon {p} onu {n} type {d['tipo']}"]
     if d["modo"] in ("PPPOE", "DHCP"):
         dsp = (f"pppoe proxy disable {d['usuario']} {d['senha']} null auto" if d["modo"] == "PPPOE" else "dhcp")
         cmds += [

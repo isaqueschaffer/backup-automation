@@ -9,6 +9,12 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-17] — Provisionamento de ONU: serial com hexadecimal em minúsculas na AN5516
+
+- **Problema:** com o `pon` já no ar, a AN5516 da Surfland aceitou a sintaxe e recusou o serial: `[Error -598]: Invalid Physical ID.` para `FHTT969EBFE8`.
+- **Causa:** o servidor manda o serial normalizado em maiúsculas; a OLT só aceita o hexadecimal em minúsculas (`FHTT969ebfe8`), como ela mesma lista em `show discovery`/`show authorization`.
+- **Correção:** `serial_cli_classico` em `services/provisionamento_onu.py` (só no `set whitelist` da família clássica; MAC de EPON e a família `config` da AN6000 seguem sem mudança, a conferência continua em maiúsculas) e testes em `tests/test_provisionamento_onu.py`.
+
 ### [2026-12-17] — Provisionamento de ONU: `pon` no lugar de `link` na AN5516
 
 - **Problema:** no primeiro teste numa OLT real (Surfland, AN5516, 17/12/2026) o `set whitelist` da família clássica parou com `% Unknown command.`.
