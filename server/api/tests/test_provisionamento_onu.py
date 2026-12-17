@@ -324,7 +324,7 @@ def test_rota_renomear(rota):
             await asyncio.sleep(0.01)
         entry = pending_onu_tasks[str(mid)]
         assert entry["task"]["acao"] == "RENOMEAR" and entry["titulo"] == "Renomeação da"
-        entry["result"] = ProvisionarOnuResultado(sucesso=True, mensagem="ok", nome_aplicado=True)
+        entry["result"] = ProvisionarOnuResultado(sucesso=True, mensagem="ok")  # agente 1.2.4: sem o campo
         entry["event"].set()
         return await tarefa
 
@@ -352,7 +352,36 @@ def test_provisionar_com_nome_avisa_agente_antigo(rota):
         return await tarefa
 
     resp = asyncio.run(cenario())
-    assert resp.sucesso and "1.2.4" in resp.mensagem
+    assert resp.sucesso and "1.2.4" in resp.mensagem and resp.nome_aplicado is False
+
+
+def test_provisionar_com_nome_no_agente_1_2_4_sem_o_campo(rota):
+    """O agente 1.2.4 grava o nome mas não manda `nome_aplicado`: vale a mensagem dele, sem o aviso de agente antigo."""
+    from routers.agent import pending_onu_tasks, recursos_do_agente
+    equipamentos, _ = rota
+    mid = uuid.uuid4()
+    recursos_do_agente[str(mid)] = frozenset({"provisionar_onu", "renomear_onu"})
+
+    async def cenario(mensagem):
+        tarefa = asyncio.create_task(equipamentos.provisionar_onu(
+            machine_id=mid, id=uuid.uuid4(), body=_pedido(nome="AP 3"), db=SimpleNamespace(close=lambda: None),
+            ctx=_ctx()))
+        for _ in range(500):
+            if str(mid) in pending_onu_tasks:
+                break
+            await asyncio.sleep(0.01)
+        entry = pending_onu_tasks[str(mid)]
+        entry["result"] = ProvisionarOnuResultado(sucesso=True, mensagem=mensagem)
+        entry["event"].set()
+        return await tarefa
+
+    try:
+        ok = asyncio.run(cenario("ONU 2/1/3 provisionada. Nome: nome 'AP 3' gravado na UNM2000."))
+        falhou = asyncio.run(cenario("ONU 2/1/3 provisionada. O nome NAO foi gravado: sem linha."))
+    finally:
+        recursos_do_agente.pop(str(mid), None)
+    assert ok.nome_aplicado is True and "1.2.4" not in ok.mensagem
+    assert falhou.nome_aplicado is False
 
 
 def test_renomear_no_catalogo_do_mcp():

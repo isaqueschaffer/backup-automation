@@ -9,6 +9,18 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-17] — `nome_aplicado` do nome da ONU (correção da entrada anterior)
+
+- **Problema:** o agente 1.2.4 grava o nome da ONU, mas o envio do resultado (`send_resultado_provisionamento_onu`)
+  não levava `nome_aplicado`. Com isso o `renomear_onu` devolvia `nome_aplicado: null` (visto na ONU 1/5/21 da
+  Surfland, renomeada com sucesso para "BLOCO 07 - AP 7201"), e o `provisionar_onu` com `nome` acrescentaria o aviso
+  de "agente anterior à 1.2.4" mesmo com o nome gravado.
+- **Correção:** o agente passa a mandar `nome_aplicado` (entra na próxima versão do agente). O servidor, para os
+  agentes 1.2.4 já instalados: no RENOMEAR, `nome_aplicado` = `sucesso`; no provisionamento com nome, se o agente
+  declara `renomear_onu`, vale a mensagem dele ("O nome NAO foi gravado" = falso) e o aviso de agente antigo só sai
+  para quem não declara o recurso.
+- **Arquivos:** `agent/src/application/api_client.py`, `server/api/routers/equipamentos.py`, testes.
+
 ### [2026-12-17] — Nome da ONU na UNM2000: `nome` no provisionar_onu e ferramenta `renomear_onu` (agente 1.2.4)
 
 - **Problema:** a ONU provisionada pelo MCP (Surfland, 1/5/21, FHTT969ebfe8) aparecia sem nome no painel. A OLT não
