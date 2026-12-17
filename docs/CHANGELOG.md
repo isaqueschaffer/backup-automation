@@ -9,6 +9,18 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-17] — Provisionar ONU nova pela IA (MCP) nas OLTs FiberHome (agente 1.2.2)
+
+- **Pedido**: o servidor MCP deve conseguir autorizar e configurar uma ONU nova numa OLT, para a IA conectada fazer o provisionamento.
+- **Decisões do usuário (17/12)**: OLTs FiberHome da CLI clássica (AN5516/AN5116) e da AN6000; modos só autorizar, PPPoE, DHCP e bridge; a IA **executa direto** (sem etapa de simulação; o app da IA ainda pede a confirmação de ação de escrita); grupo de operação novo `onus` ("Provisionar ONUs"), para ADMIN da conta e super admin.
+- **Como funciona**: rota `POST /api/v1/machines/{id}/equipamentos/{eq}/onus/provisionar` (ferramenta MCP `provisionar_onu`, gerada da rota como as demais). O servidor valida (serial GPON ou MAC, modelo, VLAN, usuário/senha PPPoE sem espaço, aspas nem `?`, que abriria a ajuda da CLI), confere na última leitura da OLT se o serial já está autorizado ou o número está ocupado (409) e, sem `onu`, escolhe o menor número livre. Monta os comandos das duas famílias de CLI e entrega no ping (`onu_task`, só a agente que declara `provisionar_onu`; os antigos recebem recusa na hora). O agente faz o login Telnet de sempre, roda a lista da família detectada e para no primeiro comando recusado; a rota espera até 105 s e devolve cada comando com a resposta da OLT. Comandos ficam no servidor: corrigir a sintaxe não exige versão nova do agente.
+- **Comandos**: AN6000 conforme o "AN6000 Series CLI Configuration Guide" (versão B): `whitelist add phy-id <sn> type <modelo> slot <s> pon <p> onuid <n>`, `interface pon 1/<s>/<p>` + `onu wan-cfg ...` (PPPoE/DHCP) ou `onu port vlan ...` (bridge), `exit`, `save`. Clássica conforme a skill `olt-fiberhome-config` (`set whitelist`, `set wancfg`/`set wanbind`/`apply`, `cd lan` + `set epon ... vlan_mode tag`, `save` na raiz), **ainda não conferida numa OLT real**: o primeiro uso deve ser acompanhado.
+- **Segurança e registro**: isolamento por conta pelo `_obter_equipamento` (REGRA-010); pedido e resultado nos logs da máquina (`onu_provisionamento`, rótulo "ONU") com quem pediu, o que põe os dois na Auditoria como `<e-mail> (IA via MCP)`; a senha PPPoE é mascarada (`****`) no resultado, nos logs e no log do agente.
+- **Limitações**: um provisionamento por máquina por vez; o que foi aplicado antes do comando que falhou fica na OLT; sem resposta do agente em 105 s o resultado é desconhecido (conferir com `consultar_onus`). Só FiberHome por Telnet (cadastro UNM2000 com a lista de OLTs); Huawei e VSOL não.
+- **Arquivos**: servidor `schemas.py` (`ProvisionarOnuRequest`/`Resultado`, `PingResponse.onu_task`), `services/provisionamento_onu.py` (novo), `services/permissoes.py` (grupo `onus`), `routers/equipamentos.py` (`provisionar_onu`), `routers/agent.py` (fila `pending_onu_tasks`, `/agent/olt/onu/provisionamento-resultado`); painel `types.ts` (grupo), `AgentLogs.tsx` (rótulo); agente `src/olt/provisionar_onu.py` (novo), `unm_telnet.py` (`abrir_sessao` pública e `chegou_prompt`), `api_client.py`, `service.py`, `service_linux.py`; testes `server/api/tests/test_provisionamento_onu.py` (novo), `test_operacoes_conta.py`, `agent/tests/test_provisionar_onu.py` (novo). Versão 1.2.2 (updater.py, installer.iss, package.json).
+
+---
+
 ### [2026-12-17] — Merge da `producao` no `isaque` (publicações da Helena e do Wellington)
 
 - **Entrou:** 27 commits da `producao` (PRs #11 a #20): agente 1.2.1 (UNM2000), relatório mensal e PDFs, senha provisória com troca obrigatória, operações bloqueáveis por conta, e-mail pelo Resend, e-mail diário das notificações, deploy só do que mudou.
@@ -27,6 +39,9 @@ nova entrada que cite a antiga.
 - **Banco:** `client_groups.glpi_auto_ativo/glpi_auto_tipos/glpi_auto_desde/glpi_backup_ativo/glpi_backup_desde/glpi_backup_chamado_em/glpi_backup_chamado_id/glpi_auto_chamados`, `notificacoes.glpi_chamado_id/glpi_situacao` (migração inline).
 - **Rotas:** `GET/PUT /api/v1/clients/{id}/glpi-automatico` (só a equipe da plataforma). Cliente GLPI: acompanhamento (`Timeline/Followup`), solução (`Timeline/Solution`), atribuição (`TeamMember`), imagem no texto e leitura do histórico com ids de categoria e equipe.
 - **Arquivos:** `services/glpi_automatico.py` (novo), `services/glpi.py`, `services/notificacoes.py` (etapa final da tarefa), `routers/glpi.py`, `routers/customers.py`, `models.py`, `schemas.py`, `main.py`, `tests/test_glpi_automatico.py` (novo), `tests/test_pool_e_datas.py`, `dashboard/src/api/glpi.ts`, `api/types.ts`, `components/glpi/GlpiAutomaticoModal.tsx` (novo), `ChamadosGlpi.tsx`, `CustomerDetail/index.tsx`.
+
+---
+
 ### [2026-12-17] — Relatório mensal por Cliente/Setor e senha provisória gerada pelo sistema
 
 - **Pedido**: aproveitar o histórico para um relatório mensal de cada Cliente/Setor, baixado por botão; e, ao cadastrar um usuário, gerar uma senha aleatória e obrigar a troca no primeiro login.

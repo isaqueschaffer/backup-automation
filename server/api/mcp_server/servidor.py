@@ -64,6 +64,10 @@ REGRAS PARA NÃO ERRAR:
    Para ONUs/OLTs (status, sem energia, sinal, "a ONU X está online?") use SEMPRE consultar_onus: ela manda o agente
    ler a OLT na hora (pode levar até 45 s; lista recebida há menos de 45 s já vale e volta na hora) e diz se os
    dados são de agora; não use get_olt_status (lista guardada, sem dizer se é de agora).
+   Para AUTORIZAR/CONFIGURAR uma ONU nova (OLT FiberHome) use provisionar_onu: ela ALTERA a OLT na hora. Antes,
+   rode consultar_onus para achar machine_id, equipamento_id (id) e olt_ip, e confirme com o usuário slot, PON,
+   serial, modelo e o modo (SO_AUTORIZAR, PPPOE, DHCP ou BRIDGE, com VLAN). Mostre o resultado comando a comando;
+   se parou num erro, o que veio antes já ficou aplicado. Nunca repita a senha PPPoE na resposta.
    Para PABX/telefonia (ramal online/offline, troncos/linhas, filas, saúde do PABX) use SEMPRE consultar_pabx: ela
    manda o agente ler o PABX na hora (poucos segundos, até 45 s) e diz se os dados são de agora; não use
    get_pabx_status nem os resumos de visao_geral_cliente/panorama_da_conta para dizer se um ramal está online agora.

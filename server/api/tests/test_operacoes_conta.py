@@ -82,6 +82,7 @@ def test_grupos_de_algumas_rotas():
         ("POST", "/api/v1/machines/{machine_id}/restart-agent"): "agentes",
         ("POST", "/api/v1/clients/{customer_id}/trigger-backup"): "backups",
         ("POST", "/api/v1/machines/{machine_id}/equipamentos/{id}/alarmes/comando"): "alarmes",
+        ("POST", "/api/v1/machines/{machine_id}/equipamentos/{id}/onus/provisionar"): "onus",
         ("POST", "/api/v1/conta/usuarios"): "usuarios",
         ("DELETE", "/api/v1/clients/{customer_id}/dashboard/share"): "dashboards",
     }

@@ -519,7 +519,7 @@ class TestLoginTelnet(unittest.TestCase):
         original = u.SessaoOlt
         u.SessaoOlt = Falsa
         try:
-            sessao, familia = u._abrir_sessao("1.2.3.4", "a", "b", "b", 23, espera=esperas.append)
+            sessao, familia = u.abrir_sessao("1.2.3.4", "a", "b", "b", 23, espera=esperas.append)
         finally:
             u.SessaoOlt = original
         self.assertEqual(familia, "config")

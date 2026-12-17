@@ -272,6 +272,7 @@ class SessaoOlt:
         self.versao = {}
         self.modelo = None
         self.pons_opticos = {}  # {(slot, pon): parse_pon_optico(...)} da ultima coleta
+        self.chegou_prompt = True  # o ultimo `comando` terminou no prompt (False = a OLT nao respondeu a tempo)
 
     def fechar(self):
         try:
@@ -338,6 +339,7 @@ class SessaoOlt:
                 self.sock.sendall(b" ")
                 continue
             break
+        self.chegou_prompt = bool(_RE_PROMPT.search(resposta))
         linhas = resposta.replace("\r", "").split("\n")
         return "\n".join(l for l in linhas[1:] if not _RE_PROMPT.search(l) and "--Press any key" not in l)
 
@@ -533,7 +535,7 @@ def _coletar_config(sessao, ip):
     return onus, cadastro
 
 
-def _abrir_sessao(ip, usuario, senha, enable, porta, espera=time.sleep):
+def abrir_sessao(ip, usuario, senha, enable, porta, espera=time.sleep):
     """Conecta e faz login. Se a OLT demorou ou estava sem vaga (ou, uma vez, recusou o login: com a OLT ocupada a
     recusa pode ser a senha chegando fora de hora), tenta de novo depois de ESPERA_NOVA_TENTATIVA_S.
     Devolve (sessao, familia)."""
@@ -553,7 +555,7 @@ def _abrir_sessao(ip, usuario, senha, enable, porta, espera=time.sleep):
 
 
 def _coletar(ip, usuario, senha, enable, porta) -> dict:
-    sessao, familia = _abrir_sessao(ip, usuario, senha, enable, porta)
+    sessao, familia = abrir_sessao(ip, usuario, senha, enable, porta)
     try:
         versao = sessao.versao
         onus, cadastro = (_coletar_classico if familia == "classico" else _coletar_config)(sessao, ip)
