@@ -15,6 +15,30 @@ nova entrada que cite a antiga.
 - **Causa:** conferido com `?` na própria OLT, o parâmetro depois de `slot` é `pon`, não `link` (sintaxe da skill, que nunca tinha rodado). Sintaxe certa: `set whitelist phy_addr address <SN> password null action add slot <s> pon <p> onu <n> type <modelo>`, no diretório `onu`.
 - **Correção:** `services/provisionamento_onu.py` (`_comandos_classico`) e `tests/test_provisionamento_onu.py`. Sem agente novo (os comandos vêm do servidor). Os comandos de WAN e bridge da AN5516 continuam sem conferência numa OLT real.
 
+### [2026-12-17] — Chamado manual no padrão do automático, com as câmeras offline e as imagens
+
+**Pedido:** a abertura manual de chamado deve sair igual à automática, já com as câmeras offline na descrição e as
+imagens de referência delas anexadas; o usuário escolhe outras referências, envia fotos do computador ou do celular,
+vê a prévia e só revisa e envia.
+
+**Mudança:**
+- `GET .../chamados/sugestao`: título `<Cliente> POP`, urgência média, categoria Manutenção (id procurado no GLPI) e
+  atribuição ao controller; com câmera offline, a descrição usa `glpi_automatico.texto_cameras_offline` (lista das
+  offline e a seção de câmeras do e-mail de cada gravador, sem traços) e devolve `cameras_offline` com
+  `tem_referencia`. `cameras_offline_do_cliente` passou a aceitar `machine_id` e `maquinas_permitidas`.
+- Rotas novas `GET .../chamados/referencias` (câmeras do Cliente com referência) e
+  `.../referencias/{camera_id}/miniatura` (JPEG 480 px), filtradas pelo Cliente e pelas máquinas do usuário.
+- `POST .../chamados`: `referencias`, `imagens` (até 12 ao todo) e `atribuir_controller`; as imagens entram no corpo
+  do chamado como no automático; urgência 3 leva impacto e prioridade 3.
+- `glpi.imagem_html`: imagem acima de 1,5 MB agora é reduzida para JPEG (1600 px, depois 1024 px) em vez de ficar de
+  fora (referências em 4K e fotos de celular).
+- Painel (`AbrirChamadoModal`): tudo pré-preenchido, caixa "Atribuir a controller", grade de imagens com prévia,
+  zoom e remover, escolha de outras referências com busca e envio de fotos (reduzidas no navegador para JPEG 1600 px).
+
+**Arquivos:** `server/api/routers/glpi.py`, `server/api/services/glpi.py`, `server/api/services/glpi_automatico.py`,
+`server/api/tests/test_glpi_automatico.py`, `server/dashboard/src/api/glpi.ts`,
+`server/dashboard/src/components/glpi/AbrirChamadoModal.tsx`, `PROJECT_SPEC.md`. Sem mudança no agente.
+
 ### [2026-12-17] — Verificação diária das imagens das câmeras (agente 1.2.3)
 
 - **Pedido:** detectar câmera com imagem suja, embaçada, com teia, coberta por mato, virada ou corrompida. Decisões do usuário: a imagem da noite (infravermelho mostra sujeira e teia) é comparada com uma **referência noturna** definida por ele, toda noite; a imagem do dia é comparada com a **referência ideal**, todo dia.

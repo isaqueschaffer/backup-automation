@@ -369,18 +369,27 @@ def _cameras_offline(db: Session, agora: datetime) -> int:
 
 # ── Registro semanal do backup das configurações ────────────────────────────────────────────────
 
-def cameras_offline_do_cliente(db: Session, cliente: Customer, agora: datetime) -> List[dict]:
-    """[{maquina, equipamento, camera, offline_ha, camera_id}] das câmeras offline há LIMIAR_CAMERA_OFFLINE_MIN+ min
-    nos gravadores ativos do Cliente, pelo último status mandado pelo agente."""
+def cameras_offline_do_cliente(db: Session, cliente: Customer, agora: datetime, machine_id=None,
+                               maquinas_permitidas=None) -> List[dict]:
+    """[{maquina, maquina_id, equipamento, nvr_id, camera, canal, offline_ha, camera_id, tem_referencia}] das câmeras
+    offline há LIMIAR_CAMERA_OFFLINE_MIN+ min nos gravadores ativos do Cliente (ou só de `machine_id`), pelo último
+    status mandado pelo agente. `maquinas_permitidas` (ids): usuário que só vê algumas máquinas."""
     from services.camera_offline import formatar_offline_ha, segundos_offline
     from services.galeria_vms import status_por_camera
 
-    nvrs = db.query(NVR).join(Machine, NVR.machine_id == Machine.id).filter(
+    consulta = db.query(NVR).join(Machine, NVR.machine_id == Machine.id).filter(
         Machine.customer_id == cliente.id, Machine.active.is_(True), NVR.active.is_(True),
         NVR.tipo.in_(TIPOS_COM_CAMERAS),
-    ).order_by(Machine.name, NVR.name).all()
+    )
+    if machine_id is not None:
+        consulta = consulta.filter(Machine.id == machine_id)
+    if maquinas_permitidas is not None:
+        consulta = consulta.filter(Machine.id.in_(list(maquinas_permitidas)))
+    nvrs = consulta.order_by(Machine.name, NVR.name).all()
     saida = []
     for nvr in nvrs:
+        com_referencia = {cid for (cid,) in db.query(NVRCamera.id).filter(
+            NVRCamera.nvr_id == nvr.id, NVRCamera.perfect_image_base64.isnot(None))}
         cameras = db.query(NVRCamera).options(load_only(
             NVRCamera.id, NVRCamera.nvr_id, NVRCamera.canal, NVRCamera.nome, NVRCamera.pasta_gravacao,
         )).filter(NVRCamera.nvr_id == nvr.id).order_by(NVRCamera.canal).all()
@@ -392,9 +401,41 @@ def cameras_offline_do_cliente(db: Session, cliente: Customer, agora: datetime) 
             segundos, aprox = segundos_offline(st, agora) if st else (None, False)
             if segundos is None or segundos < LIMIAR_CAMERA_OFFLINE_MIN * 60:
                 continue
-            saida.append({"maquina": nvr.machine.name, "equipamento": nvr.name, "camera": cam.nome,
-                          "offline_ha": formatar_offline_ha(segundos, aprox), "camera_id": cam.id})
+            saida.append({"maquina": nvr.machine.name, "maquina_id": nvr.machine_id, "equipamento": nvr.name,
+                          "nvr_id": nvr.id, "camera": cam.nome, "canal": cam.canal,
+                          "offline_ha": formatar_offline_ha(segundos, aprox), "camera_id": cam.id,
+                          "tem_referencia": cam.id in com_referencia})
     return saida
+
+
+def texto_cameras_offline(db: Session, cliente: Customer, offline: List[dict], quando: datetime,
+                          com_imagens: bool = True) -> str:
+    """Descrição do chamado manual de câmeras offline no padrão do automático (formato do e-mail, sem traços):
+    cabeçalho, a lista das câmeras offline e, por máquina, a seção "Verificação de Câmeras" de cada gravador.
+    Texto simples (sem as marcas de negrito): o painel mostra num campo de texto para revisar."""
+    from services.email_service import _b, _build_camera_section
+
+    texto = _cabecalho(f"{cliente.name} - Câmeras offline", quando)
+    texto += f"\n{_b(f'Câmeras offline agora ({len(offline)}):')}\n"
+    texto += "".join(f"❌ {c['maquina']} > {c['equipamento']} > {c['camera']} (offline {c['offline_ha']})\n"
+                     for c in offline)
+    por_maquina: Dict[str, List] = {}
+    for c in offline:
+        lista = por_maquina.setdefault(c["maquina"], [])
+        if c["nvr_id"] not in lista:
+            lista.append(c["nvr_id"])
+    for nome_maquina, nvr_ids in por_maquina.items():
+        texto += "\n" + _b(f"Máquina: {nome_maquina}") + "\n"
+        numero = 1
+        for nvr in db.query(NVR).filter(NVR.id.in_(nvr_ids)).order_by(NVR.name).all():
+            cameras = nvr.last_recording_status if isinstance(nvr.last_recording_status, list) else []
+            if cameras:
+                texto += _build_camera_section([{"nome": nvr.name, "tipo": nvr.tipo, "status": "OK", "cameras": cameras}],
+                                               numero)
+                numero += 1
+    if com_imagens:
+        texto += "\nImagens de referência abaixo.\n"
+    return sem_tracos(texto).replace("\x01", "").replace("\x02", "")
 
 
 def _texto_backup(db: Session, cliente: Customer, rodada: CustomerBackupRun, offline: List[dict]) -> str:
