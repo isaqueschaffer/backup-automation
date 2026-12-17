@@ -9,6 +9,16 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-17] — UNM2000 sem exportar backup ("backup task error"): PYTHONHOME dos serviços (correção no servidor, sem código)
+
+- **Problema**: o backup da OLT UNM2000 falhava com "backup task error". O UNM parou de gerar o `*_allback.zip`, e o agente não tinha o que copiar. A mesma falha já tinha acontecido em 18/11/2026 no UNM2000 da Trilan OLT (192.168.75.27). Lá o log do UNM mostrava `Init directory for database ... error` e `Get table list from <db> error`.
+- **Causa**: o exportador do UNM (serviços `UNMCMService` e `UNMCMAgent`) usa um Python 2.7 embutido (`<UNM>\platform\thirdparty\win32_vc9_x86\...\python27.dll`). Esse Python só acha a biblioteca padrão pela variável `PYTHONHOME`. A variável sumiu do sistema, provavelmente quando instalaram um Python 3 na máquina. Sem ela, o Python do UNM quebra com "No module named site" e a exportação falha.
+- **Correção**: criar `PYTHONHOME=<UNM>\platform\thirdparty\win32_vc9_x86\Python27` só nos dois serviços do UNM, no valor `Environment` (REG_MULTI_SZ) de `HKLM\SYSTEM\CurrentControlSet\Services\UNMCMService` e `...\UNMCMAgent`. Não criar no sistema inteiro, para não quebrar o Python 3. Depois, reiniciar os dois serviços (a gerência do UNM fica fora por alguns instantes; combinar o horário com o cliente). Com isso a exportação voltou e o backup deu OK, também em 17/12/2026.
+- **Como diagnosticar**: ver a data do último `*_allback.zip` no `emsback`; procurar "No module named site" nos `.log` do UNM; ler o `Environment` dos dois serviços; ver se há Python 3 instalado (`where.exe python` e a lista de programas instalados, com a data). Se o `PYTHONHOME` estiver certo, a causa é outra: verificar o espaço em disco e os serviços do UNM e do banco.
+- **Arquivos**: nenhum (correção feita no servidor do cliente).
+
+---
+
 ### [2026-12-17] — Relatório mensal por Cliente/Setor e senha provisória gerada pelo sistema
 
 - **Pedido**: aproveitar o histórico para um relatório mensal de cada Cliente/Setor, baixado por botão; e, ao cadastrar um usuário, gerar uma senha aleatória e obrigar a troca no primeiro login.
