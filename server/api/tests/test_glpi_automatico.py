@@ -386,3 +386,123 @@ def test_chamado_da_camera_traz_a_secao_de_cameras_do_email(db):
     assert "Verificação de Câmeras dos CFTVs" in texto and "Total de câmeras: 2" in texto
     assert "Câmeras offline: 1" in texto and "❌ P1: (OFFLINE)" in texto
     assert "─" not in texto and "═" not in texto
+
+
+# ── Chamado manual no padrão do automático ──────────────────────────────────────────────────────
+
+def _ctx_rota():
+    from types import SimpleNamespace
+    return SimpleNamespace(super_admin=True, conta_id=None, feito_por="teste@trilan", email="teste@trilan",
+                           maquinas_permitidas=None)
+
+
+def _foto(largura=64, altura=36, ruido=False, formato="JPEG"):
+    import io
+    import os
+    from PIL import Image
+    img = (Image.frombytes("RGB", (largura, altura), os.urandom(largura * altura * 3)) if ruido
+           else Image.new("RGB", (largura, altura), (40, 120, 200)))
+    saida = io.BytesIO()
+    img.save(saida, formato)
+    return base64.b64encode(saida.getvalue()).decode()
+
+
+def _cenario_manual(db):
+    conta, cliente, maquina, nvr = _cenario(db, ativo=False)
+    desde = (datetime.utcnow() - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%S")
+    nvr.last_recording_status = [
+        {"canal": 1, "nome": "P1", "status_comunicacao": "OFFLINE", "status_gravacao": "SEM_GRAVACAO", "offline_desde": desde},
+        {"canal": 2, "nome": "P2", "status_comunicacao": "OFFLINE", "status_gravacao": "SEM_GRAVACAO", "offline_desde": desde},
+        {"canal": 3, "nome": "P3", "status_comunicacao": "ONLINE", "status_gravacao": "COM_GRAVACAO"}]
+    p1 = NVRCamera(id=uuid.uuid4(), nvr_id=nvr.id, canal=1, nome="P1", perfect_image_base64=_foto())
+    p2 = NVRCamera(id=uuid.uuid4(), nvr_id=nvr.id, canal=2, nome="P2")
+    p3 = NVRCamera(id=uuid.uuid4(), nvr_id=nvr.id, canal=3, nome="P3", perfect_image_base64="data:image/jpeg;base64," + _foto())
+    db.add_all([p1, p2, p3])
+    db.commit()
+    return cliente, maquina, p1, p2, p3
+
+
+def test_sugestao_manual_no_padrao_do_automatico_com_as_cameras_offline(db):
+    from routers import glpi as rotas
+    cliente, _, p1, p2, _ = _cenario_manual(db)
+    with patch.object(rotas, "obter_cliente", return_value=cliente), \
+         patch.object(auto, "id_da_categoria", return_value=21):
+        s = rotas.sugerir_chamado_cliente(cliente.id, machine_id=None, db=db, ctx=_ctx_rota())
+    assert s.titulo == "Navarro POP" and s.urgencia == 3 and s.categoria_id == 21 and s.atribuir_a == "controller"
+    assert [(c.camera, c.tem_referencia) for c in s.cameras_offline] == [("P1", True), ("P2", False)]
+    assert "Câmeras offline agora (2):" in s.descricao and "❌ Servidor > NVR Portaria > P1" in s.descricao
+    assert "Máquina: Servidor" in s.descricao and "Verificação de Câmeras dos CFTVs" in s.descricao
+    assert "Imagens de referência abaixo." in s.descricao
+    assert "\x01" not in s.descricao and "─" not in s.descricao and "═" not in s.descricao
+
+
+def test_sugestao_manual_sem_camera_offline_lista_os_problemas(db):
+    from routers import glpi as rotas
+    _, cliente, _, _ = _cenario(db, ativo=False)
+    with patch.object(rotas, "obter_cliente", return_value=cliente), \
+         patch.object(rotas, "problemas_das_maquinas", return_value=(None, [{"maquina": "Servidor", "problema": "agente offline"}])), \
+         patch.object(auto, "id_da_categoria", side_effect=glpi.GlpiErro("fora")):
+        s = rotas.sugerir_chamado_cliente(cliente.id, machine_id=None, db=db, ctx=_ctx_rota())
+    assert s.titulo == "Navarro POP" and s.cameras_offline == [] and s.categoria_id is None
+    assert "Servidor: agente offline" in s.descricao
+
+
+def test_referencias_so_do_cliente_e_miniatura_em_jpeg(db):
+    from fastapi import HTTPException
+    from routers import glpi as rotas
+    cliente, _, p1, _, p3 = _cenario_manual(db)
+    _, outro, _, nvr_outro = _cenario(db, ativo=False)
+    alheia = NVRCamera(id=uuid.uuid4(), nvr_id=nvr_outro.id, canal=1, nome="Alheia", perfect_image_base64=_foto())
+    db.add(alheia)
+    db.commit()
+    with patch.object(rotas, "obter_cliente", return_value=cliente):
+        lista = rotas.listar_referencias_chamado(cliente.id, machine_id=None, db=db, ctx=_ctx_rota())
+        assert [c.camera for c in lista] == ["P1", "P3"]
+        r = rotas.miniatura_referencia_chamado(cliente.id, p3.id, db=db, ctx=_ctx_rota())
+        assert r.media_type == "image/jpeg" and r.body[:2] == b"\xff\xd8"
+        with pytest.raises(HTTPException) as e:
+            rotas.miniatura_referencia_chamado(cliente.id, alheia.id, db=db, ctx=_ctx_rota())
+        assert e.value.status_code == 404
+
+
+def test_abrir_manual_anexa_referencias_e_fotos_e_atribui(db):
+    from fastapi import HTTPException
+    from routers import glpi as rotas
+    cliente, _, p1, _, _ = _cenario_manual(db)
+    _, outro, _, nvr_outro = _cenario(db, ativo=False)
+    alheia = NVRCamera(id=uuid.uuid4(), nvr_id=nvr_outro.id, canal=1, nome="Alheia", perfect_image_base64=_foto())
+    db.add(alheia)
+    db.commit()
+    alheia_id = alheia.id  # a rota fecha a sessão antes de falar com o GLPI
+    grande = _foto(1400, 1000, ruido=True, formato="PNG")  # passa de 1,5 MB: é reduzida, não descartada
+    assert len(base64.b64decode(grande)) > glpi.TAMANHO_MAX_IMAGEM
+    corpo = rotas.GlpiNovoChamadoRequest(
+        titulo="Navarro POP", descricao="Câmeras offline", urgencia=3, categoria_id=21,
+        referencias=[p1.id, p1.id], imagens=[rotas.GlpiImagemAnexo(nome="foto do poste.png", image_base64=grande)],
+        atribuir_controller=True)
+    with patch.object(rotas, "obter_cliente", return_value=cliente), \
+         patch.object(glpi, "criar_chamado", return_value={"id": 777, "link": "x"}) as criar, \
+         patch.object(auto, "_atribuir_ao_controller") as atribuir:
+        r = rotas.abrir_chamado_cliente(cliente.id, corpo, db=db, ctx=_ctx_rota())
+    assert r == {"id": 777, "link": "x"}
+    kw = criar.call_args.kwargs
+    assert kw["urgencia"] == kw["impacto"] == kw["prioridade"] == 3 and kw["categoria_id"] == 21
+    extra = kw["html_extra"]
+    assert extra.count("<img ") == 2  # referência repetida entra uma vez
+    assert "Imagem de referência: Servidor &gt; NVR Portaria &gt; P1" in extra and "foto do poste.png" in extra
+    assert 'src="data:image/jpeg;base64,' in extra.split("foto do poste.png", 1)[1]
+    atribuir.assert_called_once_with(777)
+
+    with patch.object(rotas, "obter_cliente", return_value=cliente), \
+         patch.object(glpi, "criar_chamado") as criar:
+        with pytest.raises(HTTPException) as e:
+            rotas.abrir_chamado_cliente(cliente.id, rotas.GlpiNovoChamadoRequest(
+                titulo="Navarro POP", descricao="x", referencias=[alheia_id]), db=db, ctx=_ctx_rota())
+        assert e.value.status_code == 404
+        with pytest.raises(HTTPException) as e:
+            rotas.abrir_chamado_cliente(cliente.id, rotas.GlpiNovoChamadoRequest(
+                titulo="Navarro POP", descricao="x",
+                imagens=[rotas.GlpiImagemAnexo(nome="texto.txt", image_base64=base64.b64encode(b"oi").decode())]),
+                db=db, ctx=_ctx_rota())
+        assert e.value.status_code == 422 and "texto.txt" in e.value.detail
+    criar.assert_not_called()

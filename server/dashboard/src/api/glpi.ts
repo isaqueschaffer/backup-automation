@@ -46,11 +46,25 @@ export interface GlpiChamados {
   chamados: GlpiChamado[];
 }
 
+export interface GlpiCameraReferencia {
+  camera_id: string;
+  maquina: string;
+  equipamento: string;
+  camera: string;
+  offline_ha?: string | null;
+  tem_referencia: boolean;
+}
+
 export interface GlpiSugestao {
   glpi_entidade_id: number | null;
   glpi_entidade_nome: string | null;
   titulo: string;
   descricao: string;
+  // Padrão do chamado automático
+  categoria_id?: number | null;
+  urgencia?: number;
+  atribuir_a?: string;
+  cameras_offline?: GlpiCameraReferencia[];
 }
 
 export type GlpiTipoChamado = "INCIDENTE" | "REQUISICAO";
@@ -62,6 +76,9 @@ export interface GlpiNovoChamado {
   urgencia: number; // 1 (muito baixa) a 5 (muito alta)
   categoria_id?: number | null;
   machine_id?: string | null;
+  referencias?: string[];                              // ids das câmeras: anexa a imagem de referência
+  imagens?: { nome: string; image_base64: string }[];  // enviadas do computador/celular
+  atribuir_controller?: boolean;
 }
 
 export const fetchGlpiStatus = (): Promise<GlpiStatus> =>
@@ -84,6 +101,15 @@ export const fetchChamadosCliente = (customerId: string, soAbertos = false, limi
 export const fetchSugestaoChamado = (customerId: string, machineId?: string | null): Promise<GlpiSugestao> =>
   api.get(`/clients/${customerId}/chamados/sugestao`, { params: machineId ? { machine_id: machineId } : {} })
     .then((r) => r.data);
+
+export const fetchReferenciasChamado = (customerId: string, machineId?: string | null): Promise<GlpiCameraReferencia[]> =>
+  api.get(`/clients/${customerId}/chamados/referencias`, { params: machineId ? { machine_id: machineId } : {} })
+    .then((r) => r.data);
+
+// Miniatura da imagem de referência (JPEG pequeno) como URL local; quem usa revoga com URL.revokeObjectURL
+export const fetchMiniaturaReferencia = (customerId: string, cameraId: string): Promise<string> =>
+  api.get(`/clients/${customerId}/chamados/referencias/${cameraId}/miniatura`, { responseType: "blob" })
+    .then((r) => URL.createObjectURL(r.data as Blob));
 
 export const abrirChamadoGlpi = (customerId: string, dados: GlpiNovoChamado): Promise<{ id: number; link: string }> =>
   api.post(`/clients/${customerId}/chamados`, dados).then((r) => r.data);
