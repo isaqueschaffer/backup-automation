@@ -231,18 +231,9 @@ def baixar_relatorio_periodo(
         m = obter_maquina(db, ctx, mid)
         escolhidas[m.id] = m
 
-    # Uma parte por Cliente/Setor, em ordem alfabética; máquina sem Cliente vai para o fim
-    por_cliente = {}
-    for m in escolhidas.values():
-        por_cliente.setdefault(m.customer_id, []).append(m)
-    clientes_obj = {m.customer_id: m.customer for m in escolhidas.values() if m.customer is not None}
-    conta = next((c.conta for c in clientes_obj.values()), None)
+    conta = next((m.conta for m in escolhidas.values() if m.conta is not None), None)
     rotulos = rotulos_da_conta(conta)
-    grupos = sorted(
-        ((clientes_obj[cid].name if cid in clientes_obj else f"Sem {rotulos['grupo_singular'].lower()}",
-          sorted(ms, key=lambda m: (m.name or "").lower()))
-         for cid, ms in por_cliente.items()),
-        key=lambda g: (g[0].startswith("Sem "), g[0].lower()))
+    grupos = relatorio_periodo.agrupar_por_cliente(list(escolhidas.values()), rotulos["grupo_singular"])
 
     if not _vagas_relatorio.acquire(blocking=False):
         raise HTTPException(status_code=429, detail="Há outros relatórios sendo gerados agora. Tente de novo em alguns segundos.")

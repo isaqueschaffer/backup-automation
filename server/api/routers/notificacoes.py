@@ -31,7 +31,8 @@ from schemas import (
 from services.camera_offline import opcoes_cameras_sem_fotos, segundos_offline
 from services.escopo import filtrar_maquinas, filtrar_por_conta
 from services.galeria_vms import status_por_camera
-from services.notificacoes import CATEGORIAS_OLT, TIPOS, id_central, resolver, verificar_alarmes_equipamento, verificar_olt_equipamento
+from services.notificacoes import (CATEGORIAS_OLT, TIPOS, TODOS_OS_TIPOS, id_central, resolver, tipos_disponiveis,
+                                   verificar_alarmes_equipamento, verificar_olt_equipamento)
 
 router = APIRouter(prefix="/api/v1/notificacoes", tags=["Notificações"])
 
@@ -94,6 +95,16 @@ def salvar_minhas_notificacoes(
     usuario.notif_tipos = body.notif_tipos if body.notif_email else None
     db.commit()
     return {"notif_email": usuario.notif_email, "notif_tipos": usuario.notif_tipos}
+
+
+@router.get("/tipos-disponiveis")
+def listar_tipos_disponiveis(db: Session = Depends(get_db), ctx: Contexto = Depends(get_contexto)):
+    """Tipos de notificação que a conta pode usar, pelos equipamentos cadastrados nela (ex.: sem PABX, sem os avisos
+    de PABX; sem OLT, sem ONU, sinal óptico e licença). A aba Notificações só mostra estes. O super admin vê todos
+    (`todos: true`)."""
+    if ctx.papel == "SUPER_ADMIN" or not ctx.conta_id:
+        return {"todos": True, "tipos": list(TODOS_OS_TIPOS)}
+    return {"todos": False, "tipos": tipos_disponiveis(db, ctx.conta_id)}
 
 
 @router.get("/config", response_model=List[ConfiguracaoNotificacaoResponse])

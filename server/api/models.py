@@ -5,8 +5,8 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
-    JSON, BigInteger, Boolean, CheckConstraint, Column, Date, DateTime, ForeignKey, Index, Integer, String, Text,
-    UniqueConstraint,
+    JSON, BigInteger, Boolean, CheckConstraint, Column, Date, DateTime, ForeignKey, Index, Integer, LargeBinary, String,
+    Text, UniqueConstraint,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.orm import deferred, relationship
@@ -573,6 +573,9 @@ class NotificacaoEmailReenvio(Base):
     assunto = Column(String(255), nullable=False)
     texto = Column(Text, nullable=False)
     corpo_html = Column(Text, nullable=False)
+    # Relatório de 24 h em PDF anexado ao e-mail diário (desde 17/12/2026); None = e-mail sem anexo
+    anexo = Column(LargeBinary, nullable=True)
+    anexo_nome = Column(String(255), nullable=True)
     tentativas_feitas = Column(Integer, nullable=False, default=1)  # a do horário normal já conta
     proxima_tentativa_em = Column(DateTime, nullable=False, index=True)
     criado_em = Column(DateTime, default=datetime.utcnow, nullable=False)

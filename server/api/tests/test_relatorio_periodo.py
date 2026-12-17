@@ -192,3 +192,13 @@ def test_duracao_legivel():
     assert relatorio_pdf._duracao(30) == "< 1 min"
     assert relatorio_pdf._duracao(3725) == "1 h 2 min"
     assert relatorio_pdf._duracao(2 * 86400 + 7 * 3600) == "2 dias 7 h"
+
+
+def test_relatorio_de_24h_do_email_diario(db):
+    """O PDF de verdade que vai anexado ao e-mail diário (services/notificacoes._relatorio_24h)."""
+    from services import notificacoes
+    conta, _, _, m, m2, m3, _ = _cenario(db)
+    pdf, nome, frase = notificacoes._relatorio_24h(db, conta, None, AGORA)
+    assert pdf.startswith(b"%PDF") and nome == "Relatorio_24h_2026-12-17.pdf" and "(3 máquina(s))" in frase
+    assert "(1 máquina(s))" in notificacoes._relatorio_24h(db, conta, frozenset({m2.id}), AGORA)[2]
+    assert notificacoes._relatorio_24h(db, conta, frozenset(), AGORA) == (None, None, None)

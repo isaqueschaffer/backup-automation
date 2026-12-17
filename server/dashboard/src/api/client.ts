@@ -342,6 +342,9 @@ export const salvarMinhasNotificacoes = (data: MinhasNotificacoes): Promise<Minh
 
 export const fetchConfigNotificacoes = (): Promise<ConfiguracaoNotificacao[]> =>
   api.get("/notificacoes/config").then((r) => r.data);
+// Tipos de notificação que a conta pode usar, pelos equipamentos cadastrados; o super admin recebe todos (todos=true)
+export const fetchTiposDisponiveis = (): Promise<{ todos: boolean; tipos: TipoNotificacao[] }> =>
+  api.get("/notificacoes/tipos-disponiveis").then((r) => r.data);
 
 export const atualizarConfigNotificacao = (tipo: TipoNotificacao, ativo: boolean): Promise<ConfiguracaoNotificacao> =>
   api.put(`/notificacoes/config/${tipo}`, { ativo }).then((r) => r.data);

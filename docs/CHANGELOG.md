@@ -9,6 +9,15 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-17] — Notificações só dos equipamentos cadastrados e relatório de 24 h no e-mail diário
+
+- **Pedido**: a aba Notificações deve mostrar só as notificações dos equipamentos cadastrados (o super admin continua vendo todas), e o e-mail diário com o resumo das notificações deve levar o relatório de 24 h.
+- **Aba Notificações**: nova rota `GET /notificacoes/tipos-disponiveis` diz quais tipos a conta pode usar, pelas máquinas e equipamentos ativos dela (ex.: sem PABX, somem "PABX" e "Ramal do PABX"; OLT VSOL ou Huawei não mostra a licença da UNM2000; só Mikrotik não mostra o disco do servidor). As preferências gerais, os cards Câmeras offline, OLTs e Alarmes e a lista "O que eu recebo por e-mail" seguem essa lista. Super admin: todos. A tela de usuários da conta (Minha Conta) não mudou. Tipos já escolhidos antes continuam salvos, só não aparecem.
+- **E-mail diário (7h)**: leva em anexo o PDF das últimas 24 h (o mesmo do botão Relatório da aba Clientes/Setores), com as máquinas que cada pessoa vê, e passa a sair **todo dia**, mesmo sem avisos ("nenhum aviso" no assunto). Quem recebe os mesmos avisos e as mesmas máquinas vai no mesmo e-mail. Conta vencida ou suspensa não recebe o relatório (os avisos continuam). Se o PDF falhar, o e-mail sai sem ele (no log). A nova tentativa depois de falha do SMTP sai com o anexo (colunas `anexo`/`anexo_nome` em `notificacoes_email_reenvio`). Na primeira rodada depois da publicação, o sistema só marca o horário (Setting `notificacoes_relatorio_diario`), para não disparar e-mails no meio do dia; o primeiro relatório sai às 7h seguintes.
+- **Arquivos**: `services/notificacoes.py` (`TODOS_OS_TIPOS`, `tipos_disponiveis`, `enviar_resumo_diario`, `_relatorio_24h`), `services/relatorio_periodo.py` (`agrupar_por_cliente`, agora usado pela rota do relatório e pelo e-mail), `routers/notificacoes.py`, `routers/customers.py`, `models.py` e `main.py` (colunas do reenvio); testes `test_tipos_notificacao.py` (novo), `test_resumo_diario_notificacoes.py`, `test_relatorio_periodo.py`; painel: `NotificacoesPage.tsx`, `MinhasNotificacoesCard.tsx`, `Contas/NotificacoesUsuarioCampo.tsx`, `api/client.ts`.
+
+---
+
 ### [2026-12-17] — Relatório de período na aba Clientes/Setores (no lugar do relatório mensal)
 
 - **Pedido**: o relatório feito com o histórico deixa de ser por Cliente e passa para a aba Clientes/Setores, com escolha de quais Clientes ou máquinas entram e do período (24 h, semanal, mensal, 90 dias, 1 ano ou datas), como no Histórico da máquina.

@@ -78,6 +78,20 @@ def dados_da_maquina(db: Session, machine: Machine, periodo: Dict[str, Any], ago
     }
 
 
+def agrupar_por_cliente(maquinas: Sequence[Machine], rotulo_singular: str) -> List[Tuple[str, List[Machine]]]:
+    """Uma parte por Cliente/Setor, em ordem alfabética, com as máquinas em ordem de nome; máquina sem Cliente vai
+    para o fim, em "Sem cliente" (ou "Sem setor")."""
+    por_cliente: Dict[Any, List[Machine]] = {}
+    nomes: Dict[Any, str] = {}
+    for m in maquinas:
+        por_cliente.setdefault(m.customer_id, []).append(m)
+        if m.customer is not None:
+            nomes[m.customer_id] = m.customer.name
+    sem = f"Sem {rotulo_singular.lower()}"
+    grupos = [(nomes.get(cid, sem), sorted(ms, key=lambda m: (m.name or "").lower())) for cid, ms in por_cliente.items()]
+    return sorted(grupos, key=lambda g: (g[0] == sem, g[0].lower()))
+
+
 def montar(db: Session, grupos: Sequence[Tuple[str, List[Machine]]], periodo: Dict[str, Any],
            agora: Optional[datetime] = None) -> Dict[str, Any]:
     """`grupos`: [(nome do Cliente/Setor, máquinas)], na ordem em que saem no PDF. `periodo`: saída de
