@@ -13,11 +13,12 @@ export const TIPOS_EMAIL_NOTIFICACAO: { valor: string; rotulo: string }[] = [
   { valor: "PERSONALIZADA", rotulo: "Notificações personalizadas" },
 ];
 
-export default function NotificacoesUsuarioCampo({ ativo, onAtivo, tipos, onTipos, rotuloAtivo = "Receber as notificações no e-mail deste usuário" }: {
+export default function NotificacoesUsuarioCampo({ ativo, onAtivo, tipos, onTipos, disponiveis = null, rotuloAtivo = "Receber as notificações no e-mail deste usuário" }: {
   ativo: boolean;
   onAtivo: (v: boolean) => void;
   tipos: string[] | null; // null = todos os tipos
   onTipos: (v: string[] | null) => void;
+  disponiveis?: string[] | null; // só estes tipos aparecem para marcar (equipamentos da conta); null = todos
   rotuloAtivo?: string;
 }) {
   const marcados = new Set(tipos || []);
@@ -43,7 +44,7 @@ export default function NotificacoesUsuarioCampo({ ativo, onAtivo, tipos, onTipo
           </label>
           {tipos !== null && (
             <div style={{ display: "grid", gap: 4, paddingLeft: 22 }}>
-              {TIPOS_EMAIL_NOTIFICACAO.map(t => (
+              {TIPOS_EMAIL_NOTIFICACAO.filter(t => !disponiveis || disponiveis.includes(t.valor)).map(t => (
                 <label key={t.valor} style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontSize: 13 }}>
                   <input type="checkbox" checked={marcados.has(t.valor)} onChange={() => alternar(t.valor)} />
                   {t.rotulo}
@@ -55,7 +56,8 @@ export default function NotificacoesUsuarioCampo({ ativo, onAtivo, tipos, onTipo
       )}
       <div className="text-xs text-muted" style={{ marginTop: 4 }}>
         Só das máquinas que o usuário enxerga. O e-mail de backup continua sendo a lista de cada máquina/cliente.
-        O e-mail de contato da conta recebe sempre. Os avisos chegam juntos, em um e-mail por dia, às 7h.
+        O e-mail de contato da conta recebe sempre. Os avisos chegam juntos, em um e-mail por dia, às 7h, com o relatório
+        das últimas 24 horas em PDF (o e-mail sai todo dia, mesmo sem avisos).
       </div>
     </div>
   );

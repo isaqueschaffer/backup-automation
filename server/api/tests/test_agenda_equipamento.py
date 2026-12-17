@@ -9,7 +9,6 @@ from services.agenda import (
     equipamentos_atrasados,
     maquinas_do_horario,
     montar_agenda,
-    proxima_ocorrencia,
     sem_backup_desde_o_agendado,
     ultima_ocorrencia,
 )
@@ -38,14 +37,13 @@ def test_montar_normaliza():
     assert montar_agenda("DIARIA", 24, 0) is None
 
 
-def test_ultima_e_proxima_ocorrencia():
+def test_ultima_ocorrencia():
     semanal = montar_agenda("SEMANAL", 3, 0, dia_semana=0)  # segunda
     mensal = montar_agenda("MENSAL", 4, 30, dia_mes=1)
     # 30/11/2026 é segunda
     assert ultima_ocorrencia(semanal, datetime(2026, 11, 30, 3, 20)) == datetime(2026, 11, 23, 3, 0)
     assert ultima_ocorrencia(semanal, datetime(2026, 11, 30, 3, 31)) == datetime(2026, 11, 30, 3, 0)
     assert ultima_ocorrencia(mensal, datetime(2026, 11, 30, 10, 0)) == datetime(2026, 11, 1, 4, 30)
-    assert proxima_ocorrencia(mensal, datetime(2026, 11, 30, 10, 0)) == datetime(2026, 12, 1, 4, 30)
 
 
 def test_heranca_cliente_maquina_equipamento():

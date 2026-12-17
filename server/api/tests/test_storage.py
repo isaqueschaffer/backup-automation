@@ -1,9 +1,9 @@
+import io
 import os
 import shutil
 import sys
 import tempfile
 import uuid
-from datetime import datetime, timedelta
 from pathlib import Path
 
 # Add server/api to path
@@ -20,11 +20,16 @@ from services.storage_service import (
     _get_machine_dir_name,
     _sanitize_name,
     get_backup_dir,
-    save_zip,
+    save_zip_stream,
     get_zip_path,
-    delete_old_backups,
 )
 from schemas import TIPOS_EQUIPAMENTO
+
+
+def save_zip(machine_id, machine_name, date_str, device_type, filename, data, customer=None):
+    """Grava como a produção (save_zip_stream, a partir dos bytes) e devolve o caminho."""
+    return save_zip_stream(machine_id, machine_name, date_str, device_type, filename, io.BytesIO(data),
+                           max_bytes=len(data) + 1, customer=customer)[0]
 
 
 def test_sanitize_and_machine_dir_name():
@@ -89,23 +94,6 @@ def test_get_zip_path_new_and_legacy():
     print("  [OK] get_zip_path passed.")
 
 
-def test_delete_old_backups():
-    """Apaga os backup_<DD-MM-AAAA>.zip da pasta da máquina mais antigos que keep_days e preserva o resto."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        settings.BACKUP_STORAGE_PATH = tmpdir
-        c_id = uuid.UUID("550e8400-e29b-41d4-a716-446655440000")
-        antigo = (datetime.utcnow() - timedelta(days=40)).strftime("%d-%m-%Y")
-        recente = (datetime.utcnow() - timedelta(days=5)).strftime("%d-%m-%Y")
-        p_antigo = save_zip(c_id, "Teste 3", antigo, "NVR", f"backup_{antigo}.zip", b"old")
-        p_recente = save_zip(c_id, "Teste 3", recente, "NVR", f"backup_{recente}.zip", b"recent")
-        outro = save_zip(c_id, "Teste 3", antigo, "OLT", "backup_vsol.zip", b"sem data no nome")
-
-        assert delete_old_backups(c_id, "Teste 3", keep_days=30) == 1
-        assert not p_antigo.exists()
-        assert p_recente.exists()
-        assert outro.exists(), "arquivo sem data no nome não é apagado"
-
-
 def test_upload_device_type_validation():
     print("Testing upload device_type normalization and validation...")
     for tipo in ["NVR", "OLT", "ONU", "PABX"]:
@@ -122,7 +110,6 @@ def run_all():
     test_sanitize_and_machine_dir_name()
     test_get_backup_dir_and_save_zip()
     test_get_zip_path_new_and_legacy()
-    test_delete_old_backups()
     test_upload_device_type_validation()
     print("\nALL STORAGE TESTS PASSED SUCCESSFULLY! [OK]")
 

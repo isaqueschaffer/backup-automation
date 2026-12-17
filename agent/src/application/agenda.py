@@ -61,18 +61,6 @@ def do_equipamento(eq: dict, agenda_padrao: dict) -> dict:
     return agenda_padrao
 
 
-def descrever(agenda: Optional[dict]) -> str:
-    """Texto curto da agenda para o log (ex.: 'segunda as 02:00')."""
-    if not agenda:
-        return "sem agenda"
-    hora = f"{agenda['hora']:02d}:{agenda['minuto']:02d}"
-    if agenda["frequencia"] == "SEMANAL":
-        return f"{DIAS_SEMANA[agenda['dia_semana']]} as {hora}"
-    if agenda["frequencia"] == "MENSAL":
-        return f"dia {agenda['dia_mes']} as {hora}"
-    return f"diario as {hora}"
-
-
 def _ocorre_no_dia(agenda: dict, dia: date) -> bool:
     if agenda["frequencia"] == "SEMANAL":
         return dia.weekday() == agenda["dia_semana"]

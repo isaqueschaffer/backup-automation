@@ -9,14 +9,10 @@ import {
   DashboardPublico,
   LinkGerado,
   OpcoesDashboard,
-  TipoWidgetCatalogo,
 } from "../pages/Dashboards/types";
 import { PontosAtencao } from "./types";
 
 // ── Cliente administrativo (usa JWT já configurado) ───────────────────
-
-export const fetchWidgetCatalog = (): Promise<TipoWidgetCatalogo[]> =>
-  api.get("/dashboards/widgets").then((r) => r.data);
 
 export const fetchDashboard = (customerId: string): Promise<DashboardAdmin> =>
   api.get(`/clients/${customerId}/dashboard`).then((r) => r.data);

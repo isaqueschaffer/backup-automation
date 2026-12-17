@@ -88,11 +88,6 @@ export const triggerMachineBackup = (id: string) =>
 // Backup só de um equipamento, fora da agenda dele (agentes < 1.1.75 fazem a máquina inteira)
 export const triggerEquipamentoBackup = (machineId: string, eqId: string) =>
   api.post(`/machines/${machineId}/equipamentos/${eqId}/trigger-backup`).then((r) => r.data);
-// Backup completo guardado no servidor ("só quando pedido"): link assinado de 15 min, aberto direto no navegador
-export const linkBackupGuardado = (machineId: string, eqId: string) =>
-  api.get<{ url: string; expira: string; arquivo: string; tamanho: number }>(
-    `/machines/${machineId}/equipamentos/${eqId}/backup-guardado/link`,
-  ).then((r) => ({ ...r.data, url: `${API_BASE}${r.data.url}` }));
 // Download individual de qualquer equipamento que faz backup (guardado no servidor ou extraído do último ZIP da máquina)
 export const linkBackupIndividual = (machineId: string, eqId: string) =>
   api.get<{ url: string; expira: number; arquivo: string; tamanho?: number | null; origem?: "guardado" | "maquina" }>(
@@ -292,18 +287,26 @@ export const baixarRelatorioEquipamento = async (machineId: string, equipamentoI
 
 // Relatório geral do Cliente/Setor (resumo + cada gravador, OLT e PABX), gerado na hora com a última leitura guardada.
 // 429 = muitos relatórios sendo gerados ao mesmo tempo. Erros vêm dentro do blob: use extractBlobError.
-// Relatório mensal (histórico): meses com dados e o PDF de um mês (AAAA-MM), gerado na hora pelo servidor
-export type MesRelatorio = { mes: string; rotulo: string; parcial: boolean };
-export const fetchMesesRelatorioMensal = (customerId: string): Promise<MesRelatorio[]> =>
-  api.get(`/clients/${customerId}/relatorio-mensal/meses`).then(r => r.data);
-export const baixarRelatorioMensal = async (customerId: string, mes: string): Promise<{ blob: Blob; nome: string }> => {
-  const res = await api.get(`/clients/${customerId}/relatorio-mensal`, { params: { mes }, responseType: "blob" });
-  const nome = /filename="?([^";]+)"?/.exec(String(res.headers["content-disposition"] || ""))?.[1] || `relatorio_${mes}.pdf`;
+export const baixarRelatorioCliente = async (customerId: string): Promise<{ blob: Blob; nome: string }> => {
+  const res = await api.get(`/clients/${customerId}/relatorio-pdf`, { responseType: "blob" });
+  const nome = /filename="?([^";]+)"?/.exec(String(res.headers["content-disposition"] || ""))?.[1] || "relatorio.pdf";
   return { blob: res.data as Blob, nome };
 };
 
-export const baixarRelatorioCliente = async (customerId: string): Promise<{ blob: Blob; nome: string }> => {
-  const res = await api.get(`/clients/${customerId}/relatorio-pdf`, { responseType: "blob" });
+// Relatório de período (histórico), gerado na hora pelo servidor: Clientes/Setores inteiros e/ou máquinas avulsas,
+// num período como o do Histórico (24h, 7d, 30d, 90d, 1a ou as datas de/ate). Um PDF só, uma parte por Cliente.
+// Listas vão repetidas (clientes=a&clientes=b), como o FastAPI lê. Erros vêm dentro do blob: use extractBlobError.
+export const baixarRelatorioPeriodo = async (
+  escolha: { clientes: string[]; maquinas: string[] },
+  periodo: { periodo: string; de?: string; ate?: string },
+): Promise<{ blob: Blob; nome: string }> => {
+  const q = new URLSearchParams();
+  escolha.clientes.forEach(id => q.append("clientes", id));
+  escolha.maquinas.forEach(id => q.append("maquinas", id));
+  q.set("periodo", periodo.periodo);
+  if (periodo.de) q.set("de", periodo.de);
+  if (periodo.ate) q.set("ate", periodo.ate);
+  const res = await api.get(`/clients/relatorio-periodo?${q.toString()}`, { responseType: "blob" });
   const nome = /filename="?([^";]+)"?/.exec(String(res.headers["content-disposition"] || ""))?.[1] || "relatorio.pdf";
   return { blob: res.data as Blob, nome };
 };
@@ -334,6 +337,9 @@ export const salvarMinhasNotificacoes = (data: MinhasNotificacoes): Promise<Minh
 
 export const fetchConfigNotificacoes = (): Promise<ConfiguracaoNotificacao[]> =>
   api.get("/notificacoes/config").then((r) => r.data);
+// Tipos de notificação que a conta pode usar, pelos equipamentos cadastrados; o super admin recebe todos (todos=true)
+export const fetchTiposDisponiveis = (): Promise<{ todos: boolean; tipos: TipoNotificacao[] }> =>
+  api.get("/notificacoes/tipos-disponiveis").then((r) => r.data);
 
 export const atualizarConfigNotificacao = (tipo: TipoNotificacao, ativo: boolean): Promise<ConfiguracaoNotificacao> =>
   api.put(`/notificacoes/config/${tipo}`, { ativo }).then((r) => r.data);

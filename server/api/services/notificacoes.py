@@ -13,7 +13,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session, selectinload
 
 from models import (ConfiguracaoNotificacao, Conta, Machine, NotificacaoEmailFila, NotificacaoEmailReenvio,
-                    NotificacaoPersonalizada, NVR, NVRCamera, Notificacao, Usuario)
+                    NotificacaoPersonalizada, NVR, NVRCamera, Notificacao, Setting, Usuario)
 from services import eventos_sistema
 from services import pabx as servico_pabx
 from services.camera_offline import formatar_offline_ha, opcoes_cameras_sem_fotos, segundos_offline
@@ -26,6 +26,9 @@ from services.licenca_unm import licenca_da_config
 logger = logging.getLogger("trilan.notificacoes")
 
 TIPOS = ("LICENCA_UNM2000", "BACKUP_FALHOU", "AGENTE_OFFLINE", "DISCO_SERVIDOR", "PABX", "PABX_RAMAL")  # tipos com preferência geral por conta (ConfiguracaoNotificacao)
+# Todos os tipos que a aba Notificações e "O que eu recebo por e-mail" podem mostrar, na ordem da tela
+TODOS_OS_TIPOS = ("BACKUP_FALHOU", "AGENTE_OFFLINE", "DISCO_SERVIDOR", "CAMERA_OFFLINE", "ONU_OFFLINE", "SINAL_OPTICO",
+                  "LICENCA_UNM2000", "ALARME", "ANTENA_OFFLINE", "PABX", "PABX_RAMAL", "PERSONALIZADA")
 LIMIAR_LICENCA_DIAS = 10          # a partir de quantos dias antes do vencimento o alerta (e o e-mail diário) começam
 LIMIAR_AGENTE_OFFLINE_MIN = 15    # máquina ativa sem contato por mais que isso = notificação (o status "ao vivo" usa 180s)
 LIMIAR_CAMERA_OFFLINE_MIN = 15    # câmera marcada para notificar, offline por mais que isso = notificação
@@ -151,6 +154,43 @@ def _enviar_email(db: Session, conta: Conta, assunto: str, texto_puro: str, corp
     return True
 
 
+# ─── Tipos disponíveis na conta ────────────────────────────────────────────────────────────────────────────
+TIPOS_COM_CAMERAS = ("NVR", "DIGIFORT", "DEFENSE")   # os mesmos do card "Câmeras offline" (routers/notificacoes.py)
+
+
+def tipos_disponiveis(db: Session, conta_id) -> list:
+    """Tipos de notificação que fazem sentido para a conta, pelas máquinas e equipamentos ativos cadastrados nela
+    (desde 17/12/2026; a aba Notificações só mostra estes, menos para o super admin, que vê todos):
+    máquina -> backup com erro e agente offline; máquina Windows -> disco do servidor; NVR/Digifort/Defense ->
+    câmera offline; OLT -> ONU offline e sinal óptico (e licença, se for UNM2000 ou sem fabricante, como nos
+    cadastros antigos); Defense -> alarmes; antena; PABX -> PABX e ramal. Personalizada vale sempre."""
+    tipos = {"PERSONALIZADA"}
+    maquinas = db.query(Machine.agente_tipo).filter(Machine.conta_id == conta_id, Machine.active == True).all()  # noqa: E712
+    if maquinas:
+        tipos |= {"BACKUP_FALHOU", "AGENTE_OFFLINE"}
+    if any((agente or "WINDOWS").upper() != "MIKROTIK" for (agente,) in maquinas):
+        tipos.add("DISCO_SERVIDOR")
+    equipamentos = db.query(NVR.tipo, NVR.config_extra).join(Machine, NVR.machine_id == Machine.id).filter(
+        Machine.conta_id == conta_id, Machine.active == True, NVR.active == True,  # noqa: E712
+    ).all()
+    for tipo, extra in equipamentos:
+        tipo = (tipo or "").upper()
+        if tipo in TIPOS_COM_CAMERAS:
+            tipos.add("CAMERA_OFFLINE")
+        if tipo == "DEFENSE":
+            tipos.add("ALARME")
+        if tipo == "OLT":
+            tipos |= {"ONU_OFFLINE", "SINAL_OPTICO"}
+            fabricante = str((extra or {}).get("fabricante_olt") or "") if isinstance(extra, dict) else ""
+            if not fabricante or "unm" in fabricante.lower():
+                tipos.add("LICENCA_UNM2000")
+        if tipo == "ANTENA":
+            tipos.add("ANTENA_OFFLINE")
+        if tipo == "PABX":
+            tipos |= {"PABX", "PABX_RAMAL"}
+    return [t for t in TODOS_OS_TIPOS if t in tipos]
+
+
 # ─── E-mail diário ─────────────────────────────────────────────────────────────────────────────────────────
 HORA_RESUMO_UTC = 10        # 7h em Brasília (UTC-3, sem horário de verão)
 GUARDA_FILA_DIAS = 30       # linhas já enviadas ficam esse tempo (consulta de "o que foi no e-mail") e são apagadas
@@ -169,44 +209,58 @@ def _hora_brasilia(momento: datetime) -> str:
     return (momento - timedelta(hours=3)).strftime("%d/%m %H:%M")
 
 
-def _montar_resumo(itens: list, dia: str) -> tuple:
-    """(assunto, texto, html) do e-mail diário com os avisos `itens` (NotificacaoEmailFila), do mais antigo ao mais novo."""
+def _montar_resumo(itens: list, dia: str, relatorio: Optional[str] = None) -> tuple:
+    """(assunto, texto, html) do e-mail diário com os avisos `itens` (NotificacaoEmailFila), do mais antigo ao mais
+    novo. `relatorio`: frase sobre o PDF de 24 h anexado (None = sem anexo). Sem avisos, o e-mail diz isso e só leva
+    o relatório."""
     total = len(itens)
     mostrados = itens[:LIMITE_ITENS_EMAIL]
-    assunto = f"Resumo das notificações de {dia}: {total} aviso(s)"
-    linhas = [f"Avisos das últimas 24 horas ({total}):", ""]
-    partes = [f"<p>Avisos das últimas 24 horas (<strong>{total}</strong>):</p>",
-              "<table style='border-collapse:collapse;width:100%;font-family:Arial,sans-serif;font-size:14px'>"]
-    for item in mostrados:
-        hora = _hora_brasilia(item.criado_em)
-        linhas += [f"[{hora}] {item.assunto}", item.texto, ""]
-        partes.append(
-            "<tr><td style='vertical-align:top;padding:8px 10px;border-top:1px solid #ddd;color:#666;white-space:nowrap'>"
-            f"{html.escape(hora)}</td><td style='padding:8px 10px;border-top:1px solid #ddd'>"
-            f"<strong>{html.escape(item.assunto)}</strong>{item.corpo_html}</td></tr>"
-        )
-    partes.append("</table>")
-    if total > len(mostrados):
-        resto = total - len(mostrados)
-        linhas.append(f"E mais {resto} aviso(s). Veja todos na aba Notificações do painel.")
-        partes.append(f"<p>E mais {resto} aviso(s). Veja todos na aba Notificações do painel.</p>")
+    assunto = f"Resumo das notificações de {dia}: " + (f"{total} aviso(s)" if total else "nenhum aviso")
+    linhas, partes = [], []
+    if relatorio:
+        linhas += [relatorio, ""]
+        partes.append(f"<p>📎 {html.escape(relatorio)}</p>")
+    if not total:
+        linhas.append("Nenhum aviso nas últimas 24 horas.")
+        partes.append("<p>Nenhum aviso nas últimas 24 horas.</p>")
+    else:
+        linhas += [f"Avisos das últimas 24 horas ({total}):", ""]
+        partes += [f"<p>Avisos das últimas 24 horas (<strong>{total}</strong>):</p>",
+                   "<table style='border-collapse:collapse;width:100%;font-family:Arial,sans-serif;font-size:14px'>"]
+        for item in mostrados:
+            hora = _hora_brasilia(item.criado_em)
+            linhas += [f"[{hora}] {item.assunto}", item.texto, ""]
+            partes.append(
+                "<tr><td style='vertical-align:top;padding:8px 10px;border-top:1px solid #ddd;color:#666;white-space:nowrap'>"
+                f"{html.escape(hora)}</td><td style='padding:8px 10px;border-top:1px solid #ddd'>"
+                f"<strong>{html.escape(item.assunto)}</strong>{item.corpo_html}</td></tr>"
+            )
+        partes.append("</table>")
+        if total > len(mostrados):
+            resto = total - len(mostrados)
+            linhas.append(f"E mais {resto} aviso(s). Veja todos na aba Notificações do painel.")
+            partes.append(f"<p>E mais {resto} aviso(s). Veja todos na aba Notificações do painel.</p>")
     rodape = "Este é o resumo diário das notificações. Para escolher o que recebe, abra a aba Notificações do painel."
     linhas += ["", rodape]
     partes.append(f"<p style='color:#888;font-size:12px'>{rodape}</p>")
     return assunto, "\n".join(linhas), "".join(partes)
 
 
-def _mensagem(cfg: dict, para: list, assunto: str, texto: str, corpo: str) -> EmailMessage:
+def _mensagem(cfg: dict, para: list, assunto: str, texto: str, corpo: str,
+              anexo: Optional[bytes] = None, anexo_nome: Optional[str] = None) -> EmailMessage:
     msg = EmailMessage()
     msg["Subject"], msg["From"], msg["To"] = assunto, cfg["email"], ", ".join(para)
     msg.set_content(texto)
     msg.add_alternative(corpo, subtype="html")
+    if anexo:
+        msg.add_attachment(anexo, maintype="application", subtype="pdf", filename=anexo_nome or "relatorio.pdf")
     return msg
 
 
-def _tentar_envio(cfg: dict, para: list, assunto: str, texto: str, corpo: str) -> bool:
+def _tentar_envio(cfg: dict, para: list, assunto: str, texto: str, corpo: str,
+                  anexo: Optional[bytes] = None, anexo_nome: Optional[str] = None) -> bool:
     try:
-        return bool(_smtp_send(_mensagem(cfg, para, assunto, texto, corpo), cfg, para))
+        return bool(_smtp_send(_mensagem(cfg, para, assunto, texto, corpo, anexo, anexo_nome), cfg, para))
     except Exception:
         logger.exception("Falha ao enviar o e-mail diário das notificações")
         return False
@@ -223,13 +277,14 @@ def reenviar_resumos_pendentes(db: Session, cfg: dict, agora: datetime) -> int:
     )
     if not devidos:
         return 0
-    pacotes = [(r.id, [e for e in r.para.split(",") if e], r.assunto, r.texto, r.corpo_html, r.tentativas_feitas) for r in devidos]
+    pacotes = [([e for e in r.para.split(",") if e], r.assunto, r.texto, r.corpo_html, r.anexo, r.anexo_nome,
+                r.tentativas_feitas) for r in devidos]
     for r in devidos:  # sai da fila antes do SMTP (até ~100 s): a falha recoloca com a próxima tentativa
         db.delete(r)
     db.commit()
     enviados = 0
-    for _, para, assunto, texto, corpo, feitas in pacotes:
-        if _tentar_envio(cfg, para, assunto, texto, corpo):
+    for para, assunto, texto, corpo, anexo, anexo_nome, feitas in pacotes:
+        if _tentar_envio(cfg, para, assunto, texto, corpo, anexo, anexo_nome):
             enviados += 1
             continue
         feitas += 1
@@ -238,17 +293,91 @@ def reenviar_resumos_pendentes(db: Session, cfg: dict, agora: datetime) -> int:
                          feitas, len(para))
             continue
         db.add(NotificacaoEmailReenvio(para=",".join(para), assunto=assunto, texto=texto, corpo_html=corpo,
-                                       tentativas_feitas=feitas, proxima_tentativa_em=agora + INTERVALO_REENVIO))
+                                       anexo=anexo, anexo_nome=anexo_nome, tentativas_feitas=feitas,
+                                       proxima_tentativa_em=agora + INTERVALO_REENVIO))
         db.commit()
     return enviados
 
 
+# ─── Relatório de 24 h no e-mail diário (desde 17/12/2026) ──────────────────────────────────────────────
+# Todo dia, às 7h, quem recebe as notificações por e-mail ganha o PDF das últimas 24 h (o mesmo do botão Relatório
+# da aba Clientes/Setores), mesmo sem avisos. Cada pessoa recebe as máquinas que vê: e-mail de contato da conta,
+# ADMIN e usuário sem máquinas marcadas, todas as da conta; os demais, só as liberadas. Conta vencida ou suspensa
+# não recebe o relatório (os avisos continuam). A Setting guarda o último horário das 7h já atendido.
+CHAVE_RELATORIO_DIARIO = "notificacoes_relatorio_diario"
+
+
+def _escopo_por_email(db: Session, conta: Conta) -> dict:
+    """{e-mail: None (todas as máquinas da conta) ou frozenset das máquinas que a pessoa vê}."""
+    escopos: dict = {}
+    usuarios = db.query(Usuario).filter(Usuario.conta_id == conta.id, Usuario.ativo == True).all()  # noqa: E712
+    for u in usuarios:
+        email = (u.email or "").strip().lower()
+        if email:
+            escopos[email] = None if u.papel == "ADMIN" or not u.maquinas else frozenset(u.maquinas)
+    for email in _clean_recipients([conta.email_contato]):  # o contato pode ter vários endereços
+        escopos[email.lower()] = None
+    return escopos
+
+
+def _relatorio_24h(db: Session, conta: Conta, escopo, agora: datetime) -> tuple:
+    """(pdf, nome do arquivo, frase para o e-mail) do relatório das últimas 24 h das máquinas ativas da conta no
+    `escopo`; (None, None, None) se não houver máquina ou o PDF falhar (o e-mail sai sem anexo)."""
+    from services import relatorio_pdf, relatorio_periodo
+    from services.contas import rotulos_da_conta
+    from services.historico_consulta import resolver_periodo
+
+    maquinas = db.query(Machine).filter(Machine.conta_id == conta.id, Machine.active == True).all()  # noqa: E712
+    if escopo is not None:
+        maquinas = [m for m in maquinas if m.id in escopo]
+    if not maquinas:
+        return None, None, None
+    try:
+        rotulos = rotulos_da_conta(conta)
+        periodo = resolver_periodo("24h", None, None, agora)
+        dados = relatorio_periodo.montar(db, relatorio_periodo.agrupar_por_cliente(maquinas, rotulos["grupo_singular"]),
+                                         periodo, agora)
+        pdf = relatorio_pdf.gerar_pdf_periodo(rotulos, dados, agora)
+    except Exception:
+        logger.exception("Falha ao gerar o relatório de 24 h da conta %s para o e-mail diário", conta.id)
+        return None, None, None
+    nome = f"Relatorio_24h_{(agora - timedelta(hours=3)).strftime('%Y-%m-%d')}.pdf"
+    return pdf, nome, f"Em anexo, o relatório das últimas 24 horas ({len(maquinas)} máquina(s))."
+
+
+def _vez_do_relatorio(db: Session, corte: datetime) -> bool:
+    """O relatório deste horário das 7h ainda não saiu? Na primeira vez (sem a Setting), marca o horário atual como
+    feito: assim a publicação desta mudança não dispara e-mails no meio do dia; o primeiro sai no dia seguinte."""
+    linha = db.query(Setting).filter(Setting.key == CHAVE_RELATORIO_DIARIO).with_for_update().first()
+    texto = corte.strftime(FORMATO_STATUS)
+    if linha is None:
+        db.add(Setting(key=CHAVE_RELATORIO_DIARIO, value=texto))
+        return False
+    return (linha.value or "") < texto
+
+
+def _marcar_relatorio(db: Session, corte: datetime) -> None:
+    linha = db.get(Setting, CHAVE_RELATORIO_DIARIO)
+    linha.value = corte.strftime(FORMATO_STATUS)
+
+
+def _contas_do_relatorio(db: Session, agora: datetime) -> list:
+    """Contas com máquina ativa, sem as vencidas ou suspensas."""
+    from services.contas import conta_bloqueada
+
+    ids = {cid for (cid,) in db.query(Machine.conta_id).filter(Machine.active == True).distinct().all() if cid}  # noqa: E712
+    contas = db.query(Conta).filter(Conta.id.in_(ids)).all() if ids else []
+    return [c for c in contas if not conta_bloqueada(c, agora)]
+
+
 def enviar_resumo_diario(db: Session, agora: Optional[datetime] = None) -> int:
     """Uma vez por dia (passou das 7h de Brasília): junta os avisos da fila enfileirados antes desse horário e manda
-    um e-mail por destinatário, só com os avisos que ele recebe (tipo e máquina, como `destinatarios_notificacao`).
-    Quem recebe exatamente os mesmos avisos vai no mesmo e-mail. As linhas são marcadas antes do envio (o SMTP pode
-    levar até ~100 s e não deve segurar a transação); se o SMTP falhar, o e-mail daquele grupo é tentado de novo
-    1 hora depois, até 3 tentativas no total (`reenviar_resumos_pendentes`). Retorna quantos e-mails saíram."""
+    um e-mail por destinatário, só com os avisos que ele recebe (tipo e máquina, como `destinatarios_notificacao`),
+    com o relatório das últimas 24 h em PDF anexado (as máquinas que a pessoa vê). Desde 17/12/2026 sai todo dia,
+    mesmo sem avisos, para quem recebe as notificações por e-mail. Quem recebe exatamente os mesmos avisos e as
+    mesmas máquinas vai no mesmo e-mail. A fila e a Setting são marcadas antes de gerar os PDFs e de enviar (o SMTP
+    pode levar até ~100 s e não deve segurar a transação); se o SMTP falhar, o e-mail daquele grupo é tentado de
+    novo 1 hora depois, até 3 tentativas no total (`reenviar_resumos_pendentes`). Retorna quantos e-mails saíram."""
     agora = agora or datetime.utcnow()
     corte = corte_do_resumo(agora)
     cfg = _smtp_config(db)
@@ -256,6 +385,10 @@ def enviar_resumo_diario(db: Session, agora: Optional[datetime] = None) -> int:
     db.query(NotificacaoEmailFila).filter(
         NotificacaoEmailFila.enviado_em < agora - timedelta(days=GUARDA_FILA_DIAS)
     ).delete(synchronize_session=False)
+    if cfg is None:  # sem SMTP: a fila espera e o relatório deste dia fica para quando houver
+        db.commit()
+        return 0
+    relatorio = _vez_do_relatorio(db, corte)
     pendentes = (
         db.query(NotificacaoEmailFila)
         .filter(NotificacaoEmailFila.enviado_em.is_(None), NotificacaoEmailFila.criado_em < corte)
@@ -263,19 +396,20 @@ def enviar_resumo_diario(db: Session, agora: Optional[datetime] = None) -> int:
         .with_for_update(skip_locked=True)
         .all()
     )
-    if not pendentes:
+    if not pendentes and not relatorio:
         db.commit()
         return reenviados
-    if cfg is None:  # SMTP tirado depois de enfileirar: fica na fila até voltar
-        db.commit()
-        return 0
 
-    envios = []  # (destinatários, itens)
     por_conta: dict = {}
     for item in pendentes:
         por_conta.setdefault(item.conta_id, []).append(item)
+    contas_relatorio = {c.id: c for c in _contas_do_relatorio(db, agora)} if relatorio else {}
+    for conta_id in contas_relatorio:
+        por_conta.setdefault(conta_id, [])
+
+    envios = []  # (conta, destinatários, itens, escopo do relatório ou False sem relatório)
     for conta_id, itens in por_conta.items():
-        conta = db.get(Conta, conta_id)
+        conta = contas_relatorio.get(conta_id) or db.get(Conta, conta_id)
         if not conta:
             continue
         cache: dict = {}
@@ -286,26 +420,45 @@ def enviar_resumo_diario(db: Session, agora: Optional[datetime] = None) -> int:
                 cache[chave] = destinatarios_notificacao(db, conta, item.tipo, item.machine_id)
             for email in cache[chave]:
                 por_pessoa.setdefault(email, []).append(item)
+        com_relatorio = conta_id in contas_relatorio
+        escopos = _escopo_por_email(db, conta) if com_relatorio else {}
+        if com_relatorio:  # todo dia, mesmo sem avisos, para quem recebe as notificações por e-mail
+            for email in destinatarios_notificacao(db, conta, None, None):
+                por_pessoa.setdefault(email, [])
         grupos: dict = {}
         for email, lista in por_pessoa.items():
-            grupos.setdefault(tuple(i.id for i in lista), (lista, []))[1].append(email)
-        envios += [(emails, lista) for lista, emails in grupos.values()]
+            # E-mail que não é de ninguém da conta (não deveria acontecer): nenhuma máquina, nunca todas
+            escopo = escopos.get(email.strip().lower(), frozenset()) if com_relatorio else False
+            grupos.setdefault((tuple(i.id for i in lista), escopo), (lista, escopo, []))[2].append(email)
+        envios += [(conta, emails, lista, escopo) for lista, escopo, emails in grupos.values()]
 
-    dia = _hora_brasilia(corte)[:5]
-    mensagens = [(emails, *_montar_resumo(itens, dia)) for emails, itens in envios]
     for item in pendentes:
         item.enviado_em = agora
+    if relatorio:
+        _marcar_relatorio(db, corte)
     db.commit()
 
+    dia = _hora_brasilia(corte)[:5]
+    pdfs: dict = {}
     enviados = reenviados
-    for emails, assunto, texto, corpo in mensagens:
-        if _tentar_envio(cfg, emails, assunto, texto, corpo):
+    for conta, emails, itens, escopo in envios:
+        anexo = anexo_nome = frase = None
+        if escopo is not False:
+            chave = (conta.id, escopo)
+            if chave not in pdfs:
+                pdfs[chave] = _relatorio_24h(db, conta, escopo, agora)
+            anexo, anexo_nome, frase = pdfs[chave]
+        if not itens and not anexo:
+            continue  # sem avisos e sem relatório (nenhuma máquina, ou o PDF falhou): nada a dizer
+        assunto, texto, corpo = _montar_resumo(itens, dia, frase)
+        if _tentar_envio(cfg, emails, assunto, texto, corpo, anexo, anexo_nome):
             enviados += 1
             continue
         logger.warning("E-mail diário das notificações recusado para %d destinatário(s); nova tentativa em 1 h.",
                        len(emails))
         db.add(NotificacaoEmailReenvio(para=",".join(emails), assunto=assunto[:255], texto=texto, corpo_html=corpo,
-                                       tentativas_feitas=1, proxima_tentativa_em=agora + INTERVALO_REENVIO))
+                                       anexo=anexo, anexo_nome=anexo_nome, tentativas_feitas=1,
+                                       proxima_tentativa_em=agora + INTERVALO_REENVIO))
         db.commit()
     return enviados
 

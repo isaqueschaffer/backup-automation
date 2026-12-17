@@ -292,7 +292,7 @@ class TestNomesDasOnus(unittest.TestCase):
     def test_sem_host_usa_o_localhost_do_proprio_servidor(self):
         from src.olt import unm_nomes
         chamadas = []
-        unm_nomes.nomes_das_onus({}, lambda *a: chamadas.append(a[0]) or {})
+        unm_nomes.consultar_nomes({}, lambda *a: chamadas.append(a[0]) or {})
         self.assertEqual(chamadas, [unm_nomes.HOST_LOCAL])
 
     def test_cria_usuario_de_leitura_quando_o_padrao_e_recusado(self):
@@ -331,30 +331,32 @@ class TestNomesDasOnus(unittest.TestCase):
     def test_host_sem_usuario_usa_a_credencial_padrao(self):
         from src.olt import unm_nomes
         chamadas = []
-        unm_nomes.nomes_das_onus({"nomes_db_host": "10.0.0.1"}, lambda *a: chamadas.append(a) or {})
+        unm_nomes.consultar_nomes({"nomes_db_host": "10.0.0.1"}, lambda *a: chamadas.append(a) or {})
         self.assertEqual(chamadas, [("10.0.0.1", unm_nomes.USUARIO_PADRAO, unm_nomes.SENHA_PADRAO, None, 3306)])
 
     def test_mesma_credencial_padrao_para_todos_os_hosts(self):
         from src.olt import unm_nomes
         chamadas = []
-        unm_nomes.nomes_das_onus({"nomes_db_host": "10.0.0.1, 10.0.0.2"}, lambda *a: chamadas.append(a[:3]) or {})
+        unm_nomes.consultar_nomes({"nomes_db_host": "10.0.0.1, 10.0.0.2"}, lambda *a: chamadas.append(a[:3]) or {})
         self.assertEqual(chamadas, [("10.0.0.1", unm_nomes.USUARIO_PADRAO, unm_nomes.SENHA_PADRAO),
                                     ("10.0.0.2", unm_nomes.USUARIO_PADRAO, unm_nomes.SENHA_PADRAO)])
 
     def test_usuario_e_senha_do_cadastro_tem_prioridade(self):
-        from src.olt.unm_nomes import nomes_das_onus
+        from src.olt.unm_nomes import consultar_nomes
         chamadas = []
-        r = nomes_das_onus({"nomes_db_host": " 10.0.0.1 ", "nomes_db_usuario": "u", "nomes_db_senha": "s", "nomes_db_porta": "x"},
-                           lambda *a: chamadas.append(a) or {"a": "B"})
+        r, _ = consultar_nomes({"nomes_db_host": " 10.0.0.1 ", "nomes_db_usuario": "u", "nomes_db_senha": "s",
+                                "nomes_db_porta": "x"}, lambda *a: chamadas.append(a) or {"a": "B"})
         self.assertEqual((r, chamadas), ({"a": "B"}, [("10.0.0.1", "u", "s", None, 3306)]))
 
     def test_falha_do_banco_nao_derruba_a_coleta(self):
-        from src.olt.unm_nomes import nomes_das_onus
+        from src.olt.unm_nomes import consultar_nomes
 
         def falha(*a):
             raise OSError("sem rota")
 
-        self.assertEqual(nomes_das_onus({"nomes_db_host": "h", "nomes_db_usuario": "u"}, falha), {})
+        nomes, erros = consultar_nomes({"nomes_db_host": "h", "nomes_db_usuario": "u"}, falha)
+        self.assertEqual(nomes, {})
+        self.assertTrue(erros)
 
     def test_coleta_aplica_os_nomes(self):
         eq = {"tipo": "OLT", "name": "UNM", "active": True,
