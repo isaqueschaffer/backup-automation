@@ -17,12 +17,12 @@ from sqlalchemy.orm import Session
 from auth import Contexto, get_contexto, operacao
 from config import settings
 from database import get_db
-from models import Machine, NVR, Notificacao
+from models import Machine, NVR, NVRCamera, Notificacao
 from services import glpi, glpi_automatico
 from services.contas import obter_conta_plataforma_id
 from services.agent_logs import registrar_alteracao
 from services.consultas import problemas_das_maquinas
-from services.escopo import obter_cliente, obter_maquina
+from services.escopo import maquina_permitida, obter_cliente, obter_maquina
 
 logger = logging.getLogger(__name__)
 
@@ -168,11 +168,36 @@ class GlpiCategoriaResponse(BaseModel):
     nome: str
 
 
+class GlpiCameraReferencia(BaseModel):
+    """Câmera do Cliente para anexar a imagem de referência ao chamado manual."""
+    camera_id: UUID
+    maquina: str
+    equipamento: str
+    camera: str
+    offline_ha: Optional[str] = None  # preenchido nas câmeras offline
+    tem_referencia: bool = True
+
+
 class GlpiSugestaoResponse(BaseModel):
     glpi_entidade_id: Optional[int] = None
     glpi_entidade_nome: Optional[str] = None
     titulo: str
     descricao: str
+    # Padrão do chamado automático: categoria "Manutenção" (id, se achada no GLPI), urgência média e atribuição
+    categoria_id: Optional[int] = None
+    urgencia: int = glpi_automatico.URGENCIA
+    atribuir_a: str = glpi_automatico.ATRIBUIR_A
+    # Câmeras offline agora (a descrição já traz a lista); as com referência vêm marcadas para anexar
+    cameras_offline: List[GlpiCameraReferencia] = []
+
+
+class GlpiImagemAnexo(BaseModel):
+    """Imagem enviada do computador/celular (JPEG/PNG/WEBP em base64); vai dentro do chamado."""
+    nome: str = Field("Imagem", max_length=120)
+    image_base64: str = Field(..., max_length=14_000_000)
+
+
+MAX_IMAGENS_CHAMADO = 12
 
 
 class GlpiNovoChamadoRequest(BaseModel):
@@ -183,6 +208,11 @@ class GlpiNovoChamadoRequest(BaseModel):
     categoria_id: Optional[int] = Field(None, ge=1)
     # Máquina de onde o chamado foi aberto (precisa ser do Cliente); o chamado fica na Auditoria dela
     machine_id: Optional[UUID] = None
+    # Imagens de referência (câmeras do Cliente) e imagens enviadas; ao todo até MAX_IMAGENS_CHAMADO
+    referencias: List[UUID] = Field(default_factory=list, max_length=MAX_IMAGENS_CHAMADO)
+    imagens: List[GlpiImagemAnexo] = Field(default_factory=list, max_length=MAX_IMAGENS_CHAMADO)
+    # Atribui ao grupo/usuário dos chamados automáticos (controller), como o automático faz
+    atribuir_controller: bool = False
 
 
 class GlpiNovoChamadoResponse(BaseModel):
@@ -215,10 +245,86 @@ def sugerir_chamado_cliente(
     """Título e descrição sugeridos para um chamado do Cliente (ou de uma máquina dele), com os problemas atuais."""
     cliente = obter_cliente(db, ctx, customer_id)
     maquina = _maquina_do_cliente(db, ctx, cliente, machine_id)
-    _, problemas = problemas_das_maquinas(db, ctx, cliente.id, maquina.id if maquina else None)
-    texto = glpi.sugerir_chamado(cliente.name, problemas, maquina.name if maquina else None)
-    return GlpiSugestaoResponse(glpi_entidade_id=cliente.glpi_entidade_id,
-                                glpi_entidade_nome=cliente.glpi_entidade_nome, **texto)
+    offline = glpi_automatico.cameras_offline_do_cliente(
+        db, cliente, datetime.utcnow(), machine_id=maquina.id if maquina else None,
+        maquinas_permitidas=ctx.maquinas_permitidas)
+    if offline:
+        # Mesmo padrão do chamado automático: lista das câmeras offline e a seção de câmeras do e-mail
+        descricao = glpi_automatico.texto_cameras_offline(db, cliente, offline, datetime.utcnow(),
+                                                          com_imagens=any(c["tem_referencia"] for c in offline))
+    else:
+        _, problemas = problemas_das_maquinas(db, ctx, cliente.id, maquina.id if maquina else None)
+        descricao = glpi.sugerir_chamado(cliente.name, problemas, maquina.name if maquina else None)["descricao"]
+    resposta = GlpiSugestaoResponse(
+        glpi_entidade_id=cliente.glpi_entidade_id, glpi_entidade_nome=cliente.glpi_entidade_nome,
+        titulo=glpi_automatico.titulo_do_chamado(cliente), descricao=descricao,
+        cameras_offline=[GlpiCameraReferencia(**c) for c in offline])
+    db.close()  # não segura conexão do pool enquanto pergunta a categoria ao GLPI
+    try:
+        resposta.categoria_id = glpi_automatico.id_da_categoria()
+    except (glpi.GlpiErro, glpi.GlpiNaoConfigurado):
+        pass
+    return resposta
+
+
+def _cameras_com_referencia(db: Session, ctx: Contexto, cliente, machine_id: Optional[UUID] = None):
+    """Consulta das câmeras do Cliente (máquinas ativas que o usuário vê) com imagem de referência."""
+    consulta = (db.query(NVRCamera, NVR, Machine)
+                .join(NVR, NVRCamera.nvr_id == NVR.id).join(Machine, NVR.machine_id == Machine.id)
+                .filter(Machine.customer_id == cliente.id, Machine.active.is_(True), NVR.active.is_(True),
+                        NVRCamera.perfect_image_base64.isnot(None)))
+    if machine_id is not None:
+        consulta = consulta.filter(Machine.id == machine_id)
+    if ctx.maquinas_permitidas is not None:
+        consulta = consulta.filter(Machine.id.in_(list(ctx.maquinas_permitidas)))
+    return consulta
+
+
+@router.get("/api/v1/clients/{customer_id}/chamados/referencias", response_model=List[GlpiCameraReferencia])
+def listar_referencias_chamado(
+    customer_id: UUID,
+    machine_id: Optional[UUID] = Query(None, description="Só as câmeras desta máquina do Cliente"),
+    db: Session = Depends(get_db),
+    ctx: Contexto = Depends(exigir_equipe_plataforma),
+):
+    """Câmeras do Cliente que têm imagem de referência, para escolher quais anexar a um chamado (sem as imagens:
+    a miniatura de cada uma sai em .../referencias/{camera_id}/miniatura)."""
+    from sqlalchemy.orm import load_only
+    cliente = obter_cliente(db, ctx, customer_id)
+    maquina = _maquina_do_cliente(db, ctx, cliente, machine_id)
+    linhas = (_cameras_com_referencia(db, ctx, cliente, maquina.id if maquina else None)
+              .options(load_only(NVRCamera.id, NVRCamera.nome, NVRCamera.canal), load_only(NVR.name), load_only(Machine.name))
+              .order_by(Machine.name, NVR.name, NVRCamera.canal).all())
+    return [GlpiCameraReferencia(camera_id=c.id, maquina=m.name, equipamento=n.name, camera=c.nome)
+            for c, n, m in linhas]
+
+
+def _referencia_do_cliente(db: Session, ctx: Contexto, cliente, camera_id: UUID):
+    linha = _cameras_com_referencia(db, ctx, cliente).filter(NVRCamera.id == camera_id).first()
+    if linha is None:
+        raise HTTPException(status_code=404, detail="Imagem de referência não encontrada neste cliente.")
+    return linha
+
+
+@router.get("/api/v1/clients/{customer_id}/chamados/referencias/{camera_id}/miniatura")
+def miniatura_referencia_chamado(
+    customer_id: UUID,
+    camera_id: UUID,
+    db: Session = Depends(get_db),
+    ctx: Contexto = Depends(exigir_equipe_plataforma),
+):
+    """Miniatura (JPEG, até 480 px) da imagem de referência de uma câmera do Cliente: prévia ao abrir o chamado."""
+    import base64
+    cliente = obter_cliente(db, ctx, customer_id)
+    cam, _, _ = _referencia_do_cliente(db, ctx, cliente, camera_id)
+    b64 = cam.perfect_image_base64
+    try:
+        dados = glpi.reduzir_imagem(base64.b64decode(b64.split(",", 1)[-1]), 480, 75)
+    except ValueError:
+        dados = None
+    if dados is None:
+        raise HTTPException(status_code=404, detail="A imagem de referência desta câmera não abre.")
+    return Response(content=dados, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=300"})
 
 
 @router.post("/api/v1/clients/{customer_id}/chamados", response_model=GlpiNovoChamadoResponse, status_code=201, dependencies=[operacao("glpi")])
@@ -235,11 +341,31 @@ def abrir_chamado_cliente(
     maquina = _maquina_do_cliente(db, ctx, cliente, body.machine_id)
     entidade_id, nome_cliente = cliente.glpi_entidade_id, cliente.name
     maquina_id = maquina.id if maquina else None
+    if len(body.referencias) + len(body.imagens) > MAX_IMAGENS_CHAMADO:
+        raise HTTPException(status_code=422, detail=f"No máximo {MAX_IMAGENS_CHAMADO} imagens por chamado.")
+    # Imagens montadas antes de soltar o banco: referência só de câmera deste Cliente (404 se não for)
+    partes, recusadas = [], []
+    for camera_id in dict.fromkeys(body.referencias):
+        cam, nvr, maq = _referencia_do_cliente(db, ctx, cliente, camera_id)
+        legenda = f"Imagem de referência: {maq.name} > {nvr.name} > {cam.nome}"
+        bloco = glpi.imagem_html(cam.perfect_image_base64, legenda)
+        (partes.append(bloco) if bloco else recusadas.append(cam.nome))
+    for img in body.imagens:
+        bloco = glpi.imagem_html(img.image_base64, img.nome.strip() or "Imagem")
+        (partes.append(bloco) if bloco else recusadas.append(img.nome))
+    if recusadas:
+        raise HTTPException(status_code=422, detail="Imagem inválida ou grande demais: " + ", ".join(recusadas[:5]))
     descricao = f"{body.descricao.strip()}\n\nAberto pelo painel Trilan Integrations por {ctx.feito_por}."
     db.close()  # não segura conexão do pool enquanto espera o GLPI
+    padrao = body.urgencia == glpi_automatico.URGENCIA
     novo = _chamar_glpi(glpi.criar_chamado, entidade_id, body.titulo, descricao, tipo=body.tipo,
-                        urgencia=body.urgencia, categoria_id=body.categoria_id)
-    logger.info("GLPI: chamado %s aberto para o Cliente %s por %s", novo["id"], nome_cliente, ctx.feito_por)
+                        urgencia=body.urgencia, categoria_id=body.categoria_id, html_extra="".join(partes),
+                        impacto=glpi_automatico.IMPACTO if padrao else None,
+                        prioridade=glpi_automatico.PRIORIDADE if padrao else None)
+    if body.atribuir_controller:
+        glpi_automatico._atribuir_ao_controller(novo["id"])
+    logger.info("GLPI: chamado %s aberto para o Cliente %s por %s (%s imagens)", novo["id"], nome_cliente,
+                ctx.feito_por, len(partes))
     if maquina_id is not None:
         registrar_alteracao(db, maquina_id, ctx.feito_por, f"abriu o chamado #{novo['id']} no GLPI: {body.titulo.strip()}")
         db.commit()

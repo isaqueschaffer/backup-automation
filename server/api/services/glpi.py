@@ -7,6 +7,7 @@ pedido uma vez. Datas do GLPI chegam com fuso (-03:00) e saem daqui em UTC sem f
 import base64
 import binascii
 import html
+import io
 import logging
 import re
 import threading
@@ -328,6 +329,21 @@ TAMANHO_MAX_IMAGEM = 1_500_000
 _MIMES_IMAGEM = {b"\x89PNG": "image/png", b"\xff\xd8": "image/jpeg", b"RIFF": "image/webp"}
 
 
+def reduzir_imagem(dados: bytes, lado: int = 1600, qualidade: int = 82) -> Optional[bytes]:
+    """A imagem em JPEG com o lado maior em até `lado` px (None se não abrir)."""
+    try:
+        from PIL import Image
+        img = Image.open(io.BytesIO(dados))
+        img.load()
+        img = img.convert("RGB")
+        img.thumbnail((lado, lado))
+        saida = io.BytesIO()
+        img.save(saida, "JPEG", quality=qualidade)
+        return saida.getvalue()
+    except Exception:
+        return None
+
+
 def imagem_html(base64_imagem: Optional[str], legenda: str) -> str:
     """<p>legenda</p><p><img data URI></p> de uma imagem em base64 (com ou sem o prefixo data:). Vazio se não for
     PNG, JPEG ou WEBP válido ou se passar de TAMANHO_MAX_IMAGEM."""
@@ -339,13 +355,20 @@ def imagem_html(base64_imagem: Optional[str], legenda: str) -> str:
         dados = base64.b64decode(b64, validate=True)
     except (ValueError, binascii.Error):
         return ""
-    if len(dados) > TAMANHO_MAX_IMAGEM:
-        return ""
     mime = next((m for assinatura, m in _MIMES_IMAGEM.items() if dados.startswith(assinatura)), None)
     if mime == "image/webp" and dados[8:12] != b"WEBP":
         mime = None
     if mime is None:
         return ""
+    if len(dados) > TAMANHO_MAX_IMAGEM:
+        # Foto grande (referência em 4K, foto do celular): reduz para JPEG em vez de deixar a imagem de fora
+        for lado, qualidade in ((1600, 82), (1024, 70)):
+            reduzida = reduzir_imagem(dados, lado, qualidade)
+            if reduzida is not None and len(reduzida) <= TAMANHO_MAX_IMAGEM:
+                dados, mime = reduzida, "image/jpeg"
+                break
+        else:
+            return ""
     b64_limpo = base64.b64encode(dados).decode("ascii")  # só caracteres base64: nada escapa do atributo
     return (f"<p><strong>{html.escape(legenda)}</strong></p>"
             f'<p><img src="data:{mime};base64,{b64_limpo}" alt="{html.escape(legenda, quote=True)}" width="640"></p>')
