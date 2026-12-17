@@ -3,7 +3,10 @@
 O servidor manda os comandos prontos das duas familias de CLI (services/provisionamento_onu.py); aqui o agente faz o
 login como na leitura (unm_telnet.abrir_sessao, que ja deixa a CLI no diretorio `onu` da familia classica ou no modo
 `config` da AN6000), escolhe a lista da familia detectada e roda um comando por vez, parando no primeiro que a OLT
-recusar ou nao responder. A senha PPPoE (lista `mascarar`) nunca vai ao log nem volta ao servidor."""
+recusar ou nao responder. A senha PPPoE (lista `mascarar`) nunca vai ao log nem volta ao servidor.
+
+Nome da ONU (agente >= 1.2.4, recurso "renomear_onu"): a tarefa com `nome` grava, depois dos comandos, o nome na
+UNM2000 (banco MySQL local, unm_nomes.gravar_nome); a tarefa com `acao` = "RENOMEAR" so grava o nome, sem Telnet."""
 import logging
 import re
 
@@ -48,8 +51,36 @@ def _comandos_da_familia(task: dict, familia: str) -> list:
     return saida
 
 
-def executar_provisionamento(task: dict, abrir=abrir_sessao) -> dict:
-    """{'sucesso', 'mensagem', 'familia', 'saida': [{'comando', 'resposta', 'ok'}]}. Nunca levanta erro."""
+def _gravar_nome(task: dict, gravar=None):
+    from src.olt.unm_nomes import gravar_nome
+    try:
+        return (gravar or gravar_nome)(task.get("serial") or "", task.get("nome") or "", task.get("banco_nomes") or None)
+    except Exception as e:  # gravar_nome nao levanta; isto protege uma injecao de teste
+        return False, str(e)
+
+
+def executar_renomeacao(task: dict, gravar=None) -> dict:
+    """So o nome da ONU na UNM2000 (`acao` = RENOMEAR). Nunca levanta erro."""
+    ok, msg = _gravar_nome(task, gravar)
+    return {"sucesso": ok, "familia": None, "saida": [], "nome_aplicado": ok,
+            "mensagem": (f"ONU {task.get('indice')}: {msg}." if ok else f"Nome nao gravado: {msg}.")[:500]}
+
+
+def executar_provisionamento(task: dict, abrir=abrir_sessao, gravar=None) -> dict:
+    """{'sucesso', 'mensagem', 'familia', 'saida': [{'comando', 'resposta', 'ok'}], 'nome_aplicado'}. Nunca levanta
+    erro. Com `nome` na tarefa, grava o nome na UNM2000 depois que a OLT aceitou todos os comandos."""
+    if task.get("acao") == "RENOMEAR":
+        return executar_renomeacao(task, gravar)
+    resultado = _executar_comandos(task, abrir)
+    if resultado.get("sucesso") and task.get("nome"):
+        ok, msg = _gravar_nome(task, gravar)
+        resultado["nome_aplicado"] = ok
+        resultado["mensagem"] = (f"{resultado['mensagem']} Nome: {msg}." if ok else
+                                 f"{resultado['mensagem']} O nome NAO foi gravado: {msg}.")[:500]
+    return resultado
+
+
+def _executar_comandos(task: dict, abrir) -> dict:
     segredos = task.get("mascarar") or []
     ip = task.get("olt_ip")
     try:
@@ -76,9 +107,10 @@ def executar_provisionamento(task: dict, abrir=abrir_sessao) -> dict:
                           "resposta": mascarar(resposta.strip(), segredos)[-MAX_RESPOSTA:]})
             if not ok:
                 motivo = "a OLT nao respondeu a tempo" if sem_prompt else "a OLT recusou o comando"
+                antes = (" Os comandos anteriores ja foram aplicados." if len(saida) > 1 else
+                         " Nada foi aplicado.")
                 return {"sucesso": False, "familia": familia, "saida": saida,
-                        "mensagem": mascarar(f"Parou no comando '{cmd}': {motivo}. Os comandos anteriores ja foram "
-                                             "aplicados.", segredos)[:500]}
+                        "mensagem": mascarar(f"Parou no comando '{cmd}': {motivo}.{antes}", segredos)[:500]}
         return {"sucesso": True, "familia": familia, "saida": saida,
                 "mensagem": f"ONU {task.get('indice')} provisionada ({len(saida)} comandos, CLI {familia})."}
     except Exception as e:

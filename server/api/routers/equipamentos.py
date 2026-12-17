@@ -27,7 +27,7 @@ from schemas import (
     NVRCameraSetPerfect, NVRCameraBulkImport, NVRCameraConfigItem, RTSPTestResponse,
     NVRCameraReferenciaNoite, AnaliseImagemConfig,
     NVRPlanilhaEntrada, NVRPlanilhaResposta, ConexaoTesteResponse, ComandoAlarmeRequest, ComandoAlarmeResultado,
-    LeituraCamerasResponse, PosicaoDisco, PabxAvisos, ProvisionarOnuRequest, ProvisionarOnuResultado,
+    LeituraCamerasResponse, PosicaoDisco, PabxAvisos, ProvisionarOnuRequest, RenomearOnuRequest, ProvisionarOnuResultado,
 )
 from services import aviso_ping, discos_gravador, historico, provisionamento_onu, relatorio_pdf
 from services import analise_imagem
@@ -944,6 +944,36 @@ def _preparar_provisionamento(db: Session, ctx: Contexto, machine_id: UUID, id: 
     return task, nvr.name, dados
 
 
+async def _executar_tarefa_onu(machine_id: UUID, machine_id_str: str, task: dict, nvr_nome: str, resumo: str,
+                              ctx: Contexto, db: Session, titulo: str, pedido_texto: str) -> ProvisionarOnuResultado:
+    """Entrega a tarefa no próximo ping (pending_onu_tasks), registra o pedido na Auditoria e espera o resultado."""
+    if machine_id_str in pending_onu_tasks:  # conferido de novo sem `await` até a inclusão
+        raise HTTPException(status_code=409, detail=_MSG_ONU_EM_ANDAMENTO)
+    entry = {"task": task, "event": asyncio.Event(), "result": None, "sent": False,
+             "usuario": ctx.feito_por, "resumo": resumo, "titulo": titulo}
+    pending_onu_tasks[machine_id_str] = entry
+    aviso_ping.acordar(machine_id_str)
+    try:
+        await asyncio.to_thread(db.close)
+        await asyncio.to_thread(_registrar_pedido_onu, machine_id, nvr_nome,
+                                f"{ctx.feito_por} pediu {pedido_texto} {resumo} na OLT {task['olt_ip']}.",
+                                "INFO", ctx.feito_por)
+        try:
+            await asyncio.wait_for(entry["event"].wait(), timeout=ESPERA_PROVISIONAMENTO_S)
+            return entry["result"] or ProvisionarOnuResultado(sucesso=False, mensagem="O agente respondeu sem resultado.")
+        except asyncio.TimeoutError:
+            resultado = ProvisionarOnuResultado(
+                sucesso=False,
+                mensagem=("O agente não respondeu a tempo: o resultado é desconhecido. Confira com consultar_onus "
+                          "antes de repetir."))
+            await asyncio.to_thread(_registrar_pedido_onu, machine_id, nvr_nome,
+                                    f"{titulo} {resumo}: {resultado.mensagem}", "ERROR", ctx.feito_por)
+            return resultado
+    finally:
+        if pending_onu_tasks.get(machine_id_str) is entry:
+            pending_onu_tasks.pop(machine_id_str, None)
+
+
 @router.post("/{id}/onus/provisionar", response_model=ProvisionarOnuResultado, dependencies=[operacao("onus")])
 async def provisionar_onu(
     machine_id: UUID,
@@ -956,45 +986,56 @@ async def provisionar_onu(
     WAN PPPoE, WAN DHCP ou bridge (VLAN numa porta LAN), salvando na flash no fim. Executa NA HORA na OLT, pelo agente
     da máquina (Telnet), e devolve cada comando com a resposta da OLT (senha PPPoE mascarada); para no primeiro erro
     (o que já foi aplicado fica). Antes, recusa serial já autorizado ou número ocupado na última leitura e, sem `onu`,
-    usa o menor número livre. Use consultar_onus para achar a OLT (equipamento_id, olt_ip) e conferir depois."""
+    usa o menor número livre. Com `nome`, grava o nome da ONU na UNM2000 depois (veja `nome_aplicado`). Use
+    consultar_onus para achar a OLT (equipamento_id, olt_ip) e conferir depois."""
     machine_id_str = str(machine_id)
     task, nvr_nome, dados = await asyncio.to_thread(
         _preparar_provisionamento, db, ctx, machine_id, id, body, machine_id_str)
-
-    if machine_id_str in pending_onu_tasks:  # conferido de novo sem `await` até a inclusão
-        raise HTTPException(status_code=409, detail=_MSG_ONU_EM_ANDAMENTO)
-    resumo = provisionamento_onu.resumo(dados)
-    entry = {"task": task, "event": asyncio.Event(), "result": None, "sent": False,
-             "usuario": ctx.feito_por, "resumo": resumo}
-    pending_onu_tasks[machine_id_str] = entry
-    aviso_ping.acordar(machine_id_str)
-    try:
-        await asyncio.to_thread(db.close)
-        await asyncio.to_thread(_registrar_pedido_onu, machine_id, nvr_nome,
-                                f"{ctx.feito_por} pediu o provisionamento da {resumo} na OLT {task['olt_ip']}.",
-                                "INFO", ctx.feito_por)
-        try:
-            await asyncio.wait_for(entry["event"].wait(), timeout=ESPERA_PROVISIONAMENTO_S)
-            resultado = entry["result"] or ProvisionarOnuResultado(sucesso=False, mensagem="O agente respondeu sem resultado.")
-        except asyncio.TimeoutError:
-            resultado = ProvisionarOnuResultado(
-                sucesso=False,
-                mensagem=("O agente não respondeu a tempo: o resultado é desconhecido. Confira com consultar_onus "
-                          "antes de repetir."))
-            await asyncio.to_thread(_registrar_pedido_onu, machine_id, nvr_nome,
-                                    f"Provisionamento da {resumo}: {resultado.mensagem}", "ERROR", ctx.feito_por)
-    finally:
-        if pending_onu_tasks.get(machine_id_str) is entry:
-            pending_onu_tasks.pop(machine_id_str, None)
+    resultado = await _executar_tarefa_onu(machine_id, machine_id_str, task, nvr_nome,
+                                           provisionamento_onu.resumo(dados), ctx, db,
+                                           "Provisionamento da", "o provisionamento da")
 
     segredos = task.get("mascarar") or []
+    mensagem = provisionamento_onu.mascarar(resultado.mensagem or "", segredos)
+    if dados.get("nome") and resultado.sucesso and resultado.nome_aplicado is None:
+        mensagem = (mensagem + " O nome NÃO foi gravado: o agente desta máquina é anterior à 1.2.4.").strip()[:500]
     saida = [{**passo, "comando": provisionamento_onu.mascarar(str(passo.get("comando", "")), segredos),
               "resposta": provisionamento_onu.mascarar(str(passo.get("resposta", "")), segredos)}
              for passo in resultado.saida if isinstance(passo, dict)]
     return resultado.model_copy(update={
-        "saida": saida, "indice": task["indice"], "modo": dados["modo"],
-        "mensagem": provisionamento_onu.mascarar(resultado.mensagem or "", segredos) or None,
+        "saida": saida, "indice": task["indice"], "modo": dados["modo"], "mensagem": mensagem or None,
     })
+
+
+def _preparar_renomeacao(db: Session, ctx: Contexto, machine_id: UUID, id: UUID, body: RenomearOnuRequest,
+                         machine_id_str: str):
+    machine, nvr = _obter_equipamento(db, ctx, machine_id, id, detail="OLT não encontrada")
+    task, resumo = provisionamento_onu.montar_tarefa_renomear(nvr, body)
+    if not check_machine_online(machine):
+        raise HTTPException(status_code=409, detail="O agente desta máquina está offline: a renomeação não pode ser "
+                                                    "entregue.")
+    if machine_id_str in pending_onu_tasks:
+        raise HTTPException(status_code=409, detail=_MSG_ONU_EM_ANDAMENTO)
+    return task, nvr.name, resumo
+
+
+@router.post("/{id}/onus/renomear", response_model=ProvisionarOnuResultado, dependencies=[operacao("onus")])
+async def renomear_onu(
+    machine_id: UUID,
+    id: UUID,
+    body: RenomearOnuRequest,
+    db: Session = Depends(get_db),
+    ctx: Contexto = Depends(get_contexto),
+):
+    """Troca o NOME de uma ONU já autorizada numa OLT FiberHome (o nome que aparece no painel e na UNM2000, ex.:
+    "BLOCO 07 - AP 7201"). Não mexe na OLT: o agente do servidor da UNM2000 (>= 1.2.4) grava o nome no banco dela, NA
+    HORA. A ONU precisa estar na última leitura (consultar_onus). O painel mostra o nome novo na próxima leitura."""
+    machine_id_str = str(machine_id)
+    task, nvr_nome, resumo = await asyncio.to_thread(
+        _preparar_renomeacao, db, ctx, machine_id, id, body, machine_id_str)
+    resultado = await _executar_tarefa_onu(machine_id, machine_id_str, task, nvr_nome, resumo, ctx, db,
+                                           "Renomeação da", "a renomeação da")
+    return resultado.model_copy(update={"indice": task["indice"], "modo": "RENOMEAR"})
 
 
 # ─── Relatório em PDF ──────────────────────────────────────────────────────

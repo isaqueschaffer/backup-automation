@@ -51,7 +51,7 @@ PING_INTERVALO_S = 15
 LIMITE_BACKUP_S = 6 * 3600
 # O servidor só entrega o alarme_task (leva a senha do DEFENSE) e o onu_task (senha Telnet da OLT e do PPPoE, >= 1.2.2)
 # a quem declara saber executá-los
-RECURSOS_EXTRA = ("comando_alarme", "provisionar_onu")
+RECURSOS_EXTRA = ("comando_alarme", "provisionar_onu", "renomear_onu")
 # Releitura da config para a agenda por equipamento (1.1.75): mudar a agenda no painel não exige reiniciar o agente
 INTERVALO_AGENDA_S = 300
 
