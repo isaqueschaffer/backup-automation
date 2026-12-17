@@ -9,6 +9,18 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-17] — Reinício da UNM2000: só os serviços do servidor dela (agente 1.2.6)
+
+- **Problema:** na Surfland a 1.2.5 achou 8 serviços com "unm" (mais que o limite de 6) e, pela trava, não reiniciou
+  nada: além dos 6 do servidor da UNM2000 (`icegridregistry.UnmBusIceGrid`, `icegridnode.UnmBusIceGrid.UnmRpcNode1` e
+  `.PasRpcNode1`, `UNMCMService`, `UNMCMAgent`, `UnmServiceMonitor`) vieram `FileZilla Server` (FTP dos backups das
+  OLTs) e `Tomcat9` (web), que moram na pasta da UNM2000.
+- **Correção:** FileZilla e Tomcat ficam de fora da busca; o `icegridregistry` para por último e sobe primeiro (os nós
+  dependem dele); a tarefa pode trazer a lista exata `servicos_unm2000`, que vale no lugar da busca (ajuste futuro sem
+  agente novo).
+- **Arquivos:** `agent/src/olt/unm_servico.py`, `agent/src/olt/provisionar_onu.py`, `agent/tests/test_unm_servico.py`.
+- **Versão:** 1.2.6.
+
 ### [2026-12-17] — Reinício da UNM2000 depois de gravar o nome da ONU (agente 1.2.5)
 
 - **Problema:** o nome gravado no banco (1/5/21 da Surfland, "BLOCO 07 - AP 7201") aparece no painel, mas não na tela
