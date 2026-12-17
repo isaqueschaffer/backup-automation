@@ -326,9 +326,15 @@ export default function CustomerDetail() {
           customerName={c.name}
           entidadeId={c.glpi_entidade_id ?? null}
           entidadeNome={c.glpi_entidade_nome ?? null}
+          autoAtivo={c.glpi_auto_ativo ?? false}
+          backupAtivo={c.glpi_backup_ativo ?? false}
           onVinculoMudou={(glpi_entidade_id, glpi_entidade_nome) => {
             seqRef.current++;  // descarta um polling antigo que ainda traga o vínculo anterior
             setCustomer((prev) => (prev ? { ...prev, glpi_entidade_id, glpi_entidade_nome } : prev));
+          }}
+          onAutoMudou={(glpi_auto_ativo, glpi_backup_ativo) => {
+            seqRef.current++;
+            setCustomer((prev) => (prev ? { ...prev, glpi_auto_ativo, glpi_backup_ativo } : prev));
           }}
         />
       )}

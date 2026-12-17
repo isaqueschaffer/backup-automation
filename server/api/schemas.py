@@ -1116,6 +1116,8 @@ class CustomerResponse(CustomerBase):
     # Entidade do GLPI ligada ao Cliente (None = sem vínculo)
     glpi_entidade_id: Optional[int] = None
     glpi_entidade_nome: Optional[str] = None
+    glpi_auto_ativo: bool = False  # chamado automático de câmera offline ligado
+    glpi_backup_ativo: bool = False  # registro semanal do backup no GLPI ligado
     machines: List[MachineResponse] = []  # ordenadas por queue_order
 
     model_config = {"from_attributes": True}

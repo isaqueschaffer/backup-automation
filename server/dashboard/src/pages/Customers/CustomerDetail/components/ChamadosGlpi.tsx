@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, ExternalLink, Link2, Plus, RefreshCw, Ticket } from "lucide-react";
+import { ChevronDown, ChevronRight, ExternalLink, Link2, Plus, RefreshCw, Ticket, Zap } from "lucide-react";
 import { fetchChamadosCliente, GlpiChamado } from "../../../../api/glpi";
 import AbrirChamadoModal from "../../../../components/glpi/AbrirChamadoModal";
 import ChamadoDetalheModal from "../../../../components/glpi/ChamadoDetalheModal";
+import GlpiAutomaticoModal from "../../../../components/glpi/GlpiAutomaticoModal";
 import { propsClicavel } from "../../../../utils/clicavel";
 import VincularEntidadeModal from "../../../../components/glpi/VincularEntidadeModal";
 import { fmtDate } from "../../../../utils/date";
@@ -18,12 +19,16 @@ function classeStatus(c: GlpiChamado): string {
 
 // Chamados do GLPI do Cliente: vínculo com a entidade, histórico (mais novos primeiro) e abertura de chamado.
 // Só aparece para a equipe da plataforma com a integração configurada (o pai decide pelo useGlpiAtivo).
-export default function ChamadosGlpi({ customerId, customerName, entidadeId, entidadeNome, onVinculoMudou }: {
+export default function ChamadosGlpi({ customerId, customerName, entidadeId, entidadeNome, autoAtivo, backupAtivo, onVinculoMudou,
+  onAutoMudou }: {
   customerId: string;
   customerName: string;
   entidadeId: number | null;
   entidadeNome: string | null;
+  autoAtivo: boolean;
+  backupAtivo: boolean;
   onVinculoMudou: (entidadeId: number | null, entidadeNome: string | null) => void;
+  onAutoMudou: (ativo: boolean, backupAtivo: boolean) => void;
 }) {
   const somenteLeitura = useSomenteLeitura();
   const [aberta, setAberta] = useState(true);
@@ -33,6 +38,7 @@ export default function ChamadosGlpi({ customerId, customerName, entidadeId, ent
   const [carregando, setCarregando] = useState(false);
   const [vincular, setVincular] = useState(false);
   const [abrir, setAbrir] = useState(false);
+  const [automatico, setAutomatico] = useState(false);
   const [detalheId, setDetalheId] = useState<number | null>(null);
   const seq = useRef(0);
 
@@ -77,6 +83,14 @@ export default function ChamadosGlpi({ customerId, customerName, entidadeId, ent
           {!somenteLeitura && (
             <button type="button" className="btn btn-secondary btn-sm" onClick={() => setVincular(true)}>
               <Link2 size={13} /> {entidadeId === null ? "Vincular entidade" : "Trocar"}
+            </button>
+          )}
+          {entidadeId !== null && (
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setAutomatico(true)}
+              title="Chamado automático de câmera offline e registro semanal do backup">
+              <Zap size={13} /> Automático: {autoAtivo || backupAtivo
+                ? [autoAtivo && "câmeras", backupAtivo && "backup"].filter(Boolean).join(" + ")
+                : "desligado"}
             </button>
           )}
           {!somenteLeitura && entidadeId !== null && (
@@ -159,6 +173,10 @@ export default function ChamadosGlpi({ customerId, customerName, entidadeId, ent
       )}
       {detalheId !== null && (
         <ChamadoDetalheModal customerId={customerId} chamadoId={detalheId} onClose={() => setDetalheId(null)} />
+      )}
+      {automatico && (
+        <GlpiAutomaticoModal customerId={customerId} customerName={customerName} somenteLeitura={somenteLeitura}
+          onSalvo={onAutoMudou} onClose={() => setAutomatico(false)} />
       )}
       {abrir && (
         <AbrirChamadoModal customerId={customerId} onAberto={carregar} onClose={() => setAbrir(false)} />

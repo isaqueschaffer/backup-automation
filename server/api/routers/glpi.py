@@ -6,7 +6,7 @@ fica em services/glpi.py.
 """
 import logging
 from datetime import datetime
-from typing import List, Literal, Optional
+from typing import Dict, List, Literal, Optional
 from urllib.parse import quote
 from uuid import UUID
 
@@ -17,7 +17,8 @@ from sqlalchemy.orm import Session
 from auth import Contexto, get_contexto
 from config import settings
 from database import get_db
-from services import glpi
+from models import Machine, NVR, Notificacao
+from services import glpi, glpi_automatico
 from services.contas import obter_conta_plataforma_id
 from services.agent_logs import registrar_alteracao
 from services.consultas import problemas_das_maquinas
@@ -392,3 +393,151 @@ def registrar_horas_chamado(
     logger.info("GLPI: %s min registrados no chamado %s (técnico %s) por %s", body.minutos, chamado_id,
                 body.tecnico_id, ctx.feito_por)
     return novo
+
+
+# ── Abertura automática de chamados (services/glpi_automatico.py) ───────────────────────────────
+
+TipoProblema = Literal["CAMERA"]
+ModoAutomatico = Literal["HISTORICO", "SEMPRE", "NUNCA"]
+
+
+class GlpiChamadoParecido(BaseModel):
+    id: int
+    titulo: str
+    categoria: Optional[str] = None
+    tecnicos: List[str] = []
+    aberto_em: Optional[datetime] = None
+    link: str
+
+
+class GlpiAutoTipo(BaseModel):
+    tipo: TipoProblema
+    rotulo: str
+    modo: ModoAutomatico
+    quantidade: Optional[int] = None  # chamados do tipo no histórico (None = não deu para ler o GLPI)
+    abre: Optional[bool] = None       # com o modo e o histórico de agora, um alerta novo vira chamado?
+    ultimo: Optional[GlpiChamadoParecido] = None  # chamado parecido mais recente feito pela equipe
+
+
+class GlpiAutoRecente(BaseModel):
+    notificacao_id: UUID
+    titulo: str
+    criado_em: datetime
+    resolvido_em: Optional[datetime] = None
+    glpi_chamado_id: int
+    situacao: Optional[str] = None
+    link: str
+
+
+class GlpiAutomaticoResponse(BaseModel):
+    customer_id: UUID
+    glpi_entidade_id: Optional[int] = None
+    ativo: bool
+    desde: Optional[datetime] = None
+    janela_dias: int
+    minimo_chamados: int
+    tipos: List[GlpiAutoTipo]
+    historico_erro: Optional[str] = None
+    recentes: List[GlpiAutoRecente] = []
+    # Registro semanal do backup das configurações (rodada toda OK, no máximo 1 chamado a cada 7 dias)
+    backup_ativo: bool = False
+    backup_desde: Optional[datetime] = None
+    backup_ultimo_em: Optional[datetime] = None
+    backup_ultimo_id: Optional[int] = None
+    backup_ultimo_link: Optional[str] = None
+
+
+class GlpiAutomaticoRequest(BaseModel):
+    ativo: bool
+    tipos: Dict[TipoProblema, ModoAutomatico] = {}
+    backup_ativo: Optional[bool] = None  # None = mantém
+
+
+def _resposta_automatico(db: Session, cliente, renovar: bool = False) -> GlpiAutomaticoResponse:
+    modos = glpi_automatico.modos_do_cliente(cliente)
+    recentes = db.query(Notificacao).join(NVR, Notificacao.nvr_id == NVR.id).join(
+        Machine, NVR.machine_id == Machine.id).filter(
+        Machine.customer_id == cliente.id, Notificacao.conta_id == cliente.conta_id,
+        Notificacao.glpi_chamado_id.isnot(None),
+    ).order_by(Notificacao.criado_em.desc()).limit(20).all()
+    resposta = GlpiAutomaticoResponse(
+        customer_id=cliente.id, glpi_entidade_id=cliente.glpi_entidade_id, ativo=bool(cliente.glpi_auto_ativo),
+        desde=cliente.glpi_auto_desde, janela_dias=glpi_automatico.JANELA_DIAS,
+        minimo_chamados=glpi_automatico.MIN_CHAMADOS,
+        tipos=[GlpiAutoTipo(tipo=t, rotulo=glpi_automatico.ROTULOS[t], modo=m) for t, m in modos.items()],
+        recentes=[GlpiAutoRecente(notificacao_id=n.id, titulo=n.titulo, criado_em=n.criado_em,
+                                  resolvido_em=n.resolvido_em, glpi_chamado_id=n.glpi_chamado_id,
+                                  situacao=n.glpi_situacao, link=glpi.link_chamado(n.glpi_chamado_id))
+                  for n in recentes],
+        backup_ativo=bool(cliente.glpi_backup_ativo), backup_desde=cliente.glpi_backup_desde,
+        backup_ultimo_em=cliente.glpi_backup_chamado_em, backup_ultimo_id=cliente.glpi_backup_chamado_id,
+        backup_ultimo_link=glpi.link_chamado(cliente.glpi_backup_chamado_id) if cliente.glpi_backup_chamado_id else None,
+    )
+    entidade_id = cliente.glpi_entidade_id
+    excluir = glpi_automatico.ids_automaticos(cliente)
+    db.close()  # não segura conexão do pool enquanto espera o GLPI
+    if entidade_id is None:
+        return resposta
+    try:
+        analise = glpi_automatico.analisar_historico(entidade_id, renovar=renovar, excluir=excluir)
+    except glpi.GlpiNaoConfigurado:
+        resposta.historico_erro = "A integração com o GLPI não está configurada."
+        return resposta
+    except glpi.GlpiErro as e:
+        resposta.historico_erro = str(e)
+        return resposta
+    def parecido(u: Optional[dict]) -> Optional[GlpiChamadoParecido]:
+        if not u:
+            return None
+        return GlpiChamadoParecido(id=u["id"], titulo=u.get("titulo") or "", categoria=u.get("categoria"),
+                                   tecnicos=(u.get("tecnicos") or []) + (u.get("grupos") or []),
+                                   aberto_em=u.get("aberto_em"), link=u["link"])
+
+    for item in resposta.tipos:
+        a = analise[item.tipo]
+        item.quantidade = a["quantidade"]
+        item.abre = glpi_automatico.deve_abrir(item.modo, a)
+        item.ultimo = parecido(a.get("ultimo"))
+    return resposta
+
+
+@router.get("/api/v1/clients/{customer_id}/glpi-automatico", response_model=GlpiAutomaticoResponse)
+def obter_glpi_automatico(
+    customer_id: UUID,
+    atualizar: bool = Query(False, description="Relê o histórico do GLPI agora (senão vale a leitura dos últimos 30 min)"),
+    db: Session = Depends(get_db),
+    ctx: Contexto = Depends(exigir_equipe_plataforma),
+):
+    """Abertura automática de chamados do Cliente: chave, modo por tipo de problema, o que o histórico do GLPI ensina
+    (quantos chamados de cada tipo, se um alerta novo abriria chamado, de qual chamado copia categoria e técnicos) e os
+    últimos chamados ligados a alertas."""
+    cliente = obter_cliente(db, ctx, customer_id)
+    return _resposta_automatico(db, cliente, renovar=atualizar)
+
+
+@router.put("/api/v1/clients/{customer_id}/glpi-automatico", response_model=GlpiAutomaticoResponse)
+def salvar_glpi_automatico(
+    customer_id: UUID,
+    body: GlpiAutomaticoRequest,
+    db: Session = Depends(get_db),
+    ctx: Contexto = Depends(exigir_equipe_plataforma),
+):
+    """Liga/desliga o chamado automático de câmera offline do Cliente e o modo (HISTORICO: só se a equipe já costuma
+    abrir chamado de câmera; SEMPRE; NUNCA) e o registro semanal do backup (`backup_ativo`). Ligar vale dali em diante."""
+    cliente = obter_cliente(db, ctx, customer_id)
+    if (body.ativo or body.backup_ativo) and cliente.glpi_entidade_id is None:
+        raise HTTPException(status_code=409, detail="Ligue este cliente a uma entidade do GLPI antes de ligar a abertura automática.")
+    if body.backup_ativo is not None:
+        if body.backup_ativo and not cliente.glpi_backup_ativo:
+            cliente.glpi_backup_desde = datetime.utcnow()
+        cliente.glpi_backup_ativo = body.backup_ativo
+    if body.ativo and not cliente.glpi_auto_ativo:
+        cliente.glpi_auto_desde = datetime.utcnow()
+    cliente.glpi_auto_ativo = body.ativo
+    modos = glpi_automatico.modos_do_cliente(cliente)
+    modos.update(body.tipos)
+    cliente.glpi_auto_tipos = dict(modos)  # objeto novo: o SQLAlchemy só detecta mudança em JSON por atribuição
+    db.commit()
+    logger.info("GLPI: abertura automática do Cliente %s %s (%s; backup %s) por %s", cliente.id,
+                "ligada" if body.ativo else "desligada", modos, cliente.glpi_backup_ativo, ctx.feito_por)
+    return _resposta_automatico(db, cliente)

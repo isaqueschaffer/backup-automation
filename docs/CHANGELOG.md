@@ -9,6 +9,18 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-16] — Chamados automáticos no GLPI: câmera offline (com imagem) e registro semanal do backup
+
+- **Pedido:** abrir chamado sozinho no GLPI, com base no histórico de chamados; por enquanto só para câmera offline (com a imagem de referência) e para registrar o backup das configurações uma vez por semana.
+- **Novo:** botão **Automático** na seção "Chamados do GLPI" do Cliente (só com entidade vinculada), com duas chaves por Cliente.
+- **Câmera offline:** o alerta CAMERA_OFFLINE (câmeras marcadas para notificar) vira chamado com a imagem de referência da câmera no texto. Modo "Seguir o histórico" (padrão), "Sempre" ou "Nunca". "Seguir o histórico" só abre se a equipe já abriu pelo menos 2 chamados de câmera para o cliente nos últimos 180 dias (palavras no título ou na categoria, sem acento; os abertos pela automação não contam). Se já há chamado aberto do mesmo equipamento (aberto pela automação, ou manual com o nome do equipamento no título), o alerta entra nele como acompanhamento (com a imagem). Quando a câmera volta, o chamado recebe "Problema normalizado em ..."; quem soluciona é o técnico. Só alertas criados depois de ligar; no máximo 10 por rodada.
+- **Registro semanal do backup:** na primeira rodada de backup do Cliente com status OK (todas as máquinas) depois de 7 dias do último registro, abre um chamado (requisição) com o resumo da rodada (máquinas, equipamentos, hora e tamanho) e as câmeras offline naquele momento, com as imagens de referência de até 6. Sem câmera offline o chamado já sai solucionado; com câmera offline fica aberto. Só rodadas fechadas depois de ligar.
+- **Imagens:** a API v2 do GLPI não tem upload de arquivo, então a imagem vai dentro do texto do chamado como `<img>` com data URI (PNG/JPEG/WEBP conferido pelos bytes, até 1,5 MB). Anexo de verdade exigiria a API v1 com App-Token.
+- **Preenchimento (vale para os dois):** título `<Cliente> POP`, categoria `Manutenção` (achada pelo nome no GLPI, sem diferenciar acento e maiúsculas; sem ela, o chamado sai sem categoria e o log avisa), urgência, impacto e prioridade médias (3) e atribuição a `controller` (grupo do GLPI com esse nome; se não houver, usuário com esse login; sem nenhum, o chamado fica sem atribuição e o log avisa). O histórico só decide se abre (modo "Seguir o histórico"). Como o título não marca mais os chamados automáticos, os ids deles ficam em `client_groups.glpi_auto_chamados` (últimos 300) e não contam como histórico da equipe.
+- **Banco:** `client_groups.glpi_auto_ativo/glpi_auto_tipos/glpi_auto_desde/glpi_backup_ativo/glpi_backup_desde/glpi_backup_chamado_em/glpi_backup_chamado_id/glpi_auto_chamados`, `notificacoes.glpi_chamado_id/glpi_situacao` (migração inline).
+- **Rotas:** `GET/PUT /api/v1/clients/{id}/glpi-automatico` (só a equipe da plataforma). Cliente GLPI: acompanhamento (`Timeline/Followup`), solução (`Timeline/Solution`), atribuição (`TeamMember`), imagem no texto e leitura do histórico com ids de categoria e equipe.
+- **Arquivos:** `services/glpi_automatico.py` (novo), `services/glpi.py`, `services/notificacoes.py` (etapa final da tarefa), `routers/glpi.py`, `routers/customers.py`, `models.py`, `schemas.py`, `main.py`, `tests/test_glpi_automatico.py` (novo), `tests/test_pool_e_datas.py`, `dashboard/src/api/glpi.ts`, `api/types.ts`, `components/glpi/GlpiAutomaticoModal.tsx` (novo), `ChamadosGlpi.tsx`, `CustomerDetail/index.tsx`.
+
 ### [2026-12-14] — Registrar horas nos chamados do GLPI
 
 - **Problema:** o painel abria e mostrava os chamados do GLPI, mas as horas trabalhadas só podiam ser lançadas no próprio GLPI.
