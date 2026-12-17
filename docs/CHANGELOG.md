@@ -9,6 +9,74 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-17] — Chamados do GLPI que não abriam (imagens embutidas) e merge da producao (PRs #25 a #27)
+
+- **Problema:** os chamados #1069, #1070 e #1071 (Recanto Real) foram abertos com 12 imagens de referência dentro do
+  texto (data URI, 5,8 MB) e o GLPI passou a mostrar "Ocorreu um erro inesperado" ao abri-los: o Controller não
+  conseguia ver nem fechar. A entrada "Chamado manual no padrão do automático" (abaixo) dizia que o GLPI aceita imagem
+  em data URI; ele grava, mas não abre o chamado com esse tamanho, e nenhum chamado com imagem embutida tinha aberto
+  antes (os antigos com imagem eram links de 1 a 4 KB).
+- **Reparo no GLPI:** os três chamados tiveram as imagens trocadas por um aviso (`PATCH /Assistance/Ticket/{id}`,
+  texto de 5,8 MB para 5 KB). Cópia do texto original na VM em `~/glpi_backup_chamados_1069_1071.json`.
+- **Correção:** `glpi.limitar_imagens` (em `criar_chamado` e `adicionar_acompanhamento`): toda imagem vira miniatura
+  JPEG (até 640 px, até 90 KB) e o total de imagens de um texto tem teto `LIMITE_HTML_IMAGENS`, hoje **0**: nenhuma
+  imagem vai ao GLPI até um teste confirmar um tamanho que abre; o chamado avisa quantas ficaram de fora. Vale para o
+  chamado manual e para os automáticos (câmera offline e registro semanal).
+- **Também:** a tentativa de abrir chamado às 16:3x falhou com `ConnectionError` ao falar com o GLPI enquanto a VM
+  estava sobrecarregada pelos deploys seguidos (carga 47, swap cheio).
+- **Merge:** `isaque_repo/producao` com os PRs #25 a #27 (nome da ONU na UNM2000, `nome_aplicado`, reinício da
+  UNM2000, agente 1.2.5). Auditoria sem achados (datas, segredos, isolamento por conta); CI verde.
+- **Arquivos:** `server/api/services/glpi.py`, `server/api/tests/test_glpi_automatico.py`.
+
+### [2026-12-17] — Reinício da UNM2000 depois de gravar o nome da ONU (agente 1.2.5)
+
+- **Problema:** o nome gravado no banco (1/5/21 da Surfland, "BLOCO 07 - AP 7201") aparece no painel, mas não na tela
+  da UNM2000: o servidor dela carrega os objetos na memória ao subir.
+- **Decisão do usuário:** reiniciar o serviço da UNM2000 sempre depois de gravar um nome (a gerência das ONUs fica
+  fora alguns minutos a cada nome).
+- **Correção:** toda tarefa com nome (`provisionar_onu` com `nome` e `renomear_onu`) leva `reiniciar_unm2000`; o agente
+  1.2.5, depois de gravar o nome, acha os serviços do Windows com "unm" no nome, na exibição ou no caminho do executável
+  (sem MySQL/MariaDB nem o próprio agente), e em segundo plano faz `net stop /y` em cada um em execução e `net start` na
+  ordem inversa (`agent/src/olt/unm_servico.py`). Com mais de 6 candidatos não reinicia nada e só lista (o nome dos
+  serviços da UNM2000 não era conhecido). A mensagem do resultado diz quais serviços foram reiniciados.
+- **Arquivos:** `agent/src/olt/unm_servico.py` (novo), `agent/src/olt/provisionar_onu.py`,
+  `server/api/services/provisionamento_onu.py`, `server/api/routers/equipamentos.py`, testes.
+- **Versão:** 1.2.5.
+
+### [2026-12-17] — `nome_aplicado` do nome da ONU (correção da entrada anterior)
+
+- **Problema:** o agente 1.2.4 grava o nome da ONU, mas o envio do resultado (`send_resultado_provisionamento_onu`)
+  não levava `nome_aplicado`. Com isso o `renomear_onu` devolvia `nome_aplicado: null` (visto na ONU 1/5/21 da
+  Surfland, renomeada com sucesso para "BLOCO 07 - AP 7201"), e o `provisionar_onu` com `nome` acrescentaria o aviso
+  de "agente anterior à 1.2.4" mesmo com o nome gravado.
+- **Correção:** o agente passa a mandar `nome_aplicado` (entra na próxima versão do agente). O servidor, para os
+  agentes 1.2.4 já instalados: no RENOMEAR, `nome_aplicado` = `sucesso`; no provisionamento com nome, se o agente
+  declara `renomear_onu`, vale a mensagem dele ("O nome NAO foi gravado" = falso) e o aviso de agente antigo só sai
+  para quem não declara o recurso.
+- **Arquivos:** `agent/src/application/api_client.py`, `server/api/routers/equipamentos.py`, testes.
+
+### [2026-12-17] — Nome da ONU na UNM2000: `nome` no provisionar_onu e ferramenta `renomear_onu` (agente 1.2.4)
+
+- **Problema:** a ONU provisionada pelo MCP (Surfland, 1/5/21, FHTT969ebfe8) aparecia sem nome no painel. A OLT não
+  guarda nome: o painel mostra o `t_ontdevice.cobjectname` do MySQL da UNM2000, que o agente só lia (usuário
+  `zabbix_reader`, só SELECT). A ONU recém-autorizada fica com o nome automático `PON[5]-AN5506-04-FA[21]`, criado
+  ~1 s depois da autorização. O root desse MySQL só aceita conexão por 127.0.0.1.
+- **Correção:** o agente (no próprio servidor da UNM2000) grava o nome pelo root local, só na linha do serial pedido
+  (`unm_nomes.gravar_nome`, espera até 40 s a linha aparecer e limpa o cache de nomes da leitura).
+  `provisionar_onu` ganhou o campo opcional `nome` (gravado depois de a OLT aceitar todos os comandos; resultado em
+  `nome_aplicado`) e há a rota nova `POST /machines/{id}/equipamentos/{id}/onus/renomear` (ferramenta do MCP
+  `renomear_onu`, grupo de operação "onus"), que troca o nome de uma ONU da última leitura sem mexer na OLT. Ambas vão
+  ao agente pelo mesmo `onu_task`; o RENOMEAR só a quem declara o recurso `renomear_onu` (>= 1.2.4), e o
+  provisionamento com nome num agente antigo avisa que o nome não foi gravado. Na mesma rodada, a mensagem de erro do
+  provisionamento diz "Nada foi aplicado" quando o primeiro comando falha (antes dizia que os anteriores já estavam
+  aplicados).
+- **Atenção:** a gravação é direta no banco da UNM2000; a tela da UNM2000 aberta pode precisar ser atualizada para
+  mostrar o nome novo.
+- **Arquivos:** `agent/src/olt/unm_nomes.py`, `agent/src/olt/provisionar_onu.py`, `agent/src/application/status_olt.py`,
+  `agent/service.py`, `agent/service_linux.py`, `server/api/schemas.py`, `server/api/services/provisionamento_onu.py`,
+  `server/api/routers/equipamentos.py`, `server/api/routers/agent.py`, `server/api/mcp_server/servidor.py`, testes.
+- **Versão:** 1.2.4.
+
 ### [2026-12-17] — Merge da producao no isaque (PR #24 da Helena)
 
 - **Entrou:** relatório de período na aba Clientes/Setores (no lugar do relatório mensal), notificações só dos

@@ -110,6 +110,64 @@ def aplicar_nomes(onus: List[dict], nomes: Dict[str, str]) -> Tuple[int, int]:
     return com, sem
 
 
+ESPERA_LINHA_S = 40     # a UNM2000 cria a linha da ONU ~1 s depois da autorizacao (Surfland, 17/12/2026); margem
+INTERVALO_LINHA_S = 3
+_RE_NOME_VALIDO = re.compile(r"^[^\x00-\x1f\x7f]{1,64}$")
+
+
+def _conectar_root(banco: Optional[str], porta: int):
+    import pymysql
+    return pymysql.connect(host=HOST_LOCAL, port=porta, user=ROOT_USUARIO, password=ROOT_SENHA,
+                           database=banco or BANCO_PADRAO, charset="utf8mb4", connect_timeout=TIMEOUT_S,
+                           read_timeout=TIMEOUT_S * 3, write_timeout=TIMEOUT_S * 3)
+
+
+def gravar_nome(serial: str, nome: str, banco: Optional[str] = None, porta: int = PORTA_BANCO_PADRAO,
+                espera_s: float = ESPERA_LINHA_S, conectar=None, dormir=time.sleep, relogio=time.monotonic) -> Tuple[bool, str]:
+    """Grava o nome da ONU na UNM2000 (`t_ontdevice.cobjectname`, o mesmo campo que a leitura usa), pelo root do MySQL
+    so por 127.0.0.1 (o agente roda no proprio servidor da UNM2000; o root nao aceita conexao remota). So altera a
+    linha do serial informado. Se a linha ainda nao existe (ONU recem-autorizada), espera ate `espera_s`.
+    Devolve (gravou, mensagem). Nunca levanta erro."""
+    serial = re.sub(r"[\s:.\-]", "", serial or "").lower()
+    nome = " ".join(str(nome or "").split())
+    if not serial or not _RE_NOME_VALIDO.match(nome):
+        return False, "serial ou nome invalido"
+    try:
+        conexao = (conectar or _conectar_root)(banco, porta)
+    except Exception as e:
+        return False, f"nao conectou no banco da UNM2000 como root local: {explicar_erro(e, HOST_LOCAL)}"
+    try:
+        limite = relogio() + max(0.0, espera_s)
+        while True:
+            with conexao.cursor() as cur:
+                cur.execute("SELECT cobjectid, cobjectname FROM t_ontdevice WHERE LOWER(contmac) = %s", (serial,))
+                linhas = cur.fetchall()
+                if linhas:
+                    if all(str(n or "").strip() == nome for _, n in linhas):
+                        return True, f"o nome ja era '{nome}' na UNM2000"
+                    cur.execute("UPDATE t_ontdevice SET cobjectname = %s WHERE LOWER(contmac) = %s", (nome, serial))
+                    conexao.commit()
+                    try:  # a leitura periodica guarda os nomes por 10 min: a proxima ja traz o nome novo
+                        from src.application.status_olt import esquecer_nomes
+                        esquecer_nomes()
+                    except Exception:
+                        pass
+                    anterior = str(linhas[0][1] or "").strip()
+                    logging.info(f"[UNM2000] Nome da ONU {serial}: '{anterior}' -> '{nome}'.")
+                    return True, f"nome '{nome}' gravado na UNM2000 (antes: '{anterior}')"
+            conexao.commit()  # encerra a leitura para a proxima consulta enxergar a linha nova
+            if relogio() >= limite:
+                return False, f"a ONU {serial} nao apareceu no banco da UNM2000 em {int(espera_s)} s"
+            dormir(INTERVALO_LINHA_S)
+    except Exception as e:
+        return False, f"falha ao gravar o nome na UNM2000: {explicar_erro(e, HOST_LOCAL)}"
+    finally:
+        try:
+            conexao.close()
+        except Exception:
+            pass
+
+
 def explicar_erro(erro: Exception, host: str) -> str:
     """Mensagem curta, em portugues, do que fazer para a consulta ao banco funcionar."""
     codigo = erro.args[0] if getattr(erro, "args", None) and isinstance(erro.args[0], int) else None

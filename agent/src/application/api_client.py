@@ -468,6 +468,8 @@ def send_resultado_provisionamento_onu(conf: dict, resultado: dict) -> bool:
     """Resultado do provisionamento de ONU (`onu_task`), ja com a senha PPPoE mascarada."""
     payload = {"sucesso": bool(resultado.get("sucesso")), "mensagem": str(resultado.get("mensagem") or "")[:500],
                "familia": resultado.get("familia"), "saida": list(resultado.get("saida") or [])[:40]}
+    if resultado.get("nome_aplicado") is not None:  # >= 1.2.5 (a 1.2.4 gravava o nome mas nao mandava este campo)
+        payload["nome_aplicado"] = bool(resultado["nome_aplicado"])
     return _enviar_json(conf, "/api/v1/agent/olt/onu/provisionamento-resultado", payload, 30,
                         "Erro ao enviar resultado do provisionamento de ONU")
 

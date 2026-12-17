@@ -534,8 +534,9 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
             ping_resp = None
             try:
                 # "comando_alarme": o servidor só entrega o alarme_task (leva a senha do DEFENSE) a quem declara
-                # "provisionar_onu" (>= 1.2.2): idem para o onu_task (leva a senha Telnet da OLT e a do PPPoE)
-                ping_resp = ping_server(conf, recursos_extra=("comando_alarme", "provisionar_onu"))
+                # "provisionar_onu" (>= 1.2.2): idem para o onu_task (leva a senha Telnet da OLT e a do PPPoE);
+                # "renomear_onu" (>= 1.2.4): grava o nome da ONU no banco da UNM2000 (onu_task com nome ou RENOMEAR)
+                ping_resp = ping_server(conf, recursos_extra=("comando_alarme", "provisionar_onu", "renomear_onu"))
                 if ping_resp:
                     # O servidor já registra cada ping: esta linha fica só no arquivo local
                     log(f"Ping recebido pelo servidor. Instrucoes: {self._resumo_ping(ping_resp)}", remoto=False)

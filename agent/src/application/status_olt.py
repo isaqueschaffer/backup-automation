@@ -77,6 +77,11 @@ def _trava(chave: str) -> threading.Lock:
         return _ocupado.setdefault(chave, threading.Lock())
 
 
+def esquecer_nomes() -> None:
+    """Descarta os nomes guardados (o agente acabou de renomear uma ONU na UNM2000)."""
+    _nomes_cache.clear()
+
+
 def _nomes(cfg: dict, buscar_nomes, usar_cache: bool):
     """Nomes das ONUs; na leitura periodica, guardados por NOMES_VALIDADE_S (so quando vieram sem erro)."""
     from src.olt.unm_nomes import consultar_nomes

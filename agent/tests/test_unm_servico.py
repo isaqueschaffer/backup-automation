@@ -1,0 +1,80 @@
+"""Reinicio dos servicos da UNM2000 depois de gravar o nome da ONU (agente 1.2.5)."""
+import sys
+import unittest
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
+
+from src.olt import provisionar_onu as p
+from src.olt import unm_servico as u
+
+
+class _Servico:
+    def __init__(self, nome, exibicao="", binpath="", status="running"):
+        self.info = {"name": nome, "display_name": exibicao, "binpath": binpath, "status": status}
+
+    def as_dict(self):
+        return self.info
+
+
+def _lista(*servicos):
+    return lambda: list(servicos)
+
+
+class TestServicosUnm(unittest.TestCase):
+    def test_acha_pelo_nome_exibicao_ou_caminho_e_exclui_mysql(self):
+        achados = u.servicos_unm(_lista(
+            _Servico("UNMServer", "UNM2000 Server"),
+            _Servico("fhdaemon", "Daemon", binpath=r"D:\unm2000\bin\daemon.exe"),
+            _Servico("UNM2000_MySQL", "MySQL da UNM2000"),
+            _Servico("TrilanAgentNVR", "Trilan", binpath=r"C:\Program Files\unm-nada\x.exe"),
+            _Servico("Spooler", "Spooler de impressao", binpath=r"C:\Windows\spoolsv.exe"),
+        ))
+        self.assertEqual([s["nome"] for s in achados], ["UNMServer", "fhdaemon"])
+
+    def test_para_e_sobe_em_ordem_inversa_so_os_em_execucao(self):
+        chamadas = []
+        ok, msg = u.reiniciar_unm2000(
+            _lista(_Servico("A unm"), _Servico("B unm"), _Servico("C unm", status="stopped")),
+            executar=lambda acao, nome, limite: chamadas.append((acao, nome)) or (True, ""),
+            em_segundo_plano=False)
+        self.assertTrue(ok)
+        self.assertEqual(chamadas, [("stop", "A unm"), ("stop", "B unm"), ("start", "B unm"), ("start", "A unm")])
+        self.assertIn("A unm, B unm", msg)
+
+    def test_sem_servico_ou_com_muitos_nao_reinicia(self):
+        nunca = lambda *a: self.fail("nao devia reiniciar")  # noqa: E731
+        ok, msg = u.reiniciar_unm2000(_lista(_Servico("Spooler")), executar=nunca, em_segundo_plano=False)
+        self.assertFalse(ok)
+        self.assertIn("nenhum", msg)
+        muitos = [_Servico(f"unm{i}") for i in range(u.MAX_SERVICOS + 1)]
+        ok, msg = u.reiniciar_unm2000(_lista(*muitos), executar=nunca, em_segundo_plano=False)
+        self.assertFalse(ok)
+        self.assertIn("nada reiniciado", msg)
+
+
+class TestReinicioNaTarefa(unittest.TestCase):
+    def test_renomear_reinicia_so_com_a_opcao_e_nome_gravado(self):
+        chamadas = []
+        reiniciar = lambda: chamadas.append(1) or (True, "reinicio disparado")  # noqa: E731
+        base = {"acao": "RENOMEAR", "serial": "FHTT00000001", "nome": "AP 1", "indice": "1/1/1"}
+        r = p.executar_provisionamento({**base, "reiniciar_unm2000": True}, gravar=lambda *a: (True, "ok"),
+                                       reiniciar=reiniciar)
+        self.assertTrue(r["sucesso"])
+        self.assertIn("UNM2000: reinicio disparado", r["mensagem"])
+        p.executar_provisionamento(base, gravar=lambda *a: (True, "ok"), reiniciar=reiniciar)
+        p.executar_provisionamento({**base, "reiniciar_unm2000": True}, gravar=lambda *a: (False, "x"),
+                                   reiniciar=reiniciar)
+        self.assertEqual(chamadas, [1])
+
+    def test_falha_no_reinicio_nao_desfaz_o_nome(self):
+        task = {"acao": "RENOMEAR", "serial": "FHTT00000001", "nome": "AP 1", "reiniciar_unm2000": True}
+        r = p.executar_provisionamento(task, gravar=lambda *a: (True, "ok"), reiniciar=lambda: (False, "nenhum"))
+        self.assertTrue(r["sucesso"] and r["nome_aplicado"])
+        self.assertIn("NAO reiniciada", r["mensagem"])
+
+
+if __name__ == "__main__":
+    unittest.main()
