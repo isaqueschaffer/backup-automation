@@ -9,6 +9,15 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-17] — Relatório de período na aba Clientes/Setores (no lugar do relatório mensal)
+
+- **Pedido**: o relatório feito com o histórico deixa de ser por Cliente e passa para a aba Clientes/Setores, com escolha de quais Clientes ou máquinas entram e do período (24 h, semanal, mensal, 90 dias, 1 ano ou datas), como no Histórico da máquina.
+- **Como ficou**: o botão "Relatório mensal" saiu da tela do Cliente (o "Relatório PDF" do estado atual continua lá). Na aba Clientes/Setores, o botão "Relatório" abre a lista de Clientes com caixinha (marcar o Cliente marca todas as máquinas dele; dá para abrir e desmarcar uma a uma), com busca, "Marcar todos" e o seletor de período. Sai um PDF só: a 1ª página traz os totais e a disponibilidade das máquinas, separada por Cliente/Setor; depois, uma página por máquina (equipamentos com problema, saúde do servidor e ocorrências), com o mesmo conteúdo do mensal. Em 24 h, a saúde do servidor usa as leituras de 5 min; até 31 dias, as de hora em hora; acima disso, as diárias.
+- **Mudança de API**: saíram `GET /clients/{id}/relatorio-mensal/meses` e `GET /clients/{id}/relatorio-mensal` (entrada "Relatório mensal por Cliente/Setor" abaixo). Entrou `GET /clients/relatorio-periodo?clientes=..&maquinas=..&periodo=..` (ou `de`/`ate`). O painel manda o Cliente inteiro quando todas as máquinas dele estão marcadas, para a URL ficar curta. As ferramentas do MCP acompanham sozinhas (`listar_meses_relatorio_mensal` e `baixar_relatorio_mensal` dão lugar a `baixar_relatorio_periodo`).
+- **Arquivos**: `services/relatorio_mensal.py` -> `services/relatorio_periodo.py`, `services/relatorio_pdf.py` (`gerar_pdf_mensal` -> `gerar_pdf_periodo`), `routers/customers.py`, `tests/test_relatorio_mensal.py` -> `tests/test_relatorio_periodo.py` (inclui a rota: Clientes + máquinas avulsas, conta e máquinas do usuário, período inválido); painel: `pages/Customers/components/RelatorioPeriodoModal.tsx` (novo), `CustomersPage.tsx`, `CustomerDetail/index.tsx`, `CustomerHeader.tsx`, `api/client.ts`; `RelatorioMensalModal.tsx` removido.
+
+---
+
 ### [2026-12-17] — UNM2000 sem exportar backup ("backup task error"): PYTHONHOME dos serviços (correção no servidor, sem código)
 
 - **Problema**: o backup da OLT UNM2000 falhava com "backup task error". O UNM parou de gerar o `*_allback.zip`, e o agente não tinha o que copiar. A mesma falha já tinha acontecido em 18/11/2026 no UNM2000 da Trilan OLT (192.168.75.27). Lá o log do UNM mostrava `Init directory for database ... error` e `Get table list from <db> error`.

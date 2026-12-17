@@ -4,7 +4,7 @@ import logging
 import threading
 from typing import List, Optional
 from uuid import UUID
-from datetime import datetime
+from datetime import date, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
@@ -188,6 +188,72 @@ def create_customer(body: CustomerCreate, db: Session = Depends(get_db), ctx: Co
     db.commit()
     db.refresh(customer)
     return _to_response(customer, db)
+
+
+# ─── Relatório de período (histórico) ──────────────────────────────────────
+# Fica antes de "/{customer_id}": senão o caminho seria lido como o id de um Cliente.
+MAX_ITENS_RELATORIO = 500
+
+
+@router.get("/relatorio-periodo", response_class=Response)
+def baixar_relatorio_periodo(
+    clientes: List[UUID] = Query(default=[], description="Clientes/Setores inteiros (todas as máquinas que o usuário vê neles)"),
+    maquinas: List[UUID] = Query(default=[], description="Máquinas avulsas, de qualquer Cliente/Setor"),
+    periodo: str = Query("7d", description="24h, 7d, 30d, 90d ou 1a (ignorado quando houver 'de'/'ate')"),
+    de: Optional[date] = Query(None, description="Data inicial (AAAA-MM-DD, dia de Brasília)"),
+    ate: Optional[date] = Query(None, description="Data final, inclusive (AAAA-MM-DD)"),
+    db: Session = Depends(get_db),
+    ctx: Contexto = Depends(get_contexto),
+):
+    """Relatório de período em PDF, gerado na hora a partir do histórico (desde 17/12/2026; substituiu o relatório
+    mensal da tela do Cliente). Entram os Clientes/Setores escolhidos (todas as máquinas que o usuário vê neles) e as
+    máquinas avulsas; um PDF só, com uma parte por Cliente/Setor: disponibilidade de cada máquina, ocorrências do
+    período, equipamentos com problema (piores itens) e CPU/RAM/disco do servidor. Período como no Histórico da
+    máquina. Qualquer papel; Cliente ou máquina de fora do escopo = 404. Divide com o relatório geral o limite de 2
+    relatórios ao mesmo tempo (429)."""
+    from services import relatorio_pdf, relatorio_periodo
+    from services.historico_consulta import resolver_periodo
+
+    if not clientes and not maquinas:
+        raise HTTPException(status_code=400, detail="Escolha ao menos um Cliente/Setor ou uma máquina.")
+    if len(clientes) + len(maquinas) > MAX_ITENS_RELATORIO:
+        raise HTTPException(status_code=400, detail=f"Escolha no máximo {MAX_ITENS_RELATORIO} itens.")
+    agora = datetime.utcnow()
+    p = resolver_periodo(periodo, de, ate, agora)
+
+    escolhidas = {}
+    for cid in dict.fromkeys(clientes):
+        for m in maquinas_visiveis(ctx, obter_cliente(db, ctx, cid).machines):
+            escolhidas[m.id] = m
+    for mid in dict.fromkeys(maquinas):
+        m = obter_maquina(db, ctx, mid)
+        escolhidas[m.id] = m
+
+    # Uma parte por Cliente/Setor, em ordem alfabética; máquina sem Cliente vai para o fim
+    por_cliente = {}
+    for m in escolhidas.values():
+        por_cliente.setdefault(m.customer_id, []).append(m)
+    clientes_obj = {m.customer_id: m.customer for m in escolhidas.values() if m.customer is not None}
+    conta = next((c.conta for c in clientes_obj.values()), None)
+    rotulos = rotulos_da_conta(conta)
+    grupos = sorted(
+        ((clientes_obj[cid].name if cid in clientes_obj else f"Sem {rotulos['grupo_singular'].lower()}",
+          sorted(ms, key=lambda m: (m.name or "").lower()))
+         for cid, ms in por_cliente.items()),
+        key=lambda g: (g[0].startswith("Sem "), g[0].lower()))
+
+    if not _vagas_relatorio.acquire(blocking=False):
+        raise HTTPException(status_code=429, detail="Há outros relatórios sendo gerados agora. Tente de novo em alguns segundos.")
+    try:
+        dados = relatorio_periodo.montar(db, grupos, p, agora)
+        conteudo = relatorio_pdf.gerar_pdf_periodo(rotulos, dados, agora)
+    finally:
+        _vagas_relatorio.release()
+    nome = grupos[0][0] if len(grupos) == 1 else "periodo"
+    dias = relatorio_periodo.dias_do_periodo(p)
+    base = "".join(c if c.isalnum() else "_" for c in f"Relatorio_{nome}").strip("_")
+    return Response(content=conteudo, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{base}_{dias}.pdf"'})
 
 
 @router.get("/{customer_id}", response_model=CustomerResponse)
@@ -526,44 +592,6 @@ def baixar_relatorio_cliente_pdf(customer_id: UUID, db: Session = Depends(get_db
     nome = relatorio_pdf.nome_do_arquivo("Relatorio", customer.name)
     return Response(content=conteudo, media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="{nome}"'})
-
-
-@router.get("/{customer_id}/relatorio-mensal/meses")
-def listar_meses_relatorio_mensal(customer_id: UUID, db: Session = Depends(get_db), ctx: Contexto = Depends(get_contexto)):
-    """Meses que têm histórico, para escolher o relatório mensal ({mes: "AAAA-MM", rotulo, parcial}); mais recente
-    primeiro. O mês corrente sai como parcial."""
-    from services import relatorio_mensal
-
-    _get_customer_or_404(customer_id, db, ctx)
-    return relatorio_mensal.meses_disponiveis(db, datetime.utcnow())
-
-
-@router.get("/{customer_id}/relatorio-mensal", response_class=Response)
-def baixar_relatorio_mensal(
-    customer_id: UUID,
-    mes: str = Query(..., pattern=r"^\d{4}-\d{2}$", description="AAAA-MM (mês de Brasília)"),
-    db: Session = Depends(get_db),
-    ctx: Contexto = Depends(get_contexto),
-):
-    """Relatório mensal do Cliente/Setor em PDF, gerado na hora a partir do histórico (desde 17/12/2026): por máquina,
-    disponibilidade do agente, ocorrências do mês e o resumo dos equipamentos e da saúde do servidor. Qualquer usuário
-    que veja o Cliente; quem só vê algumas máquinas recebe só as dele. Divide as vagas com o relatório geral."""
-    from services import relatorio_mensal, relatorio_pdf
-
-    customer = _get_customer_or_404(customer_id, db, ctx)
-    if not _vagas_relatorio.acquire(blocking=False):
-        raise HTTPException(status_code=429, detail="Há outros relatórios sendo gerados agora. Tente de novo em alguns segundos.")
-    try:
-        agora = datetime.utcnow()
-        maquinas = sorted(maquinas_visiveis(ctx, customer.machines), key=lambda m: (m.name or "").lower())
-        dados = relatorio_mensal.montar(db, maquinas, mes, agora)
-        rotulo = rotulos_da_conta(customer.conta)["grupo_singular"]
-        conteudo = relatorio_pdf.gerar_pdf_mensal(customer.name, rotulo, dados, agora)
-    finally:
-        _vagas_relatorio.release()
-    base = "".join(c if c.isalnum() else "_" for c in f"Relatorio_mensal_{customer.name}").strip("_")
-    return Response(content=conteudo, media_type="application/pdf",
-                    headers={"Content-Disposition": f'attachment; filename="{base}_{dados["mes"]}.pdf"'})
 
 
 # ─── Rodadas de backup do Cliente ──────────────────────────────────────────

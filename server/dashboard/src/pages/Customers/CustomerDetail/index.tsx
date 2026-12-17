@@ -16,7 +16,6 @@ import CustomerFormModal, { CustomerForm, parseEmailList } from "../components/C
 import CustomerHeader, { CustomerAction } from "./components/CustomerHeader";
 import QueueSection, { moveItem } from "./components/QueueSection";
 import AddMachineModal from "./components/AddMachineModal";
-import RelatorioMensalModal from "./components/RelatorioMensalModal";
 import CustomerSummary from "./components/CustomerSummary";
 import CustomerRuns from "./components/CustomerRuns";
 import ChamadosGlpi from "./components/ChamadosGlpi";
@@ -44,7 +43,6 @@ export default function CustomerDetail() {
   const [showEdit, setShowEdit] = useState(false);
   const [editSaving, setEditSaving] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
-  const [showMensal, setShowMensal] = useState(false);
   const [attachingId, setAttachingId] = useState<string | null>(null);
 
   // Mover cliente de conta (super admin)
@@ -182,10 +180,6 @@ export default function CustomerDetail() {
       confirmLabel: "Iniciar backup",
       variant: "info",
     }))) return;
-    if (action === "mensal") {
-      setShowMensal(true);
-      return;
-    }
     if (action === "pdf") {
       // Gerado na hora pelo servidor com a última leitura guardada; não muda nada na tela, então sem refresh
       setBusy("pdf");
@@ -368,10 +362,6 @@ export default function CustomerDetail() {
           onSave={handleEditSave}
           onClose={() => setShowEdit(false)}
         />
-      )}
-
-      {showMensal && (
-        <RelatorioMensalModal customerId={c.id} customerName={c.name} onClose={() => setShowMensal(false)} />
       )}
 
       {showAdd && (

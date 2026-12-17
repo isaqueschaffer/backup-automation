@@ -383,7 +383,7 @@ def gerar_pdf_setor(nome: str, rotulo_grupo: str, maquinas: List[Dict[str, Any]]
     return _construir(blocos, f"Relatório geral {nome}", agora)
 
 
-# ─── Relatório mensal do Cliente/Setor (histórico) ─────────────────────
+# ─── Relatório de período (histórico; Clientes e máquinas escolhidos na aba Clientes/Setores) ─────
 
 CATEGORIAS_HISTORICO = {
     "AGENTE": "Agente offline", "SISTEMA": "Sistema Trilan fora do ar", "DISCO": "Disco do servidor",
@@ -428,14 +428,30 @@ def _data_curta(dt: Optional[datetime]) -> str:
     return (dt - FUSO_BRASILIA).strftime("%d/%m/%Y %H:%M") if dt else "—"
 
 
-def gerar_pdf_mensal(nome: str, rotulo_grupo: str, dados: Dict[str, Any], agora: Optional[datetime] = None) -> bytes:
-    """Relatório mensal: 1ª página com a disponibilidade de cada máquina e os totais do mês; depois, por máquina, o
-    resumo dos equipamentos (o que mais ficou com problema), a saúde do servidor e a lista de ocorrências.
-    `dados`: saída de services.relatorio_mensal.montar."""
-    maquinas = dados.get("maquinas") or []
-    periodo = dados["rotulo_mes"] + (f" (parcial, até {_data_curta(dados['fim'])})" if dados.get("parcial") else "")
-    blocos = _cabecalho_pagina(f"Relatório mensal: {nome}",
-                               [f"{rotulo_grupo}: {nome}", periodo, f"{len(maquinas)} máquina(s)"])
+def _linha_disponibilidade(m: Dict[str, Any]) -> List[str]:
+    d = m["disponibilidade"]
+    maior = max(d["quedas"], key=lambda q: q["duracao_s"]) if d["quedas"] else None
+    return [_t(m["nome"]), _percentual(d["percentual"]), _duracao(d["offline_s"]), str(len(d["quedas"])),
+            f"{_duracao(maior['duracao_s'])} em {hora_brasilia(maior['inicio'])}" if maior else "—"]
+
+
+def _ordem_disponibilidade(m: Dict[str, Any]):
+    p = m["disponibilidade"]["percentual"]
+    return (p is None, p or 0, m["nome"].lower())
+
+
+def gerar_pdf_periodo(rotulos: Dict[str, str], dados: Dict[str, Any], agora: Optional[datetime] = None) -> bytes:
+    """Relatório de período: 1ª página com os totais e a disponibilidade das máquinas, separada por Cliente/Setor;
+    depois, por máquina, o resumo dos equipamentos (o que mais ficou com problema), a saúde do servidor e a lista de
+    ocorrências. `rotulos`: rotulos_da_conta (grupo_singular/grupo_plural). `dados`: saída de
+    services.relatorio_periodo.montar."""
+    grupos = dados.get("grupos") or []
+    maquinas = [m for g in grupos for m in g["maquinas"]]
+    periodo = dados["rotulo_periodo"]
+    singular, plural = rotulos["grupo_singular"], rotulos["grupo_plural"]
+    titulo = f"Relatório: {grupos[0]['nome']}" if len(grupos) == 1 else "Relatório do período"
+    blocos = _cabecalho_pagina(titulo, [periodo, f"{len(grupos)} {singular if len(grupos) == 1 else plural}".lower(),
+                                        f"{len(maquinas)} máquina(s)"])
 
     percentuais = [m["disponibilidade"]["percentual"] for m in maquinas if m["disponibilidade"]["percentual"] is not None]
     media = round(sum(percentuais) / len(percentuais), 2) if percentuais else None
@@ -444,7 +460,7 @@ def gerar_pdf_mensal(nome: str, rotulo_grupo: str, dados: Dict[str, Any], agora:
     eq_problema = sum(1 for m in maquinas for e in m["equipamentos"] if e["ocorrencias"])
     blocos.append(_resumo([
         ("Disponibilidade média", "—" if media is None else f"{media:.2f}%".replace(".", ","), _cor_percentual(media)),
-        ("Ocorrências no mês", total_ocorrencias, VERMELHO if total_ocorrencias else VERDE),
+        ("Ocorrências no período", total_ocorrencias, VERMELHO if total_ocorrencias else VERDE),
         ("Máquinas com queda", f"{com_queda}/{len(maquinas)}", VERMELHO if com_queda else VERDE),
         ("Equipamentos com problema", eq_problema, AMBAR if eq_problema else VERDE),
     ]))
@@ -452,75 +468,78 @@ def gerar_pdf_mensal(nome: str, rotulo_grupo: str, dados: Dict[str, Any], agora:
     if desde and desde > dados["inicio"]:
         blocos.append(Spacer(1, 2 * mm))
         blocos.append(Paragraph(f"<font color='{AMBAR}'>O histórico começou a ser gravado em {_data_curta(desde)}: "
-                                "antes disso não há dados neste mês.</font>", _CELULA))
+                                "antes disso não há dados neste período.</font>", _CELULA))
 
     blocos.append(Paragraph("Disponibilidade das máquinas (agente online)", _SECAO))
     if maquinas:
-        linhas = []
-        for m in sorted(maquinas, key=lambda m: (m["disponibilidade"]["percentual"] is None,
-                                                 m["disponibilidade"]["percentual"] or 0, m["nome"].lower())):
-            d = m["disponibilidade"]
-            maior = max(d["quedas"], key=lambda q: q["duracao_s"]) if d["quedas"] else None
-            linhas.append([_t(m["nome"]), _percentual(d["percentual"]), _duracao(d["offline_s"]), str(len(d["quedas"])),
-                           f"{_duracao(maior['duracao_s'])} em {hora_brasilia(maior['inicio'])}" if maior else "—"])
-        blocos.append(_tabela(["Máquina", "Disponibilidade", "Tempo offline", "Quedas", "Maior queda"], linhas,
-                              [.3, .15, .15, .1, .3]))
-        blocos.append(Spacer(1, 2 * mm))
+        for g in grupos:
+            if len(grupos) > 1:
+                blocos.append(Paragraph(f"<b>{_t(g['nome'])}</b>", _CELULA))
+                blocos.append(Spacer(1, 1 * mm))
+            if g["maquinas"]:
+                linhas = [_linha_disponibilidade(m) for m in sorted(g["maquinas"], key=_ordem_disponibilidade)]
+                blocos.append(_tabela(["Máquina", "Disponibilidade", "Tempo offline", "Quedas", "Maior queda"], linhas,
+                                      [.3, .15, .15, .1, .3]))
+            else:
+                blocos.append(_vazio(f"Nenhuma máquina neste {singular.lower()}."))
+            blocos.append(Spacer(1, 3 * mm))
         blocos.append(Paragraph("<font color='grey'>Fica fora da conta o tempo em que o próprio sistema Trilan esteve "
                                 "fora do ar.</font>", _CELULA))
     else:
-        blocos.append(_vazio("Nenhuma máquina neste " + rotulo_grupo.lower() + "."))
+        blocos.append(_vazio("Nenhuma máquina escolhida."))
 
-    for m in maquinas:
-        blocos.append(PageBreak())
-        d = m["disponibilidade"]
-        blocos += _cabecalho_pagina(m["nome"], [periodo, "Disponibilidade " + (
-            "sem dados" if d["percentual"] is None else f"{d['percentual']:.2f}%".replace(".", ","))])
+    for g in grupos:
+        for m in g["maquinas"]:
+            blocos.append(PageBreak())
+            d = m["disponibilidade"]
+            blocos += _cabecalho_pagina(m["nome"], [f"{singular}: {g['nome']}", periodo, "Disponibilidade " + (
+                "sem dados" if d["percentual"] is None else f"{d['percentual']:.2f}%".replace(".", ","))])
 
-        blocos.append(Paragraph("Equipamentos", _SECAO))
-        if m["equipamentos"]:
-            linhas = []
-            for e in m["equipamentos"]:
-                piores = "<br/>".join(
-                    f"{_t(p['nome'] or p['item'])} ({escape(CATEGORIAS_HISTORICO.get(p['categoria'], p['categoria']))}): "
-                    f"{_duracao(p['tempo_s'])}, {p['vezes']}x" for p in e["piores"][:3]) or _status("Sem problemas", VERDE)
-                linhas.append([_t(e["nome"]) + (" <font color='grey'>(removido)</font>" if e.get("removido") else ""),
-                               _t(e.get("tipo")), str(e["ocorrencias"]), _duracao(e["tempo_problema_s"]) if e["ocorrencias"] else "—",
-                               piores])
-            blocos.append(_tabela(["Equipamento", "Tipo", "Ocorrências", "Tempo com problema", "O que mais ficou com problema"],
-                                  linhas, [.22, .08, .13, .14, .43]))
-        else:
-            blocos.append(_vazio("Nenhum equipamento com histórico neste mês."))
+            blocos.append(Paragraph("Equipamentos", _SECAO))
+            if m["equipamentos"]:
+                linhas = []
+                for e in m["equipamentos"]:
+                    piores = "<br/>".join(
+                        f"{_t(p['nome'] or p['item'])} ({escape(CATEGORIAS_HISTORICO.get(p['categoria'], p['categoria']))}): "
+                        f"{_duracao(p['tempo_s'])}, {p['vezes']}x" for p in e["piores"][:3]) or _status("Sem problemas", VERDE)
+                    linhas.append([_t(e["nome"]) + (" <font color='grey'>(removido)</font>" if e.get("removido") else ""),
+                                   _t(e.get("tipo")), str(e["ocorrencias"]),
+                                   _duracao(e["tempo_problema_s"]) if e["ocorrencias"] else "—", piores])
+                blocos.append(_tabela(["Equipamento", "Tipo", "Ocorrências", "Tempo com problema",
+                                       "O que mais ficou com problema"], linhas, [.22, .08, .13, .14, .43]))
+            else:
+                blocos.append(_vazio("Nenhum equipamento com histórico neste período."))
 
-        sv = m.get("servidor") or {}
-        if sv.get("cpu") or sv.get("ram") or sv.get("discos"):
-            blocos.append(Paragraph("Servidor (computador do agente)", _SECAO))
-            partes = []
-            for chave, rotulo in (("cpu", "CPU"), ("ram", "Memória")):
-                if sv.get(chave):
-                    partes.append(f"{rotulo}: média {sv[chave]['media']:.0f}%, pico {sv[chave]['pico']:.0f}%")
-            for disco in sv.get("discos") or []:
-                cor = VERMELHO if disco["pico"] >= 90 else (AMBAR if disco["pico"] >= 80 else VERDE)
-                pico = f"{disco['pico']:.0f}%"
-                partes.append(f"Disco {escape(disco['nome'].rstrip(':'))}: {_status(pico, cor)} no ponto mais cheio")
-            blocos.append(Paragraph(" &nbsp;|&nbsp; ".join(partes), _CELULA))
+            sv = m.get("servidor") or {}
+            if sv.get("cpu") or sv.get("ram") or sv.get("discos"):
+                blocos.append(Paragraph("Servidor (computador do agente)", _SECAO))
+                partes = []
+                for chave, rotulo in (("cpu", "CPU"), ("ram", "Memória")):
+                    if sv.get(chave):
+                        partes.append(f"{rotulo}: média {sv[chave]['media']:.0f}%, pico {sv[chave]['pico']:.0f}%")
+                for disco in sv.get("discos") or []:
+                    cor = VERMELHO if disco["pico"] >= 90 else (AMBAR if disco["pico"] >= 80 else VERDE)
+                    pico = f"{disco['pico']:.0f}%"
+                    partes.append(f"Disco {escape(disco['nome'].rstrip(':'))}: {_status(pico, cor)} no ponto mais cheio")
+                blocos.append(Paragraph(" &nbsp;|&nbsp; ".join(partes), _CELULA))
 
-        oc = m["ocorrencias"]
-        blocos.append(Paragraph(f"Ocorrências no mês ({oc['total']})", _SECAO))
-        if oc["itens"]:
-            linhas = [[hora_brasilia(i["inicio"]),
-                       _status("em aberto", VERMELHO) if i["em_aberto"] else _duracao(i["duracao_s"]),
-                       escape(CATEGORIAS_HISTORICO.get(i["categoria"], i["categoria"])), _t(i.get("equipamento")),
-                       _t(i.get("nome") or i.get("item")), escape(_ESTADOS_HISTORICO.get(i.get("estado") or "", i.get("estado") or ""))]
-                      for i in oc["itens"]]
-            blocos.append(_tabela(["Início", "Duração", "Tipo", "Equipamento", "Item", "Estado"], linhas,
-                                  [.15, .12, .2, .19, .22, .12]))
-            if oc["total"] > len(oc["itens"]):
-                blocos.append(Paragraph(f"<font color='grey'>Mostrando as {len(oc['itens'])} mais recentes de "
-                                        f"{oc['total']}. A lista completa está no Histórico da máquina.</font>", _CELULA))
-        else:
-            blocos.append(_vazio("Nenhuma ocorrência neste mês."))
-    return _construir(blocos, f"Relatório mensal {nome} {dados['mes']}", agora)
+            oc = m["ocorrencias"]
+            blocos.append(Paragraph(f"Ocorrências no período ({oc['total']})", _SECAO))
+            if oc["itens"]:
+                linhas = [[hora_brasilia(i["inicio"]),
+                           _status("em aberto", VERMELHO) if i["em_aberto"] else _duracao(i["duracao_s"]),
+                           escape(CATEGORIAS_HISTORICO.get(i["categoria"], i["categoria"])), _t(i.get("equipamento")),
+                           _t(i.get("nome") or i.get("item")),
+                           escape(_ESTADOS_HISTORICO.get(i.get("estado") or "", i.get("estado") or ""))]
+                          for i in oc["itens"]]
+                blocos.append(_tabela(["Início", "Duração", "Tipo", "Equipamento", "Item", "Estado"], linhas,
+                                      [.15, .12, .2, .19, .22, .12]))
+                if oc["total"] > len(oc["itens"]):
+                    blocos.append(Paragraph(f"<font color='grey'>Mostrando as {len(oc['itens'])} mais recentes de "
+                                            f"{oc['total']}. A lista completa está no Histórico da máquina.</font>", _CELULA))
+            else:
+                blocos.append(_vazio("Nenhuma ocorrência neste período."))
+    return _construir(blocos, f"{titulo} {periodo}", agora)
 
 
 def nome_do_arquivo(tipo: str, equipamento: str, agora: Optional[datetime] = None) -> str:
