@@ -9,6 +9,15 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-17] — Senha enable da OLT Hot Beach You recusada (agente 1.2.1)
+
+- **Problema**: a OLT FiberHome da Hot Beach You (prompt `fiberhome#`, 192.168.90.3) respondia "Bad Password" ao enable do agente, mas aceitava a mesma senha digitada no terminal. Usuário, senha do login, campo "Senha enable" (redigitado em 17/12) e o caminho painel → servidor → agente foram conferidos e estavam certos; o prompt `fiberhome#` já era reconhecido desde a 1.1.100.
+- **Causa provável**: a forma de envio. O agente mandava a senha enable inteira de uma vez com CR LF; uma pessoa digita letra a letra. Não deu para confirmar sem testar na OLT.
+- **Correção**: quando a OLT recusa a senha enable e pede de novo na mesma sessão, o agente tenta mais uma vez letra a letra (50 ms entre letras) e só com CR no fim; se der certo, lembra a OLT e passa a começar assim. No máximo 2 tentativas por sessão (a OLT bloqueia com 5). A espera depois da senha enable termina também no novo pedido de senha, sem esperar o tempo-limite. As outras OLTs não mudam.
+- **Arquivos**: `agent/src/olt/unm_telnet.py` (`SessaoOlt._enviar_enable`, `entrar`), `agent/tests/test_unm_telnet.py` (3 testes). Versão 1.2.1 (updater.py, installer.iss, package.json).
+
+---
+
 ### [2026-12-16] — Imagem da noite do Digifort só pelo super admin
 
 - **Pedido**: o Digifort não deve permitir a captura da imagem da noite a quem não for super admin.
