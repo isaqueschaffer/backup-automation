@@ -12,8 +12,6 @@ export function statusTone(status: string | null | undefined): StatusTone {
   return "warn";
 }
 
-export const isStatusOk = (status: string | null | undefined): boolean => statusTone(status) === "ok";
-
 // Devolve true para erro ou parcial; false para ok, null, EM_ANDAMENTO e demais
 export function isStatusProblem(status: string | null | undefined): boolean {
   if (!status) return false;

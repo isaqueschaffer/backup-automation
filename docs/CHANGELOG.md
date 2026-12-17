@@ -9,6 +9,31 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-17] — Limpeza: funções sem uso e scripts antigos de `tools/`
+
+**Problema:** sobraram funções que nada chama mais (substituídas por versões novas) e scripts avulsos de antes do
+agente atual, o que confundia quem procura onde algo é feito.
+
+**Correção:** apagados, depois de conferir que nenhum código (nem o dashboard, nem testes de produção) os usa:
+- Agente: `coletar_presenca_defense` (`vms/defense.py`), `descrever` (`application/agenda.py`) e `nomes_das_onus`
+  (`olt/unm_nomes.py`; os testes passam a usar `consultar_nomes`, que é o que a coleta chama).
+- API: `encontrar_backup_individual` (`services/backup_guardado.py`), `proxima_ocorrencia` (`services/agenda.py`),
+  `save_zip` e `delete_old_backups` (`services/storage_service.py`; a gravação real é `save_zip_stream`, e os testes
+  de armazenamento passam a gravar por ela).
+- Painel: `linkBackupGuardado` (substituída por `linkBackupIndividual`), `fetchWidgetCatalog`, `fmtSchedule`,
+  `isStatusOk`, `safeFileName` e `backupZipFilename`.
+- `tools/`: `agente_digifort.py`, `agente_webhook_digifort.py`, `simulador_digifort.py`, `test_webhook.py`,
+  `snmp_sniffer.py` e `teste_print_hikvision.py` (o agente já cobre Digifort e Hikvision); `tools/README.md` atualizado.
+
+**Mantidos de propósito:** o webhook do Digifort no servidor e o tipo CAMERA (o CFTV 04 da Navarro ainda depende do
+webhook, sem `pasta_gravacoes`, e há 286 câmeras avulsas cadastradas), `webhook_defense.py`,
+`tools/verificar_regras.py`, os testes ponta a ponta e `archive/`.
+
+**Testes:** API igual a antes (só as 8 falhas conhecidas de caminho longo no Windows em `test_backup_guardado.py`);
+`test_unm_telnet` com as mesmas 2 falhas que já tinha sem esta mudança; build do painel ok.
+
+---
+
 ### [2026-12-17] — Notificações só dos equipamentos cadastrados e relatório de 24 h no e-mail diário
 
 - **Pedido**: a aba Notificações deve mostrar só as notificações dos equipamentos cadastrados (o super admin continua vendo todas), e o e-mail diário com o resumo das notificações deve levar o relatório de 24 h.

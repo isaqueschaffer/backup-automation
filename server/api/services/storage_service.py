@@ -2,7 +2,7 @@ import base64
 import logging
 import re
 import shutil
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID
@@ -137,21 +137,6 @@ def _resolve_zip_target(
     target = (target_dir / safe_name).resolve()
     if target.parent != target_dir.resolve():
         raise ValueError("Nome de arquivo inválido")
-    return target
-
-
-def save_zip(
-    machine_id: UUID,
-    machine_name: str,
-    date_str: str,
-    device_type: str,
-    filename: str,
-    data: bytes,
-    customer=None,
-) -> Path:
-    """Salva um arquivo ZIP no diretório correspondente e retorna seu caminho."""
-    target = _resolve_zip_target(machine_id, machine_name, date_str, device_type, filename, customer=customer)
-    target.write_bytes(data)
     return target
 
 
@@ -305,32 +290,6 @@ def get_zip_path(
                         return found
 
     return None
-
-
-def delete_old_backups(machine_id: UUID, machine_name: str, keep_days: int) -> int:
-    """Deleta os arquivos de backup mais antigos que keep_days para a máquina.
-
-    Retorna a quantidade de arquivos apagados.
-    """
-    cutoff = datetime.utcnow() - timedelta(days=keep_days)
-    candidate_dirs = pastas_da_maquina(machine_id, machine_name)
-
-    deleted = 0
-    checked = set()
-
-    for base in candidate_dirs:
-        if base.exists() and base.is_dir() and base not in checked:
-            checked.add(base)
-            for file_zip in base.glob("backup_*.zip"):
-                try:
-                    date_str = file_zip.name.replace("backup_", "").replace(".zip", "")
-                    dt = datetime.strptime(date_str, "%d-%m-%Y")
-                    if dt < cutoff:
-                        file_zip.unlink()
-                        deleted += 1
-                except ValueError:
-                    pass
-    return deleted
 
 
 def move_machine_to_trash(machine_id: UUID, machine_name: str) -> bool:
@@ -766,4 +725,3 @@ def sincronizar_imagens_existentes(session_factory) -> dict:
             db.rollback()  # fim do lote (só leitura): não mantém uma transação aberta durante a varredura inteira
 
     return {"gravadas": gravadas, "falhas": falhas}
-

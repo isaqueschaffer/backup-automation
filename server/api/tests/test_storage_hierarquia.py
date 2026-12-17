@@ -1,3 +1,4 @@
+import io
 import os
 import shutil
 import sys
@@ -24,8 +25,14 @@ from services.storage_service import (
     pasta_canonica_da_maquina,
     renomear_pasta_do_cliente,
     reorganizar_maquina,
-    save_zip,
+    save_zip_stream,
 )
+
+
+def save_zip(machine_id, machine_name, date_str, device_type, filename, data, customer=None):
+    """Grava como a produção (save_zip_stream, a partir dos bytes) e devolve o caminho."""
+    return save_zip_stream(machine_id, machine_name, date_str, device_type, filename, io.BytesIO(data),
+                           max_bytes=len(data) + 1, customer=customer)[0]
 
 
 def test_save_zip_com_cliente():

@@ -32,7 +32,6 @@ import pyzipper
 from sqlalchemy.orm import joinedload
 
 from config import settings
-from database import encerrar_transacao
 from models import Backup, Machine, NVR
 from services.agenda import TIPOS_SEM_BACKUP
 from services.crypto_service import decrypt as crypto_decrypt
@@ -350,19 +349,6 @@ def encontrar_backup_individual_em_candidatos(candidatos: list, machine_snap, nv
         if entradas:
             return backup, zip_path, entradas
     return None
-
-
-def encontrar_backup_individual(db, machine, nvr):
-    """Consulta os candidatos, fecha a transação e procura em disco um ZIP com arquivos deste equipamento.
-
-    Retorna `(backup, path, entradas)` ou `None`.
-    """
-    if (getattr(nvr, "tipo", None) or "NVR").upper() in TIPOS_SEM_BACKUP:
-        return None
-    machine_snap, nvr_snap = snapshot_para_busca(machine, nvr)
-    candidatos = listar_candidatos_backup_individual(db, machine_snap, nvr_snap)
-    encerrar_transacao(db)
-    return encontrar_backup_individual_em_candidatos(candidatos, machine_snap, nvr_snap)
 
 
 def extrair_zip_equipamento(machine, nvr, backup, zip_path: Path):

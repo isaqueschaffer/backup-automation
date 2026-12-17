@@ -154,20 +154,6 @@ def ultima_ocorrencia(agenda: Optional[dict], agora_local: datetime,
     return None
 
 
-def proxima_ocorrencia(agenda: Optional[dict], depois_local: datetime) -> Optional[datetime]:
-    """Próximo horário da agenda estritamente depois de `depois_local` (hora local, naive)."""
-    if not agenda:
-        return None
-    dia = depois_local.date()
-    for _ in range(_BUSCA_MAX_DIAS):
-        if ocorre_no_dia(agenda, dia):
-            horario = horario_no_dia(agenda, dia)
-            if horario > depois_local:
-                return horario
-        dia += timedelta(days=1)
-    return None
-
-
 def ultimo_horario_agendado(agora_local: datetime, hora: int, minuto: int,
                             tolerancia_min: int = RECUPERACAO_TOLERANCIA_MIN) -> Optional[datetime]:
     """Último horário diário (hora local) que já passou há mais de `tolerancia_min`: o de hoje, se já passou, senão o

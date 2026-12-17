@@ -658,20 +658,6 @@ def _status_webhook_defense(config_extra: dict) -> dict:
     return {(nome or "").strip().lower(): evento for nome, evento in (brutos or {}).items()}
 
 
-def coletar_presenca_defense(equipamento: dict):
-    """Estado online/offline das câmeras do DEFENSE para a presença (a cada 5 min): só handshake, login e árvore
-    de dispositivos da API, sem consultar gravações e sem RTSP. Mesmos nomes do backup (_casar_cameras_defense).
-    Retorna [{canal, nome, online}] só com online True/False, ou None se a API não respondeu."""
-    status_dict, cameras_api, _ = _consultar_api_defense(equipamento, incluir_gravacoes=False)
-    if not status_dict:
-        return None
-    casadas = _casar_cameras_defense(equipamento.get("cameras_config") or [], status_dict, cameras_api)
-    return [
-        {"canal": None, "nome": c["nome"], "online": c["online"]}
-        for c in casadas if c["nome"] and c["online"] in (True, False)
-    ]
-
-
 def _montar_status_cameras_defense(equipamento: dict, conf: dict = None) -> list:
     """
     Monta o status das câmeras (canal 1..N):
