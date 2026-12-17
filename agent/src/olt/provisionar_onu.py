@@ -67,7 +67,8 @@ def _reiniciar_unm(task: dict, reiniciar=None) -> str:
         return ""
     from src.olt.unm_servico import reiniciar_unm2000
     try:
-        ok, msg = (reiniciar or reiniciar_unm2000)()
+        nomes = task.get("servicos_unm2000") if isinstance(task.get("servicos_unm2000"), list) else None
+        ok, msg = reiniciar() if reiniciar else reiniciar_unm2000(nomes=nomes)
     except Exception as e:
         ok, msg = False, str(e)
     return f" UNM2000: {msg}." if ok else f" UNM2000 NAO reiniciada: {msg}."

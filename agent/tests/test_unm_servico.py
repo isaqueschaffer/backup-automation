@@ -31,8 +31,34 @@ class TestServicosUnm(unittest.TestCase):
             _Servico("UNM2000_MySQL", "MySQL da UNM2000"),
             _Servico("TrilanAgentNVR", "Trilan", binpath=r"C:\Program Files\unm-nada\x.exe"),
             _Servico("Spooler", "Spooler de impressao", binpath=r"C:\Windows\spoolsv.exe"),
+            _Servico("FileZilla Server", binpath=r"D:\unm2000\FileZilla\FileZilla Server.exe"),
+            _Servico("Tomcat9", "Apache Tomcat", binpath=r"D:\unm2000\tomcat\bin\tomcat9.exe"),
         ))
         self.assertEqual([s["nome"] for s in achados], ["UNMServer", "fhdaemon"])
+
+    def test_os_servicos_da_surfland_cabem_no_limite(self):
+        nomes = ["icegridregistry.UnmBusIceGrid", "FileZilla Server", "icegridnode.UnmBusIceGrid.PasRpcNode1",
+                 "icegridnode.UnmBusIceGrid.UnmRpcNode1", "Tomcat9", "UNMCMAgent", "UNMCMService", "UnmServiceMonitor"]
+        chamadas = []
+        ok, msg = u.reiniciar_unm2000(_lista(*[_Servico(n, binpath=r"D:\unm2000\x.exe") for n in nomes]),
+                                      executar=lambda a, n, l: chamadas.append((a, n)) or (True, ""),
+                                      em_segundo_plano=False)
+        self.assertTrue(ok, msg)
+        parados = [n for a, n in chamadas if a == "stop"]
+        self.assertEqual(len(parados), 6)
+        self.assertNotIn("Tomcat9", parados)
+        self.assertNotIn("FileZilla Server", parados)
+        subidos = [n for a, n in chamadas if a == "start"]
+        self.assertEqual(subidos[0], "icegridregistry.UnmBusIceGrid")
+        self.assertEqual(parados[-1], "icegridregistry.UnmBusIceGrid")
+
+    def test_lista_exata_do_servidor(self):
+        chamadas = []
+        ok, _ = u.reiniciar_unm2000(_lista(_Servico("UnmServiceMonitor"), _Servico("Outro")),
+                                    executar=lambda a, n, l: chamadas.append((a, n)) or (True, ""),
+                                    em_segundo_plano=False, nomes=["unmservicemonitor", "Outro"])
+        self.assertTrue(ok)
+        self.assertEqual([n for a, n in chamadas if a == "stop"], ["UnmServiceMonitor", "Outro"])
 
     def test_para_e_sobe_em_ordem_inversa_so_os_em_execucao(self):
         chamadas = []

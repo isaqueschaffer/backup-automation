@@ -5,7 +5,10 @@ no banco (unm_nomes.gravar_nome) so aparece na tela da UNM2000 depois que o serv
 Por pedido do usuario, todo nome gravado reinicia a UNM2000 (tarefa com `reiniciar_unm2000`).
 
 Os servicos sao achados pelo texto "unm" no nome, no nome de exibicao ou no caminho do executavel; o MySQL (o banco
-precisa continuar no ar) e o proprio agente ficam de fora. Por seguranca, com mais de MAX_SERVICOS candidatos nada e
+precisa continuar no ar), o proprio agente e o que so mora na pasta da UNM2000 sem ser o servidor dela (FileZilla, o FTP
+dos backups das OLTs, e Tomcat, a web) ficam de fora. Na Surfland (1.2.5, 17/12/2026) sobram: icegridregistry.
+UnmBusIceGrid, icegridnode.UnmBusIceGrid.UnmRpcNode1/PasRpcNode1, UNMCMService, UNMCMAgent e UnmServiceMonitor. A tarefa
+pode trazer a lista exata (`servicos_unm2000`, >= 1.2.6), que vale no lugar da busca. Por seguranca, com mais de MAX_SERVICOS candidatos nada e
 reiniciado (so listado). O reinicio roda em segundo plano: para cada servico em execucao, `net stop /y` (para tambem
 os dependentes) e depois `net start` na ordem inversa; o resultado vai ao log do agente."""
 import logging
@@ -19,11 +22,11 @@ MAX_SERVICOS = 6
 ESPERA_PARAR_S = 180
 ESPERA_SUBIR_S = 300
 _RE_UNM = re.compile(r"unm", re.I)
-_RE_EXCLUIR = re.compile(r"mysql|maria|trilan", re.I)
+_RE_EXCLUIR = re.compile(r"mysql|maria|trilan|filezilla|tomcat", re.I)
 _SEM_JANELA = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
-def servicos_unm(listar: Optional[Callable] = None) -> List[dict]:
+def servicos_unm(listar: Optional[Callable] = None, filtrar: bool = True) -> List[dict]:
     """Servicos do Windows da UNM2000: [{'nome', 'exibicao', 'status'}]. Lista vazia fora do Windows."""
     if listar is None:
         import psutil
@@ -37,7 +40,7 @@ def servicos_unm(listar: Optional[Callable] = None) -> List[dict]:
         except Exception:
             continue
         texto = " ".join(str(info.get(k) or "") for k in ("name", "display_name", "binpath"))
-        if _RE_UNM.search(texto) and not _RE_EXCLUIR.search(texto):
+        if not filtrar or (_RE_UNM.search(texto) and not _RE_EXCLUIR.search(texto)):
             saida.append({"nome": info.get("name"), "exibicao": info.get("display_name"), "status": info.get("status")})
     return saida
 
@@ -69,14 +72,22 @@ def _reiniciar(nomes: List[str], executar=_net) -> None:
         logging.info(f"[UNM2000] Reinicio da UNM2000 concluido em {duracao} s.")
 
 
-def reiniciar_unm2000(listar: Optional[Callable] = None, executar=None, em_segundo_plano: bool = True) -> Tuple[bool, str]:
-    """Dispara o reinicio dos servicos da UNM2000 em execucao. Devolve (disparou, mensagem). Nunca levanta erro."""
+def reiniciar_unm2000(listar: Optional[Callable] = None, executar=None, em_segundo_plano: bool = True,
+                     nomes: Optional[List[str]] = None) -> Tuple[bool, str]:
+    """Dispara o reinicio dos servicos da UNM2000 em execucao. `nomes`: lista exata vinda do servidor (so os servicos
+    com esses nomes, sem o filtro de "unm"). Devolve (disparou, mensagem). Nunca levanta erro."""
     try:
-        achados = servicos_unm(listar)
+        if nomes:
+            pedidos = {str(n).strip().lower() for n in nomes if str(n).strip()}
+            achados = [s for s in servicos_unm(listar, filtrar=False) if str(s["nome"]).lower() in pedidos]
+        else:
+            achados = servicos_unm(listar)
     except Exception as e:
         return False, f"nao foi possivel listar os servicos do Windows: {e}"
     nomes_achados = ", ".join(str(s["nome"]) for s in achados) or "nenhum"
-    rodando = [str(s["nome"]) for s in achados if s.get("status") == "running"]
+    # O registro do IceGrid (barramento da UNM2000) para por ultimo e sobe primeiro: os nos dependem dele
+    rodando = sorted((str(s["nome"]) for s in achados if s.get("status") == "running"),
+                     key=lambda n: "registry" in n.lower())
     if not rodando:
         return False, f"nenhum servico da UNM2000 em execucao (servicos com 'unm': {nomes_achados})"
     if len(achados) > MAX_SERVICOS:
