@@ -9,6 +9,12 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-17] — Provisionamento de ONU: `pon` no lugar de `link` na AN5516
+
+- **Problema:** no primeiro teste numa OLT real (Surfland, AN5516, 17/12/2026) o `set whitelist` da família clássica parou com `% Unknown command.`.
+- **Causa:** conferido com `?` na própria OLT, o parâmetro depois de `slot` é `pon`, não `link` (sintaxe da skill, que nunca tinha rodado). Sintaxe certa: `set whitelist phy_addr address <SN> password null action add slot <s> pon <p> onu <n> type <modelo>`, no diretório `onu`.
+- **Correção:** `services/provisionamento_onu.py` (`_comandos_classico`) e `tests/test_provisionamento_onu.py`. Sem agente novo (os comandos vêm do servidor). Os comandos de WAN e bridge da AN5516 continuam sem conferência numa OLT real.
+
 ### [2026-12-17] — Verificação diária das imagens das câmeras (agente 1.2.3)
 
 - **Pedido:** detectar câmera com imagem suja, embaçada, com teia, coberta por mato, virada ou corrompida. Decisões do usuário: a imagem da noite (infravermelho mostra sujeira e teia) é comparada com uma **referência noturna** definida por ele, toda noite; a imagem do dia é comparada com a **referência ideal**, todo dia.
