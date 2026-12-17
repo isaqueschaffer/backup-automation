@@ -450,14 +450,18 @@ async def _pedido_pendente(machine_id, machine_id_str: str, em_backup: bool, sup
             sucesso=False, mensagem="O agente desta máquina é anterior à 1.1.50 e não executa comandos de alarme.")
         comando["event"].set()
 
-    # Provisionar ONU: leva a senha Telnet da OLT e a senha PPPoE; só vai a quem declara "provisionar_onu" (>= 1.2.2)
+    # Provisionar ONU: leva a senha Telnet da OLT e a senha PPPoE; só vai a quem declara "provisionar_onu" (>= 1.2.2).
+    # Renomear (só o nome na UNM2000, sem Telnet): só a quem declara "renomear_onu" (>= 1.2.4)
     pedido_onu = pending_onu_tasks.get(machine_id_str)
     if pedido_onu is not None and not pedido_onu.get("sent", False):
         pedido_onu["sent"] = True
-        if "provisionar_onu" in recursos_do_agente.get(machine_id_str, frozenset()):
+        renomear = pedido_onu["task"].get("acao") == "RENOMEAR"
+        recurso, versao = ("renomear_onu", "1.2.4") if renomear else ("provisionar_onu", "1.2.2")
+        if recurso in recursos_do_agente.get(machine_id_str, frozenset()):
             return PingResponse(status="ok", restart=False, backup=False, onu_task=pedido_onu["task"])
+        oque = "renomeia ONU" if renomear else "provisiona ONU"
         pedido_onu["result"] = ProvisionarOnuResultado(
-            sucesso=False, mensagem="O agente desta máquina é anterior à 1.2.2 e não provisiona ONU: atualize o agente.")
+            sucesso=False, mensagem=f"O agente desta máquina é anterior à {versao} e não {oque}: atualize o agente.")
         pedido_onu["event"].set()
 
     # Status das câmeras na hora (consultas das IAs): todos os pedidos da máquina no mesmo ping
@@ -695,7 +699,7 @@ def _registrar_resultado_onu(machine_id, pedido: dict, result: ProvisionarOnuRes
     """Grava o resultado do provisionamento nos logs da máquina, com quem pediu (aparece na Auditoria)."""
     from services.provisionamento_onu import mascarar
     situacao = "concluído" if result.sucesso else "falhou"
-    msg = mascarar(f"Provisionamento da {pedido.get('resumo')} {situacao}"
+    msg = mascarar(f"{pedido.get('titulo') or 'Provisionamento da'} {pedido.get('resumo')} {situacao}"
                    + (f": {result.mensagem}" if result.mensagem else "."), pedido["task"].get("mascarar") or [])
     with SessionLocal() as sessao:
         sessao.add(AgentLog(machine_id=machine_id, event_type="onu_provisionamento", message=msg[:2000],

@@ -11,13 +11,17 @@ como na leitura, e roda a lista dela, parando no primeiro erro). Assim, ajustar 
   Guide" versão B (whitelist add, interface pon, onu wan-cfg, onu port vlan, save).
 
 Tudo o que vai para a linha de comando passa por lista de caracteres permitidos (sem espaço, `?` nem aspas): um valor
-com espaço viraria outro parâmetro e o `?` abre a ajuda da CLI no meio do comando."""
+com espaço viraria outro parâmetro e o `?` abre a ajuda da CLI no meio do comando.
+
+Nome da ONU (agente >= 1.2.4): a OLT não guarda nome; o que aparece no painel vem do banco da UNM2000
+(`t_ontdevice.cobjectname`, lido pelo agente). Com `nome`, o agente grava esse campo depois da autorização; a tarefa
+RENOMEAR (montar_tarefa_renomear) só grava o nome de uma ONU que já existe. O nome não vai à CLI."""
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException
 
-from schemas import ProvisionarOnuRequest
+from schemas import ProvisionarOnuRequest, RenomearOnuRequest
 from services.segredos_config import config_extra_para_agente
 
 PORTAS_WAN_PADRAO = ["fe1", "fe2", "fe3", "fe4", "ssid1"]
@@ -30,6 +34,7 @@ _RE_SERIAL_GPON = re.compile(r"^[A-Z]{4}[0-9A-F]{8}$")
 _RE_MAC = re.compile(r"^[0-9A-F]{12}$")
 _RE_TIPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-/]{0,31}$")
 _RE_PPPOE = re.compile(r"^[!#-&(-/0-9:;<=>@A-Z\[\]^_`a-z{|}~]{1,64}$")  # ASCII visível sem " ' ? \ e espaço
+_RE_NOME_ONU = re.compile(r"^[^\x00-\x1f\x7f]{1,64}$")
 _RE_HOST = re.compile(r"^\s*(?:(?P<nome>[^=]+?)\s*=\s*)?(?P<ip>[A-Za-z0-9][A-Za-z0-9.\-_]*)\s*$")
 
 
@@ -48,6 +53,16 @@ def serial_cli_classico(serial: str) -> str:
     `show discovery`/`show authorization` listam o serial assim. MAC (EPON, 12 hexadecimais) segue como veio."""
     gpon = _RE_SERIAL_GPON.match(serial) and not _RE_MAC.match(serial)
     return serial[:4] + serial[4:].lower() if gpon else serial
+
+
+def normalizar_nome(nome: Optional[str]) -> Optional[str]:
+    """Nome da ONU com os espaços normalizados; None se vazio. HTTPException 400 se tiver caractere de controle."""
+    texto = " ".join(str(nome or "").split())
+    if not texto:
+        return None
+    if not _RE_NOME_ONU.match(texto):
+        raise HTTPException(status_code=400, detail="nome inválido: até 64 caracteres, sem caracteres de controle.")
+    return texto
 
 
 def hosts_da_config(cfg: dict) -> List[Dict[str, str]]:
@@ -81,7 +96,8 @@ def validar(p: ProvisionarOnuRequest) -> Dict[str, Any]:
                                                     "(letras, números, '-', '_', '.', '/').")
     dados = {"slot": p.slot, "pon": p.pon, "onu": p.onu, "serial": serial, "tipo": p.tipo_onu, "modo": p.modo,
              "vlan": p.vlan, "cos": p.cos, "porta_lan": p.porta_lan, "salvar": p.salvar,
-             "portas": list(dict.fromkeys(p.portas_wan or PORTAS_WAN_PADRAO)), "usuario": None, "senha": None}
+             "portas": list(dict.fromkeys(p.portas_wan or PORTAS_WAN_PADRAO)), "usuario": None, "senha": None,
+             "nome": normalizar_nome(p.nome)}
     if p.modo != "SO_AUTORIZAR" and p.vlan is None:
         raise HTTPException(status_code=400, detail=f"Informe a vlan de serviço para o modo {p.modo}.")
     if p.modo == "PPPOE":
@@ -191,8 +207,8 @@ def conferir_na_ultima_leitura(dados: dict, onus: Optional[List[dict]]) -> None:
                                                     "ocupado na última leitura da OLT; escolha outro ou deixe vazio.")
 
 
-def montar_tarefa(equipamento, p: ProvisionarOnuRequest) -> Tuple[dict, dict]:
-    """Valida tudo e monta a tarefa do agente (com as credenciais Telnet). Devolve (tarefa, dados normalizados)."""
+def _olt_do_pedido(equipamento, olt_ip: Optional[str]) -> Tuple[dict, Dict[str, str]]:
+    """(config para o agente, OLT escolhida). HTTPException se não for OLT FiberHome lida por Telnet."""
     if (equipamento.tipo or "").upper() != "OLT":
         raise HTTPException(status_code=400, detail="O equipamento não é uma OLT.")
     cfg = config_extra_para_agente(equipamento.config_extra or {}) or {}
@@ -200,19 +216,27 @@ def montar_tarefa(equipamento, p: ProvisionarOnuRequest) -> Tuple[dict, dict]:
         raise HTTPException(status_code=400, detail="Provisionamento de ONU só existe para OLT FiberHome lida por "
                                                     "Telnet (cadastro UNM2000 com a lista de OLTs).")
     hosts = hosts_da_config(cfg)
-    usuario = str(cfg.get("telnet_usuario") or "").strip()
-    if not hosts or not usuario:
-        raise HTTPException(status_code=400, detail="Cadastre a lista de OLTs e o usuário Telnet no equipamento antes.")
-    if p.olt_ip:
-        host = next((h for h in hosts if h["ip"] == p.olt_ip.strip()), None)
+    if not hosts:
+        raise HTTPException(status_code=400, detail="Cadastre a lista de OLTs no equipamento antes.")
+    if olt_ip:
+        host = next((h for h in hosts if h["ip"] == olt_ip.strip()), None)
         if host is None:
-            raise HTTPException(status_code=404, detail=f"A OLT {p.olt_ip} não está neste equipamento; OLTs: "
+            raise HTTPException(status_code=404, detail=f"A OLT {olt_ip} não está neste equipamento; OLTs: "
                                                         + ", ".join(h["ip"] for h in hosts))
     elif len(hosts) == 1:
         host = hosts[0]
     else:
         raise HTTPException(status_code=400, detail="Este equipamento tem mais de uma OLT: informe olt_ip ("
                                                     + ", ".join(h["ip"] for h in hosts) + ").")
+    return cfg, host
+
+
+def montar_tarefa(equipamento, p: ProvisionarOnuRequest) -> Tuple[dict, dict]:
+    """Valida tudo e monta a tarefa do agente (com as credenciais Telnet). Devolve (tarefa, dados normalizados)."""
+    cfg, host = _olt_do_pedido(equipamento, p.olt_ip)
+    usuario = str(cfg.get("telnet_usuario") or "").strip()
+    if not usuario:
+        raise HTTPException(status_code=400, detail="Cadastre a lista de OLTs e o usuário Telnet no equipamento antes.")
     dados = validar(p)
     conferir_na_ultima_leitura(dados, _onus_da_olt(equipamento.olt_status, host["ip"]))
     try:
@@ -228,7 +252,35 @@ def montar_tarefa(equipamento, p: ProvisionarOnuRequest) -> Tuple[dict, dict]:
         "comandos": {k: [list(c) for c in v] for k, v in montar_comandos(dados).items()},
         "mascarar": [dados["senha"]] if dados["senha"] else [],
     }
+    if dados["nome"]:
+        tarefa.update(serial=dados["serial"], nome=dados["nome"], banco_nomes=(cfg.get("nomes_db_nome") or None))
     return tarefa, dados
+
+
+def montar_tarefa_renomear(equipamento, p: RenomearOnuRequest) -> Tuple[dict, str]:
+    """Tarefa RENOMEAR (só o nome na UNM2000, sem Telnet) para uma ONU da última leitura. Devolve (tarefa, resumo)."""
+    cfg, host = _olt_do_pedido(equipamento, p.olt_ip)
+    try:
+        serial = normalizar_serial(p.serial)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    nome = normalizar_nome(p.nome)
+    if not nome:
+        raise HTTPException(status_code=400, detail="Informe o nome.")
+    onus = _onus_da_olt(equipamento.olt_status, host["ip"])
+    achada = next((o for o in onus or []
+                   if re.sub(r"[\s:.\-]", "", str(o.get("serial") or o.get("mac") or "")).upper() == serial), None)
+    if achada is None:
+        raise HTTPException(status_code=404, detail=f"A ONU {serial} não está na última leitura da OLT {host['ip']}: "
+                                                    "confira com consultar_onus.")
+    tarefa = {
+        "acao": "RENOMEAR", "equipamento_id": str(equipamento.id), "equipamento": equipamento.name,
+        "olt": host["nome"], "olt_ip": host["ip"], "indice": str(achada.get("indice") or ""), "modo": "RENOMEAR",
+        "serial": serial, "nome": nome, "banco_nomes": cfg.get("nomes_db_nome") or None, "mascarar": [],
+    }
+    anterior = achada.get("nome")
+    return tarefa, (f"ONU {serial} em {tarefa['indice']}: nome \"{nome}\""
+                    + (f" (antes: \"{anterior}\")" if anterior else ""))
 
 
 def resumo(dados: dict) -> str:
@@ -238,5 +290,7 @@ def resumo(dados: dict) -> str:
         extra += f", usuário PPPoE {dados['usuario']}"
     if dados["modo"] == "BRIDGE":
         extra += f", porta LAN {dados['porta_lan']}"
+    if dados.get("nome"):
+        extra += f", nome \"{dados['nome']}\""
     return (f"ONU {dados['serial']} ({dados['tipo']}) em {dados['slot']}/{dados['pon']}/{dados['onu']}, "
             f"modo {dados['modo']}{extra}")

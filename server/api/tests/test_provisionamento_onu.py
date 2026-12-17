@@ -9,7 +9,7 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from schemas import ProvisionarOnuRequest, ProvisionarOnuResultado
+from schemas import ProvisionarOnuRequest, ProvisionarOnuResultado, RenomearOnuRequest
 from services import provisionamento_onu as po
 
 SENHA_PPPOE = "Pp-s3cr3t"
@@ -258,3 +258,106 @@ def test_ferramenta_no_catalogo_do_mcp():
     assert f.metodo == "POST" and not f.leitura and not f.so_super
     assert {"serial", "tipo_onu", "modo", "pppoe_senha", "machine_id", "id"} <= set(f.esquema["properties"])
     assert {"slot", "pon", "serial", "tipo_onu", "modo"} <= set(f.esquema["required"])
+
+
+# ─── nome da ONU (agente 1.2.4) ──────────────────────────────────────────
+
+def test_nome_vai_na_tarefa_e_no_resumo():
+    tarefa, dados = po.montar_tarefa(_olt(nomes_db_nome="integratecfgdb"), _pedido(nome="  BLOCO 07 -  AP 7201 "))
+    assert tarefa["nome"] == "BLOCO 07 - AP 7201" and tarefa["serial"] == "FHTT0000ABCD"
+    assert tarefa["banco_nomes"] == "integratecfgdb"
+    assert 'nome "BLOCO 07 - AP 7201"' in po.resumo(dados)
+    assert all("7201" not in c for c, _ in tarefa["comandos"]["classico"])  # o nome não vai à CLI
+    sem_nome, _ = po.montar_tarefa(_olt(), _pedido())
+    assert "nome" not in sem_nome
+
+
+def test_nome_com_caractere_de_controle_e_recusado():
+    with pytest.raises(HTTPException) as e:
+        po.montar_tarefa(_olt(), _pedido(nome="AP\x007201"))
+    assert e.value.status_code == 400
+
+
+def test_renomear_acha_a_onu_na_ultima_leitura():
+    tarefa, resumo = po.montar_tarefa_renomear(_olt(), RenomearOnuRequest(serial="fhttc093e009", nome="AP 1"))
+    assert tarefa["acao"] == "RENOMEAR" and tarefa["indice"] == "2/1/2" and tarefa["serial"] == "FHTTC093E009"
+    assert "senha" not in tarefa and "comandos" not in tarefa
+    assert '"AP 1"' in resumo
+    with pytest.raises(HTTPException) as e:
+        po.montar_tarefa_renomear(_olt(), RenomearOnuRequest(serial="FHTT12345678", nome="AP 1"))
+    assert e.value.status_code == 404
+
+
+def test_ping_entrega_renomear_so_ao_agente_1_2_4(monkeypatch):
+    from routers import agent
+    monkeypatch.setattr(agent, "_read_request_flags", lambda mid: (False, False))
+    for recursos, entregue in ((frozenset({"provisionar_onu", "renomear_onu"}), True),
+                               (frozenset({"provisionar_onu"}), False)):
+        mid = str(uuid.uuid4())
+        entry = {"task": {"acao": "RENOMEAR", "indice": "1/1/1"}, "event": asyncio.Event(), "result": None,
+                 "sent": False}
+        agent.pending_onu_tasks[mid] = entry
+        agent.recursos_do_agente[mid] = recursos
+        try:
+            resp = asyncio.run(agent._pedido_pendente(mid, mid, False, False, False, False, False))
+            if entregue:
+                assert resp.onu_task["acao"] == "RENOMEAR"
+            else:
+                assert entry["event"].is_set() and "1.2.4" in entry["result"].mensagem
+        finally:
+            agent.pending_onu_tasks.pop(mid, None)
+            agent.recursos_do_agente.pop(mid, None)
+
+
+def test_rota_renomear(rota):
+    from routers.agent import pending_onu_tasks
+    equipamentos, registros = rota
+    mid = uuid.uuid4()
+
+    async def cenario():
+        tarefa = asyncio.create_task(equipamentos.renomear_onu(
+            machine_id=mid, id=uuid.uuid4(), body=RenomearOnuRequest(serial="FHTTc093e037", nome="AP 9"),
+            db=SimpleNamespace(close=lambda: None), ctx=_ctx()))
+        for _ in range(500):
+            if str(mid) in pending_onu_tasks:
+                break
+            await asyncio.sleep(0.01)
+        entry = pending_onu_tasks[str(mid)]
+        assert entry["task"]["acao"] == "RENOMEAR" and entry["titulo"] == "Renomeação da"
+        entry["result"] = ProvisionarOnuResultado(sucesso=True, mensagem="ok", nome_aplicado=True)
+        entry["event"].set()
+        return await tarefa
+
+    resp = asyncio.run(cenario())
+    assert resp.sucesso and resp.nome_aplicado and resp.indice == "2/1/1" and resp.modo == "RENOMEAR"
+    assert registros and "renomeação" in registros[0][2]
+
+
+def test_provisionar_com_nome_avisa_agente_antigo(rota):
+    from routers.agent import pending_onu_tasks
+    equipamentos, _ = rota
+    mid = uuid.uuid4()
+
+    async def cenario():
+        tarefa = asyncio.create_task(equipamentos.provisionar_onu(
+            machine_id=mid, id=uuid.uuid4(), body=_pedido(nome="AP 3"), db=SimpleNamespace(close=lambda: None),
+            ctx=_ctx()))
+        for _ in range(500):
+            if str(mid) in pending_onu_tasks:
+                break
+            await asyncio.sleep(0.01)
+        entry = pending_onu_tasks[str(mid)]
+        entry["result"] = ProvisionarOnuResultado(sucesso=True, mensagem="ONU provisionada.")
+        entry["event"].set()
+        return await tarefa
+
+    resp = asyncio.run(cenario())
+    assert resp.sucesso and "1.2.4" in resp.mensagem
+
+
+def test_renomear_no_catalogo_do_mcp():
+    import main
+    from mcp_server.ferramentas import montar_catalogo
+    f = next(f for f in montar_catalogo(main.app) if f.nome == "renomear_onu")
+    assert f.metodo == "POST" and not f.leitura
+    assert {"serial", "nome"} <= set(f.esquema["required"])

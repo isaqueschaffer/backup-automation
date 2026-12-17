@@ -9,6 +9,28 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-17] — Nome da ONU na UNM2000: `nome` no provisionar_onu e ferramenta `renomear_onu` (agente 1.2.4)
+
+- **Problema:** a ONU provisionada pelo MCP (Surfland, 1/5/21, FHTT969ebfe8) aparecia sem nome no painel. A OLT não
+  guarda nome: o painel mostra o `t_ontdevice.cobjectname` do MySQL da UNM2000, que o agente só lia (usuário
+  `zabbix_reader`, só SELECT). A ONU recém-autorizada fica com o nome automático `PON[5]-AN5506-04-FA[21]`, criado
+  ~1 s depois da autorização. O root desse MySQL só aceita conexão por 127.0.0.1.
+- **Correção:** o agente (no próprio servidor da UNM2000) grava o nome pelo root local, só na linha do serial pedido
+  (`unm_nomes.gravar_nome`, espera até 40 s a linha aparecer e limpa o cache de nomes da leitura).
+  `provisionar_onu` ganhou o campo opcional `nome` (gravado depois de a OLT aceitar todos os comandos; resultado em
+  `nome_aplicado`) e há a rota nova `POST /machines/{id}/equipamentos/{id}/onus/renomear` (ferramenta do MCP
+  `renomear_onu`, grupo de operação "onus"), que troca o nome de uma ONU da última leitura sem mexer na OLT. Ambas vão
+  ao agente pelo mesmo `onu_task`; o RENOMEAR só a quem declara o recurso `renomear_onu` (>= 1.2.4), e o
+  provisionamento com nome num agente antigo avisa que o nome não foi gravado. Na mesma rodada, a mensagem de erro do
+  provisionamento diz "Nada foi aplicado" quando o primeiro comando falha (antes dizia que os anteriores já estavam
+  aplicados).
+- **Atenção:** a gravação é direta no banco da UNM2000; a tela da UNM2000 aberta pode precisar ser atualizada para
+  mostrar o nome novo.
+- **Arquivos:** `agent/src/olt/unm_nomes.py`, `agent/src/olt/provisionar_onu.py`, `agent/src/application/status_olt.py`,
+  `agent/service.py`, `agent/service_linux.py`, `server/api/schemas.py`, `server/api/services/provisionamento_onu.py`,
+  `server/api/routers/equipamentos.py`, `server/api/routers/agent.py`, `server/api/mcp_server/servidor.py`, testes.
+- **Versão:** 1.2.4.
+
 ### [2026-12-17] — Merge da producao no isaque (PR #24 da Helena)
 
 - **Entrou:** relatório de período na aba Clientes/Setores (no lugar do relatório mensal), notificações só dos
