@@ -4,8 +4,11 @@ Login OAuth2 com o grant "password" (cliente OAuth + usuário GLPI_USUARIO), con
 `config.py`. O token (1 h) fica em memória e é renovado sozinho; uma resposta 401 força um token novo e repete o
 pedido uma vez. Datas do GLPI chegam com fuso (-03:00) e saem daqui em UTC sem fuso (REGRA-001).
 """
+import base64
+import binascii
 import html
 import logging
+import re
 import threading
 import time
 from datetime import datetime
@@ -220,24 +223,138 @@ def listar_categorias() -> list:
 
 def _html(texto: str) -> str:
     """Texto simples para o HTML do conteúdo do chamado (escapado; uma linha vira um parágrafo)."""
-    linhas = [html.escape(l) for l in (texto or "").splitlines()]
+    # \x01...\x02 = negrito (as marcas do texto do e-mail, services/email_service._b)
+    linhas = [html.escape(l).replace("\x01", "<strong>").replace("\x02", "</strong>") for l in (texto or "").splitlines()]
     return "".join(f"<p>{l}</p>" if l.strip() else "<p>&nbsp;</p>" for l in linhas) or "<p></p>"
 
 
 def criar_chamado(entidade_id: int, titulo: str, descricao: str, tipo: str = "INCIDENTE", urgencia: int = 3,
-                  categoria_id: Optional[int] = None) -> dict:
-    """Abre um chamado na entidade (requerente = usuário da integração). Devolve {id, link}."""
+                  categoria_id: Optional[int] = None, html_extra: str = "", impacto: Optional[int] = None,
+                  prioridade: Optional[int] = None) -> dict:
+    """Abre um chamado na entidade (requerente = usuário da integração). Devolve {id, link}. `html_extra` vai depois
+    do texto, sem escapar: só HTML montado aqui (ex.: imagem_html)."""
     corpo: dict = {
         "name": titulo.strip(),
-        "content": _html(descricao),
+        "content": _html(descricao) + html_extra,
         "type": TIPOS_CHAMADO.get(tipo, 1),
         "urgency": int(urgencia),
     }
     if categoria_id:
         corpo["category"] = {"id": int(categoria_id)}
+    if impacto:
+        corpo["impact"] = int(impacto)
+    if prioridade:
+        corpo["priority"] = int(prioridade)
     r = _pedir("POST", "/Assistance/Ticket", corpo=corpo, entidade_id=entidade_id)
     chamado_id = int(r["id"])
     return {"id": chamado_id, "link": link_chamado(chamado_id)}
+
+
+def _membro_equipe(m: dict) -> Optional[dict]:
+    """{tipo: "User"|"Group", id, nome} de um membro da equipe do chamado (o id vem no item ou no href)."""
+    href = m.get("href") or ""
+    tipo = m.get("type") if m.get("type") in ("User", "Group") else (
+        "User" if "/user." in href else "Group" if "/group." in href else None)
+    membro_id = m.get("id")
+    if not isinstance(membro_id, int):
+        achado = re.search(r"[?&]id=(\d+)", href)
+        membro_id = int(achado.group(1)) if achado else None
+    if tipo is None or not membro_id:
+        return None
+    return {"tipo": tipo, "id": membro_id, "nome": m.get("display_name") or m.get("name") or ""}
+
+
+def chamados_para_historico(entidade_id: int, limite: int = 200) -> list:
+    """Últimos chamados da entidade com o que a abertura automática reaproveita: categoria (id e nome), urgência e
+    técnicos/grupos atribuídos (tipo e id), do mais novo para o mais antigo."""
+    itens = _get("/Assistance/Ticket", {"filter": f"entity.id=={int(entidade_id)}", "sort": "date_creation:desc",
+                                        "limit": int(limite)})
+    saida = []
+    for t in itens if isinstance(itens, list) else []:
+        if not isinstance(t, dict) or "id" not in t:
+            continue
+        resumo = _resumo_chamado(t)
+        categoria = t.get("category") if isinstance(t.get("category"), dict) else {}
+        resumo["categoria_id"] = categoria.get("id") or None
+        resumo["urgencia"] = t.get("urgency")
+        resumo["atribuidos"] = [x for x in (_membro_equipe(m) for m in (t.get("team") or [])
+                                            if isinstance(m, dict) and m.get("role") == "assigned") if x]
+        saida.append(resumo)
+    return saida
+
+
+def adicionar_acompanhamento(chamado_id: int, texto: str, privado: bool = False, html_extra: str = "") -> None:
+    """Escreve um acompanhamento (mensagem) no chamado (`html_extra` como em criar_chamado)."""
+    _pedir("POST", f"/Assistance/Ticket/{int(chamado_id)}/Timeline/Followup",
+           corpo={"content": _html(texto) + html_extra, "is_private": bool(privado)})
+
+
+_membros_por_nome: dict = {}  # nome -> (monotonic, membro ou None); 10 min
+
+
+def achar_grupo_ou_usuario(nome: str) -> Optional[dict]:
+    """{tipo: "Group"|"User", id, nome} pelo nome (sem diferenciar maiúsculas): primeiro um grupo com esse nome (ou
+    nome completo), depois um usuário ativo com esse login. None se não achar."""
+    chave = (nome or "").strip().lower()
+    guardado = _membros_por_nome.get(chave)
+    if guardado and time.monotonic() - guardado[0] < _CACHE_TECNICOS_S:
+        return guardado[1]
+    achado = None
+    grupos = _get("/Administration/Group", {"limit": 1000})
+    for g in grupos if isinstance(grupos, list) else []:
+        if isinstance(g, dict) and chave in ((g.get("name") or "").strip().lower(),
+                                             (g.get("completename") or "").strip().lower()):
+            achado = {"tipo": "Group", "id": g["id"], "nome": g.get("completename") or g.get("name") or nome}
+            break
+    if achado is None:
+        usuarios = _get("/Administration/User", {"filter": "is_active==true", "limit": 1000})
+        for u in usuarios if isinstance(usuarios, list) else []:
+            if isinstance(u, dict) and (u.get("username") or "").strip().lower() == chave:
+                nome_u = " ".join(x for x in (u.get("firstname"), u.get("realname")) if x).strip() or u["username"]
+                achado = {"tipo": "User", "id": u["id"], "nome": nome_u}
+                break
+    _membros_por_nome[chave] = (time.monotonic(), achado)
+    return achado
+
+
+def solucionar(chamado_id: int, texto: str) -> None:
+    """Adiciona a solução ao chamado (o GLPI passa o chamado para solucionado)."""
+    _pedir("POST", f"/Assistance/Ticket/{int(chamado_id)}/Timeline/Solution", corpo={"content": _html(texto)})
+
+
+# A API v2 do GLPI não recebe arquivo (não há upload de documento nela): a imagem vai dentro do texto do chamado, como
+# <img> com data URI (o sanitizador do GLPI aceita o esquema data: em imagens). Imagem acima disto fica de fora.
+TAMANHO_MAX_IMAGEM = 1_500_000
+_MIMES_IMAGEM = {b"\x89PNG": "image/png", b"\xff\xd8": "image/jpeg", b"RIFF": "image/webp"}
+
+
+def imagem_html(base64_imagem: Optional[str], legenda: str) -> str:
+    """<p>legenda</p><p><img data URI></p> de uma imagem em base64 (com ou sem o prefixo data:). Vazio se não for
+    PNG, JPEG ou WEBP válido ou se passar de TAMANHO_MAX_IMAGEM."""
+    if not base64_imagem:
+        return ""
+    b64 = base64_imagem.split(",", 1)[1] if base64_imagem.startswith("data:") else base64_imagem
+    b64 = "".join(b64.split())
+    try:
+        dados = base64.b64decode(b64, validate=True)
+    except (ValueError, binascii.Error):
+        return ""
+    if len(dados) > TAMANHO_MAX_IMAGEM:
+        return ""
+    mime = next((m for assinatura, m in _MIMES_IMAGEM.items() if dados.startswith(assinatura)), None)
+    if mime == "image/webp" and dados[8:12] != b"WEBP":
+        mime = None
+    if mime is None:
+        return ""
+    b64_limpo = base64.b64encode(dados).decode("ascii")  # só caracteres base64: nada escapa do atributo
+    return (f"<p><strong>{html.escape(legenda)}</strong></p>"
+            f'<p><img src="data:{mime};base64,{b64_limpo}" alt="{html.escape(legenda, quote=True)}" width="640"></p>')
+
+
+def atribuir(chamado_id: int, tipo: str, membro_id: int) -> None:
+    """Atribui o chamado a um técnico (tipo "User") ou grupo ("Group")."""
+    _pedir("POST", f"/Assistance/Ticket/{int(chamado_id)}/TeamMember",
+           corpo={"type": tipo, "id": int(membro_id), "role": "assigned"})
 
 
 def sugerir_chamado(cliente: str, problemas: list, maquina: Optional[str] = None) -> dict:

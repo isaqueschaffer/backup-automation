@@ -464,6 +464,14 @@ def send_resultado_comando_alarme(conf: dict, sucesso: bool, mensagem: str) -> b
                         "Erro ao enviar resultado do comando de alarme")
 
 
+def send_resultado_provisionamento_onu(conf: dict, resultado: dict) -> bool:
+    """Resultado do provisionamento de ONU (`onu_task`), ja com a senha PPPoE mascarada."""
+    payload = {"sucesso": bool(resultado.get("sucesso")), "mensagem": str(resultado.get("mensagem") or "")[:500],
+               "familia": resultado.get("familia"), "saida": list(resultado.get("saida") or [])[:40]}
+    return _enviar_json(conf, "/api/v1/agent/olt/onu/provisionamento-resultado", payload, 30,
+                        "Erro ao enviar resultado do provisionamento de ONU")
+
+
 def post_report(conf: dict, started_at: datetime, finished_at: datetime,
                 resultados: list, trigger: str, agendado_para: datetime | None = None) -> str | None:
     payload = {

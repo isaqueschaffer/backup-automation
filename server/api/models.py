@@ -9,7 +9,7 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, UUID
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import deferred, relationship
 
 from database import Base
 
@@ -149,6 +149,19 @@ class Customer(Base):
     # vínculo (para mostrar sem consultar o GLPI). None = sem vínculo.
     glpi_entidade_id = Column(Integer, nullable=True)
     glpi_entidade_nome = Column(String(500), nullable=True)
+    # Abertura automática de chamado no GLPI (services/glpi_automatico.py): chave do Cliente, modo por tipo de problema
+    # ({"CAMERA": "HISTORICO"|"SEMPRE"|"NUNCA"}; ausente = HISTORICO) e desde quando está ligada (só as
+    # notificações abertas depois disso viram chamado).
+    glpi_auto_ativo = Column(Boolean, default=False, server_default="false", nullable=False)
+    glpi_auto_tipos = Column(JSON, nullable=True)
+    glpi_auto_desde = Column(DateTime, nullable=True)
+    # Chamado semanal de registro do backup das configurações (rodada toda OK): chave, desde quando, último chamado
+    glpi_backup_ativo = Column(Boolean, default=False, server_default="false", nullable=False)
+    glpi_backup_desde = Column(DateTime, nullable=True)
+    glpi_backup_chamado_em = Column(DateTime, nullable=True)
+    glpi_backup_chamado_id = Column(Integer, nullable=True)
+    # Ids dos chamados abertos pela automação (os últimos 300): não contam como histórico da equipe
+    glpi_auto_chamados = Column(JSON, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     # Conta dona do Cliente/Setor (obrigatória; preenchida no startup para dados antigos)
     conta_id = Column(UUID(as_uuid=True), ForeignKey("contas.id", ondelete="RESTRICT"), nullable=False, index=True)
@@ -315,6 +328,9 @@ class NVR(Base):
     backup_guardado = Column(JSON, nullable=True)
     # Envio em partes em andamento: {id, nome, tamanho, sha256, iniciado_em}; a parte já recebida fica no disco
     backup_guardado_envio = Column(JSON, nullable=True)
+    # Verificação diária das imagens das câmeras (services/analise_imagem.py): o agente captura todo dia a imagem do
+    # dia e a da noite das câmeras com referência e o servidor compara. Desligado até o usuário ligar na Galeria.
+    analise_imagem_ativa = Column(Boolean, default=False, nullable=False)
     active = Column(Boolean, default=True, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -341,6 +357,16 @@ class NVRCamera(Base):
     perfect_image_base64 = Column(Text, nullable=True)
     night_image_base64 = Column(Text, nullable=True)
     night_image_date = Column(DateTime, nullable=True)
+    # Horário (HH:MM, relógio do gravador/Brasília) em que a referência de dia foi tirada: a imagem do dia é capturada
+    # da gravação nesse mesmo horário, para a luz ser parecida. NULL = desconhecido (usa 12:00).
+    perfect_image_hora = Column(String(5), nullable=True)
+    # Referência noturna (uma imagem da noite escolhida na Galeria) e a imagem do dia capturada pelo agente
+    referencia_noite_base64 = deferred(Column(Text, nullable=True))  # carregadas só quando lidas (pesadas)
+    referencia_noite_date = Column(DateTime, nullable=True)
+    day_image_base64 = deferred(Column(Text, nullable=True))
+    day_image_date = Column(DateTime, nullable=True)
+    # Resultado da comparação por período: {"dia": {...}, "noite": {...}} (services/analise_imagem.py)
+    analise_imagem = Column(JSON, nullable=True)
     # Notificação de câmera offline (CAMERA_OFFLINE): opt-in por câmera, desativado até o usuário marcar
     notificar_offline = Column(Boolean, nullable=False, default=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -511,6 +537,11 @@ class Notificacao(Base):
     resolvido_em = Column(DateTime, nullable=True)
     # Dedup do e-mail (LICENCA_UNM2000 e PERSONALIZADA no modo DATA): no máx. 1 por dia corrido enquanto aberto
     ultimo_email_em = Column(Date, nullable=True)
+    # Chamado do GLPI ligado ao alerta pela abertura automática (services/glpi_automatico.py) e o que foi feito nele:
+    # CHAMADO (aberto por este alerta), ACOMPANHAMENTO (entrou num chamado aberto do mesmo problema) ou NORMALIZADO
+    # (o alerta fechou e o chamado recebeu o aviso). None = nenhum chamado.
+    glpi_chamado_id = Column(Integer, nullable=True)
+    glpi_situacao = Column(String(20), nullable=True)
 
 
 class NotificacaoEmailFila(Base):

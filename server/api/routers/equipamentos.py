@@ -6,7 +6,7 @@ comando de alarme). Substitui o router legado de NVRs (routers/nvrs.py).
 import asyncio
 import copy
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import List, Optional
 from uuid import UUID
 
@@ -17,16 +17,20 @@ from auth import Contexto, get_contexto, get_contexto_teste, operacao
 from database import SessionLocal, get_db
 from models import AgentLog, Machine, NVR, NVRCamera, NVRPlanilha
 from routers._comum import senha_decifrada
-from routers.agent import equipamento_para_agente, mascarar_credenciais, pending_alarme_tasks, pending_rtsp_tasks
+from routers.agent import (
+    equipamento_para_agente, mascarar_credenciais, pending_alarme_tasks, pending_onu_tasks, pending_rtsp_tasks,
+)
 from routers.machines import check_machine_online
 from services import leitura_cameras, teste_conexao
 from schemas import (
     NVRCreate, NVRUpdate, NVRResponse, TIPOS_EQUIPAMENTO, NVRCameraResponse,
     NVRCameraSetPerfect, NVRCameraBulkImport, NVRCameraConfigItem, RTSPTestResponse,
+    NVRCameraReferenciaNoite, AnaliseImagemConfig,
     NVRPlanilhaEntrada, NVRPlanilhaResposta, ConexaoTesteResponse, ComandoAlarmeRequest, ComandoAlarmeResultado,
-    LeituraCamerasResponse, PosicaoDisco, PabxAvisos,
+    LeituraCamerasResponse, PosicaoDisco, PabxAvisos, ProvisionarOnuRequest, ProvisionarOnuResultado,
 )
-from services import aviso_ping, discos_gravador, historico, relatorio_pdf
+from services import aviso_ping, discos_gravador, historico, provisionamento_onu, relatorio_pdf
+from services import analise_imagem
 from services.agent_logs import registrar_alteracao
 from services.agenda import TIPOS_SEM_BACKUP, agenda_de_dict, agenda_do_equipamento, descrever_agenda, faz_backup
 from services.antenas import normalizar_config as normalizar_config_antena
@@ -568,6 +572,8 @@ def _salvar_imagem_noite(db: Session, nvr_id: UUID, canal: int, nome: Optional[s
         camera.nome = nome
     camera.night_image_base64 = result.image_base64
     camera.night_image_date = horario
+    if nvr.analise_imagem_ativa:
+        analise_imagem.analisar_camera(camera, "noite")
 
     _marcar_imagem_noite(db, nvr, canal, {"status": "OK", "motivo": None, "horario": result.horario}, camera.nome)
     db.commit()
@@ -912,6 +918,85 @@ def _preparar_comando_alarme(db: Session, ctx: Contexto, machine_id: UUID, id: U
     return task, nvr.name, nome_central, acao_texto
 
 
+# ─── Provisionamento de ONU (OLT FiberHome) ─────────────────────────────────
+
+ESPERA_PROVISIONAMENTO_S = 105.0  # ping (até 15 s) + login Telnet (com 1 nova tentativa) + comandos e o save
+_MSG_ONU_EM_ANDAMENTO = "Já existe um provisionamento de ONU em andamento nesta máquina. Aguarde."
+
+
+def _registrar_pedido_onu(machine_id: UUID, nvr_nome: str, mensagem: str, nivel: str, usuario: Optional[str]) -> None:
+    with SessionLocal() as sessao:
+        sessao.add(AgentLog(machine_id=machine_id, event_type="onu_provisionamento", message=mensagem, nivel=nivel,
+                            equipamento=nvr_nome, usuario=usuario))
+        sessao.commit()
+
+
+def _preparar_provisionamento(db: Session, ctx: Contexto, machine_id: UUID, id: UUID, body: ProvisionarOnuRequest,
+                              machine_id_str: str):
+    """Parte síncrona (em thread): conta (REGRA-010), validações e a tarefa do agente. Devolve (task, nome, dados)."""
+    machine, nvr = _obter_equipamento(db, ctx, machine_id, id, detail="OLT não encontrada")
+    task, dados = provisionamento_onu.montar_tarefa(nvr, body)
+    if not check_machine_online(machine):
+        raise HTTPException(status_code=409, detail="O agente desta máquina está offline: o provisionamento não pode "
+                                                    "ser entregue.")
+    if machine_id_str in pending_onu_tasks:
+        raise HTTPException(status_code=409, detail=_MSG_ONU_EM_ANDAMENTO)
+    return task, nvr.name, dados
+
+
+@router.post("/{id}/onus/provisionar", response_model=ProvisionarOnuResultado, dependencies=[operacao("onus")])
+async def provisionar_onu(
+    machine_id: UUID,
+    id: UUID,
+    body: ProvisionarOnuRequest,
+    db: Session = Depends(get_db),
+    ctx: Contexto = Depends(get_contexto),
+):
+    """Autoriza uma ONU nova numa OLT FiberHome (AN5516/AN5116 ou AN6000) e configura a internet dela: só autorizar,
+    WAN PPPoE, WAN DHCP ou bridge (VLAN numa porta LAN), salvando na flash no fim. Executa NA HORA na OLT, pelo agente
+    da máquina (Telnet), e devolve cada comando com a resposta da OLT (senha PPPoE mascarada); para no primeiro erro
+    (o que já foi aplicado fica). Antes, recusa serial já autorizado ou número ocupado na última leitura e, sem `onu`,
+    usa o menor número livre. Use consultar_onus para achar a OLT (equipamento_id, olt_ip) e conferir depois."""
+    machine_id_str = str(machine_id)
+    task, nvr_nome, dados = await asyncio.to_thread(
+        _preparar_provisionamento, db, ctx, machine_id, id, body, machine_id_str)
+
+    if machine_id_str in pending_onu_tasks:  # conferido de novo sem `await` até a inclusão
+        raise HTTPException(status_code=409, detail=_MSG_ONU_EM_ANDAMENTO)
+    resumo = provisionamento_onu.resumo(dados)
+    entry = {"task": task, "event": asyncio.Event(), "result": None, "sent": False,
+             "usuario": ctx.feito_por, "resumo": resumo}
+    pending_onu_tasks[machine_id_str] = entry
+    aviso_ping.acordar(machine_id_str)
+    try:
+        await asyncio.to_thread(db.close)
+        await asyncio.to_thread(_registrar_pedido_onu, machine_id, nvr_nome,
+                                f"{ctx.feito_por} pediu o provisionamento da {resumo} na OLT {task['olt_ip']}.",
+                                "INFO", ctx.feito_por)
+        try:
+            await asyncio.wait_for(entry["event"].wait(), timeout=ESPERA_PROVISIONAMENTO_S)
+            resultado = entry["result"] or ProvisionarOnuResultado(sucesso=False, mensagem="O agente respondeu sem resultado.")
+        except asyncio.TimeoutError:
+            resultado = ProvisionarOnuResultado(
+                sucesso=False,
+                mensagem=("O agente não respondeu a tempo: o resultado é desconhecido. Confira com consultar_onus "
+                          "antes de repetir."))
+            await asyncio.to_thread(_registrar_pedido_onu, machine_id, nvr_nome,
+                                    f"Provisionamento da {resumo}: {resultado.mensagem}", "ERROR", ctx.feito_por)
+    finally:
+        if pending_onu_tasks.get(machine_id_str) is entry:
+            pending_onu_tasks.pop(machine_id_str, None)
+
+    segredos = task.get("mascarar") or []
+    saida = [{**passo, "comando": provisionamento_onu.mascarar(str(passo.get("comando", "")), segredos),
+              "resposta": provisionamento_onu.mascarar(str(passo.get("resposta", "")), segredos)}
+             for passo in resultado.saida if isinstance(passo, dict)]
+    return resultado.model_copy(update={
+        "saida": saida, "indice": task["indice"], "modo": dados["modo"],
+        "mensagem": provisionamento_onu.mascarar(resultado.mensagem or "", segredos) or None,
+    })
+
+
 # ─── Relatório em PDF ──────────────────────────────────────────────────────
 
 @router.get("/{id}/relatorio-pdf", response_class=Response)
@@ -943,6 +1028,20 @@ def baixar_relatorio_pdf(
 
 
 # ─── Galeria de câmeras ────────────────────────────────────────────────────
+
+def _campos_analise(c: Optional[NVRCamera]) -> dict:
+    """Verificação diária das imagens na lista da Galeria: só datas, horário e resultado (sem as imagens)."""
+    if c is None:
+        return {}
+    return {
+        "perfect_image_hora": c.perfect_image_hora,
+        "tem_referencia_noite": c.referencia_noite_date is not None,
+        "referencia_noite_date": c.referencia_noite_date,
+        "tem_imagem_dia": c.day_image_date is not None,
+        "day_image_date": c.day_image_date,
+        "analise_imagem": analise_imagem.resumo(c),
+    }
+
 
 def _preencher_captura(obj: dict, st: Optional[dict]) -> None:
     """Status da última captura da imagem da noite do canal (do relatório do agente); sem ele, "OK" se há foto."""
@@ -1016,6 +1115,7 @@ def get_nvr_cameras(
                 "perfect_image_base64": foto(c_db, "perfect_image_base64"),
                 "night_image_base64": foto(c_db, "night_image_base64"),
                 "night_image_date": c_db.night_image_date if c_db else None,
+                **_campos_analise(c_db),
                 "updated_at": c_db.updated_at if c_db else None,
                 "status_comunicacao": st.get("status_comunicacao"),
                 "status_gravacao": st.get("status_gravacao"),
@@ -1059,6 +1159,7 @@ def get_nvr_cameras(
             "perfect_image_base64": foto(c_db, "perfect_image_base64"),
             "night_image_base64": foto(c_db, "night_image_base64"),
             "night_image_date": c_db.night_image_date if c_db else None,
+            **_campos_analise(c_db),
             "updated_at": c_db.updated_at if c_db else None,
             "status_comunicacao": c_report.get("status_comunicacao") if c_report else None,
             "status_gravacao": c_report.get("status_gravacao") if c_report else None,
@@ -1079,13 +1180,14 @@ def ver_imagem_camera(
     machine_id: UUID,
     id: UUID,
     canal: int,
-    tipo: str = Query("as_duas", pattern="^(noite|referencia|as_duas)$"),
+    tipo: str = Query("as_duas", pattern="^(noite|referencia|as_duas|referencia_noite|dia|verificacao)$"),
     db: Session = Depends(get_db),
     ctx: Contexto = Depends(get_contexto),
 ):
     """Mostra a imagem salva de UMA câmera: a da noite (capturada da gravação da madrugada), a de referência
-    (a "perfeita", usada para comparar) ou as duas. Carrega só esse canal. Para uma foto ao vivo use
-    test_equipamento_rtsp; para listar os canais, get_nvr_cameras."""
+    (a "perfeita", usada para comparar) ou as duas. Da verificação diária das imagens: a referência noturna
+    (referencia_noite), a imagem do dia (dia) ou as duas (verificacao). Carrega só esse canal. Para uma foto ao
+    vivo use test_equipamento_rtsp; para listar os canais, get_nvr_cameras."""
     _obter_equipamento(db, ctx, machine_id, id, "NVR não encontrado")
     cam = db.query(NVRCamera).filter(NVRCamera.nvr_id == id, NVRCamera.canal == canal).first()
     if not cam:
@@ -1095,7 +1197,18 @@ def ver_imagem_camera(
         resp["night_image_base64"] = cam.night_image_base64
     if tipo in ("referencia", "as_duas"):
         resp["perfect_image_base64"] = cam.perfect_image_base64
-    if not resp.get("night_image_base64") and not resp.get("perfect_image_base64"):
+    if tipo in ("referencia_noite", "verificacao"):
+        resp["referencia_noite_base64"] = cam.referencia_noite_base64
+        resp["referencia_noite_date"] = cam.referencia_noite_date
+    if tipo in ("dia", "verificacao"):
+        resp["day_image_base64"] = cam.day_image_base64
+        resp["day_image_date"] = cam.day_image_date
+        resp["perfect_image_hora"] = cam.perfect_image_hora
+    if tipo == "verificacao":
+        resp["analise_imagem"] = analise_imagem.resumo(cam)
+        return resp  # a Galeria pede as duas de uma vez; faltar uma delas não é erro
+    if not any(resp.get(k) for k in ("night_image_base64", "perfect_image_base64", "referencia_noite_base64",
+                                     "day_image_base64")):
         raise HTTPException(status_code=404, detail="Essa câmera não tem imagem salva desse tipo. "
                                                     "Para uma foto ao vivo, use test_equipamento_rtsp.")
     return resp
@@ -1117,6 +1230,7 @@ def _camera_response_dict(c: NVRCamera) -> dict:
         "perfect_image_base64": c.perfect_image_base64,
         "night_image_base64": c.night_image_base64,
         "night_image_date": c.night_image_date,
+        **_campos_analise(c),
         "updated_at": c.updated_at,
     }
 
@@ -1325,6 +1439,79 @@ def delete_camera(
     db.commit()
 
 
+HORAS_BRASILIA = -3
+
+
+def _hora_da_referencia(payload: NVRCameraSetPerfect) -> Optional[str]:
+    """HH:MM em que a referência foi tirada: agora (Brasília) ao vivo, o horário da gravação quando veio dela e
+    None para imagem enviada do computador (a verificação usa 12:00)."""
+    if payload.origem == "ao_vivo":
+        return (datetime.utcnow() + timedelta(hours=HORAS_BRASILIA)).strftime("%H:%M")
+    if payload.origem == "gravacao" and payload.horario:
+        try:
+            return datetime.fromisoformat(payload.horario.replace("Z", "")[:19]).strftime("%H:%M")
+        except ValueError:
+            return None
+    return None
+
+
+@router.post("/{id}/cameras/referencia-noite", response_model=NVRCameraResponse, dependencies=[operacao("equipamentos")])
+def definir_referencia_noite(
+    machine_id: UUID,
+    id: UUID,
+    payload: NVRCameraReferenciaNoite,
+    db: Session = Depends(get_db),
+    ctx: Contexto = Depends(get_contexto),
+):
+    """Usa a imagem da noite atual do canal como referência noturna da verificação diária das imagens (toda noite a
+    imagem nova é comparada com ela: sujeira, teia, embaçamento). Com remover=true, tira a referência noturna."""
+    _, nvr = _obter_equipamento(db, ctx, machine_id, id, "NVR não encontrado")
+    camera = db.query(NVRCamera).filter(NVRCamera.nvr_id == id, NVRCamera.canal == payload.canal).first()
+    if not camera:
+        raise HTTPException(status_code=404, detail="Câmera não encontrada na Galeria.")
+    if payload.remover:
+        camera.referencia_noite_base64 = None
+        camera.referencia_noite_date = None
+        acao = "removeu a referência noturna"
+    else:
+        if not camera.night_image_base64:
+            raise HTTPException(status_code=409, detail="Esta câmera ainda não tem imagem da noite: capture primeiro.")
+        camera.referencia_noite_base64 = camera.night_image_base64
+        camera.referencia_noite_date = camera.night_image_date or datetime.utcnow()
+        acao = "definiu a referência noturna"
+    analise_imagem.limpar_analise(camera, "noite")
+    if not payload.remover and nvr.analise_imagem_ativa:
+        analise_imagem.analisar_camera(camera, "noite")
+    registrar_alteracao(db, machine_id, ctx.feito_por, f"{acao} da câmera '{camera.nome}' no equipamento '{nvr.name}'.",
+                        nvr.name)
+    db.commit()
+    db.refresh(camera)
+    return _camera_response_dict(camera)
+
+
+@router.put("/{id}/analise-imagem", response_model=AnaliseImagemConfig, dependencies=[operacao("equipamentos")])
+def configurar_analise_imagem(
+    machine_id: UUID,
+    id: UUID,
+    payload: AnaliseImagemConfig,
+    db: Session = Depends(get_db),
+    ctx: Contexto = Depends(get_contexto),
+):
+    """Liga ou desliga a verificação diária das imagens do equipamento: o agente (>= 1.2.3) captura todo dia, da
+    gravação, a imagem da noite das câmeras com referência noturna e a do dia (no horário da referência ideal) das
+    câmeras com referência ideal; o servidor compara cada uma com a sua referência e mostra o resultado na Galeria."""
+    _, nvr = _obter_equipamento(db, ctx, machine_id, id, "NVR não encontrado")
+    if (nvr.tipo or "NVR").upper() not in ("NVR", "DIGIFORT", "DEFENSE"):
+        raise HTTPException(status_code=400, detail="A verificação das imagens é só para gravadores, Digifort e Defense.")
+    if bool(nvr.analise_imagem_ativa) != payload.ativa:
+        nvr.analise_imagem_ativa = payload.ativa
+        registrar_alteracao(db, machine_id, ctx.feito_por,
+                            f"{'ligou' if payload.ativa else 'desligou'} a verificação diária das imagens do equipamento '{nvr.name}'.",
+                            nvr.name)
+        db.commit()
+    return {"ativa": bool(nvr.analise_imagem_ativa)}
+
+
 @router.post("/{id}/cameras/perfect-image", response_model=NVRCameraResponse, dependencies=[operacao("equipamentos")])
 def set_perfect_image(
     machine_id: UUID,
@@ -1349,6 +1536,12 @@ def set_perfect_image(
     else:
         camera.nome = payload.nome
         camera.perfect_image_base64 = payload.image_base64
+    # Horário da referência: a imagem do dia é capturada da gravação nesse horário. Uma imagem do dia antiga
+    # comparava com a referência anterior e sai junto com o histórico.
+    camera.perfect_image_hora = _hora_da_referencia(payload)
+    camera.day_image_base64 = None
+    camera.day_image_date = None
+    analise_imagem.limpar_analise(camera, "dia")
 
     registrar_alteracao(
         db, machine_id, ctx.feito_por,
@@ -1362,7 +1555,7 @@ def set_perfect_image(
     except Exception:
         logger.exception("Falha ao salvar imagem de referência em disco para a câmera %s", camera.id)
 
-    return camera
+    return _camera_response_dict(camera)
 
 
 # ─── Planilha VMS (DIGIFORT / DEFENSE) ─────────────────────────────────────

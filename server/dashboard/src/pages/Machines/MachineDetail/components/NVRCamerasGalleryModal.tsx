@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, ArrowLeft, Camera, Edit2, FileSpreadsheet, Image, Moon, Plus, RefreshCw, Trash2, Upload, Video } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Camera, Edit2, FileSpreadsheet, Image, Moon, Plus, RefreshCw, ScanEye, Trash2, Upload, Video } from "lucide-react";
 import api from "../../../../api/client";
-import { NvrCamera, PlanilhaVms, TipoEquipamento } from "../../../../api/types";
+import { AnaliseImagemPeriodo, NvrCamera, PlanilhaVms, TipoEquipamento } from "../../../../api/types";
 import Modal from "../../../../components/Modal";
 import CampoBusca from "../../../../components/CampoBusca";
 import { casaBusca } from "../../../../utils/busca";
@@ -33,7 +33,7 @@ const MAX_UPLOAD_BYTES = 20 * 1024 * 1024; // arquivo original
 const MAX_LADO = 3840; // reduz imagens maiores que 4K
 
 type Tipo = "ref" | "noite";
-type Filtro = "todas" | "sem_ref" | "sem_noite";
+type Filtro = "todas" | "sem_ref" | "sem_noite" | "verificacao";
 const TIPO_LABEL: Record<Tipo, string> = { ref: "referência", noite: "imagem da noite" };
 
 // Converte qualquer imagem (PNG, JPG, WEBP...) em JPEG base64 (sem o prefixo data:),
@@ -75,6 +75,39 @@ const foraDaJanelaNoite = (d = new Date()) => {
 
 const temImagem = (c: NvrCamera, tipo: Tipo) => !!(tipo === "ref" ? c.perfect_image_base64 : c.night_image_base64);
 
+// Verificação diária das imagens: status de um período (dia/noite)
+const COR_ANALISE: Record<string, { bg: string; fg: string; rotulo: string }> = {
+  OK: { bg: "var(--ok-bg)", fg: "var(--ok)", rotulo: "OK" },
+  ATENCAO: { bg: "var(--warn-bg)", fg: "var(--warn)", rotulo: "Atenção" },
+  PROBLEMA: { bg: "var(--err-bg)", fg: "var(--err)", rotulo: "Problema" },
+  SEM_REFERENCIA: { bg: "var(--surface-hover)", fg: "var(--text-muted)", rotulo: "Sem referência" },
+};
+const comAlerta = (c: NvrCamera) =>
+  [c.analise_imagem?.dia?.status, c.analise_imagem?.noite?.status].some(s => s === "ATENCAO" || s === "PROBLEMA");
+
+function ResultadoAnalise({ titulo, r }: { titulo: string; r?: AnaliseImagemPeriodo }) {
+  if (!r) return (
+    <div style={{ fontSize: 12, color: "var(--text-muted)" }}><b>{titulo}:</b> ainda sem comparação.</div>
+  );
+  const cor = COR_ANALISE[r.status] || COR_ANALISE.SEM_REFERENCIA;
+  return (
+    <div style={{ fontSize: 12 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <b>{titulo}:</b>
+        <span style={{ fontSize: 11, fontWeight: 700, padding: "1px 8px", borderRadius: 4, background: cor.bg, color: cor.fg }}>{cor.rotulo}</span>
+        {r.semelhanca != null && <span style={{ color: "var(--text-muted)" }}>semelhança {r.semelhanca}%</span>}
+        {!!r.seguidos && r.seguidos > 1 && <span style={{ color: "var(--err)" }}>{r.seguidos} dias seguidos</span>}
+        {r.data_imagem && <span style={{ color: "var(--text-muted)" }}>imagem de {fmtDate(r.data_imagem)}</span>}
+      </div>
+      {!!r.motivos?.length && (
+        <ul style={{ margin: "4px 0 0", paddingLeft: 18, color: "var(--text)" }}>
+          {r.motivos.map((m, i) => <li key={i}>{m}</li>)}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function Chip({ ok, label, title }: { ok: boolean; label: string; title: string }) {
   return (
     <span title={title} style={{
@@ -84,8 +117,8 @@ function Chip({ ok, label, title }: { ok: boolean; label: string; title: string 
   );
 }
 
-export default function NVRCamerasGalleryModal({ machineId, nvrId, nvrName, eqTipo = "NVR", onDados, onClose }: {
-  machineId: string, nvrId: string, nvrName: string, eqTipo?: TipoEquipamento,
+export default function NVRCamerasGalleryModal({ machineId, nvrId, nvrName, eqTipo = "NVR", analiseAtiva = false, onDados, onClose }: {
+  machineId: string, nvrId: string, nvrName: string, eqTipo?: TipoEquipamento, analiseAtiva?: boolean,
   onDados?: () => void,
   onClose: () => void,
 }) {
@@ -118,6 +151,11 @@ export default function NVRCamerasGalleryModal({ machineId, nvrId, nvrName, eqTi
   // false após desmontar: interrompe o lote e evita setState em componente desmontado
   const aliveRef = useRef(true);
   const fileInput = useRef<HTMLInputElement>(null);
+  // Verificação diária das imagens: ligada por equipamento; as imagens (referência noturna e do dia) vêm por câmera
+  const [verificacao, setVerificacao] = useState(analiseAtiva);
+  const [salvandoVerificacao, setSalvandoVerificacao] = useState(false);
+  const [imgsVerif, setImgsVerif] = useState<{ canal: number; refNoite?: string | null; dia?: string | null } | null>(null);
+  const [refNoiteOcupada, setRefNoiteOcupada] = useState(false);
 
   // ── Galeria RTSP (DIGIFORT/DEFENSE): importar CSV/XLSX, sincronizar da máquina, editar conexão ──
   const vmsFileInput = useRef<HTMLInputElement>(null);
@@ -448,9 +486,13 @@ export default function NVRCamerasGalleryModal({ machineId, nvrId, nvrName, eqTi
       if (!data.success || !data.image_base64) return data.error_message || "Falha ao capturar. Verifique se o agente está online.";
       const { data: salvo } = await api.post(`/machines/${machineId}/equipamentos/${nvrId}/cameras/perfect-image`, {
         canal: cam.canal, nome: cam.nome || "", image_base64: data.image_base64,
+        origem: data.origem === "gravacao" ? "gravacao" : "ao_vivo", horario: data.horario ?? null,
       });
       if (aliveRef.current) {
-        atualizarCam(cam.canal, { perfect_image_base64: salvo.perfect_image_base64, id: salvo.id });
+        atualizarCam(cam.canal, {
+          perfect_image_base64: salvo.perfect_image_base64, id: salvo.id, perfect_image_hora: salvo.perfect_image_hora,
+          tem_imagem_dia: false, day_image_date: null, analise_imagem: salvo.analise_imagem,
+        });
         if (avisarGravacao && data.origem === "gravacao") {
           toast(`Câmera sem vídeo ao vivo: referência tirada da gravação de ${fmtDate(data.horario)}.`, "info");
         }
@@ -520,9 +562,12 @@ export default function NVRCamerasGalleryModal({ machineId, nvrId, nvrName, eqTi
     try {
       const image_base64 = await imagemParaJpegBase64(file);
       const { data } = await api.post(`/machines/${machineId}/equipamentos/${nvrId}/cameras/perfect-image`,
-        { canal: cam.canal, nome: cam.nome || "", image_base64 });
+        { canal: cam.canal, nome: cam.nome || "", image_base64, origem: "arquivo" });
       if (aliveRef.current) {
-        atualizarCam(cam.canal, { perfect_image_base64: data.perfect_image_base64, id: data.id });
+        atualizarCam(cam.canal, {
+          perfect_image_base64: data.perfect_image_base64, id: data.id, perfect_image_hora: data.perfect_image_hora,
+          tem_imagem_dia: false, day_image_date: null, analise_imagem: data.analise_imagem,
+        });
         toast("Imagem de referência enviada.", "success");
       }
     } catch (e) {
@@ -566,10 +611,79 @@ ${AVISO_FORA_DA_NOITE}` : ""}`
     setLote(l => l && { ...l, fim: true });
   };
 
+  const alternarVerificacao = async () => {
+    const nova = !verificacao;
+    if (nova && !(await confirmar({
+      title: "Verificação diária das imagens",
+      message: "Todo dia o agente vai buscar na gravação:\n" +
+        "• a imagem do dia das câmeras com referência ideal, no mesmo horário em que a referência foi tirada;\n" +
+        "• a imagem da noite das câmeras com referência noturna.\n\n" +
+        "O servidor compara cada uma com a sua referência (sujeira, teia, embaçamento, mato, câmera virada) e mostra o " +
+        "resultado aqui. Por enquanto não envia aviso nem abre chamado. Precisa do agente 1.2.3 ou mais novo.",
+      confirmLabel: "Ligar",
+      variant: "info",
+    }))) return;
+    setSalvandoVerificacao(true);
+    try {
+      const { data } = await api.put(`/machines/${machineId}/equipamentos/${nvrId}/analise-imagem`, { ativa: nova });
+      if (!aliveRef.current) return;
+      setVerificacao(!!data.ativa);
+      toast(data.ativa ? "Verificação diária das imagens ligada." : "Verificação diária das imagens desligada.", "success");
+      onDados?.();
+    } catch (e) {
+      if (aliveRef.current) toast(erroDaApi(e, "Erro ao salvar."), "error");
+    } finally {
+      if (aliveRef.current) setSalvandoVerificacao(false);
+    }
+  };
+
+  // Imagens da verificação (referência noturna e imagem do dia) da câmera selecionada: só quando existem
+  const camVerif = cameras.find(c => c.canal === selectedCanal);
+  const precisaImgs = !!camVerif && (!!camVerif.tem_referencia_noite || !!camVerif.tem_imagem_dia);
+  const chaveVerif = camVerif ? `${camVerif.canal}|${camVerif.referencia_noite_date ?? ""}|${camVerif.day_image_date ?? ""}` : "";
+  useEffect(() => {
+    if (!camVerif || !precisaImgs) { setImgsVerif(null); return; }
+    let cancelado = false;
+    const canal = camVerif.canal;
+    api.get(`/machines/${machineId}/equipamentos/${nvrId}/cameras/${canal}/imagem`, { params: { tipo: "verificacao" } })
+      .then(({ data }) => {
+        if (!cancelado) setImgsVerif({ canal, refNoite: data.referencia_noite_base64, dia: data.day_image_base64 });
+      })
+      .catch(() => { if (!cancelado) setImgsVerif({ canal }); });
+    return () => { cancelado = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chaveVerif, precisaImgs, machineId, nvrId]);
+
+  const definirReferenciaNoite = async (cam: NvrCamera, remover: boolean) => {
+    if (remover && !(await confirmar({
+      title: "Remover referência noturna",
+      message: `Remover a referência noturna de ${nomeCam(cam)}? A imagem da noite deixa de ser comparada.`,
+      confirmLabel: "Remover",
+      variant: "danger",
+    }))) return;
+    setRefNoiteOcupada(true);
+    try {
+      const { data } = await api.post(`/machines/${machineId}/equipamentos/${nvrId}/cameras/referencia-noite`,
+        { canal: cam.canal, remover });
+      if (!aliveRef.current) return;
+      atualizarCam(cam.canal, {
+        tem_referencia_noite: data.tem_referencia_noite, referencia_noite_date: data.referencia_noite_date,
+        analise_imagem: data.analise_imagem,
+      });
+      toast(remover ? "Referência noturna removida." : "Imagem da noite definida como referência noturna.", "success");
+    } catch (e) {
+      if (aliveRef.current) toast(erroDaApi(e, "Erro ao salvar a referência noturna."), "error");
+    } finally {
+      if (aliveRef.current) setRefNoiteOcupada(false);
+    }
+  };
+
   const selectedCam = cameras.find(c => c.canal === selectedCanal);
   const faltaRef = cameras.filter(c => !temImagem(c, "ref")).length;
   const faltaNoite = cameras.filter(c => !temImagem(c, "noite")).length;
-  const doFiltro = cameras.filter(c => filtro === "todas" || (filtro === "sem_ref" ? !temImagem(c, "ref") : !temImagem(c, "noite")));
+  const alertasVerif = cameras.filter(comAlerta).length;
+  const doFiltro = cameras.filter(c => filtro === "todas"
+    || (filtro === "sem_ref" ? !temImagem(c, "ref") : filtro === "verificacao" ? comAlerta(c) : !temImagem(c, "noite")));
   // Pesquisa: nome, canal, IP, modelo, pasta de gravação e estado (online/offline, com/sem imagem)
   const visiveis = doFiltro.filter(c => casaBusca(busca, [
     nomeCam(c), `canal ${c.canal}`, c.canal_rtsp ? `canal ${c.canal_rtsp}` : null, c.ip, c.modelo, c.pasta_gravacao,
@@ -638,6 +752,7 @@ ${AVISO_FORA_DA_NOITE}` : ""}`
     { id: "todas", label: "Todas", n: cameras.length },
     { id: "sem_ref", label: "Sem referência", n: faltaRef },
     { id: "sem_noite", label: "Sem noite", n: faltaNoite },
+    ...(verificacao || alertasVerif ? [{ id: "verificacao" as Filtro, label: "Alerta na verificação", n: alertasVerif }] : []),
   ];
 
   const botoesImportacaoVms = (
@@ -703,6 +818,26 @@ ${AVISO_FORA_DA_NOITE}` : ""}`
                   "Anexada no e-mail quando a câmera fica offline. Ao vivo; câmera offline usa a gravação mais recente.")}
                 {podeNoite && grupoLote("noite", <Moon size={15} color="var(--primary)" />, "Imagem da noite", faltaNoite,
                   "Madrugada (00h–06h) mais recente com gravação, até 15 dias. Não roda mais durante o backup.")}
+                <div style={{ flex: 1, minWidth: 260, border: "1px solid var(--border)", borderRadius: 8, padding: "12px 14px", background: "var(--surface)" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
+                    <ScanEye size={15} color="#f59e0b" />
+                    <span style={{ fontWeight: 700, fontSize: 13 }}>Verificação diária das imagens</span>
+                    <span style={{ marginLeft: "auto", fontSize: 12, fontWeight: 600, color: verificacao ? "var(--ok)" : "var(--text-muted)" }}>
+                      {verificacao ? "Ligada" : "Desligada"}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 10 }}>
+                    Compara todo dia a imagem do dia com a referência ideal e a da noite com a referência noturna
+                    (sujeira, teia, mato, câmera virada). Por enquanto só mostra o resultado aqui.
+                  </div>
+                  <button className={verificacao ? "btn btn-secondary" : "btn btn-primary"} style={{ width: "100%", justifyContent: "center" }}
+                    disabled={salvandoVerificacao} onClick={alternarVerificacao}>
+                    {salvandoVerificacao ? "Salvando..." : verificacao ? "Desligar" : "Ligar"}
+                  </button>
+                  {alertasVerif > 0 && (
+                    <div style={{ fontSize: 12, marginTop: 8, color: "var(--warn)" }}>{alertasVerif} câmera(s) com alerta na verificação.</div>
+                  )}
+                </div>
               </div>
             )}
 
@@ -768,6 +903,12 @@ ${AVISO_FORA_DA_NOITE}` : ""}`
                             <div style={{ display: "flex", gap: 4, marginTop: 4, flexWrap: "wrap", alignItems: "center" }}>
                               <Chip ok={temImagem(cam, "ref")} label="REF" title={temImagem(cam, "ref") ? "Tem imagem de referência" : "Sem imagem de referência: não é anexada no e-mail se a câmera ficar offline"} />
                               <Chip ok={temImagem(cam, "noite")} label="NOITE" title={temImagem(cam, "noite") ? `Imagem da noite de ${fmtDate(cam.night_image_date)}` : (cam.captura_motivo || "Sem imagem da noite")} />
+                              {comAlerta(cam) && (
+                                <span title={[...(cam.analise_imagem?.dia?.motivos || []), ...(cam.analise_imagem?.noite?.motivos || [])].join("\n")}
+                                  style={{ fontSize: 10, fontWeight: 700, padding: "1px 6px", borderRadius: 4, background: "var(--warn-bg)", color: "var(--warn)" }}>
+                                  VERIFICAR IMAGEM
+                                </span>
+                              )}
                               {cam.status_comunicacao === "OFFLINE" && (
                                 <>
                                   <span style={{ fontSize: 10, fontWeight: 700, padding: "1px 6px", borderRadius: 4, background: "var(--err-bg)", color: "var(--err)" }}>OFFLINE</span>
@@ -920,10 +1061,67 @@ ${AVISO_FORA_DA_NOITE}` : ""}`
                                   ? (isVms ? "Capturando..." : "Buscando na gravação...")
                                   : (isVms ? "Capturar ao vivo" : "Capturar da gravação")}
                               </button>
+                              {!somenteLeitura && selectedCam.night_image_base64 && (
+                                <button className="btn btn-secondary" disabled={travado || refNoiteOcupada}
+                                  onClick={() => definirReferenciaNoite(selectedCam, false)}
+                                  title="Usa esta imagem da noite como referência noturna: toda noite a imagem nova é comparada com ela. Escolha uma noite com a câmera limpa."
+                                  style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                                  <ScanEye size={15} /> {selectedCam.tem_referencia_noite ? "Trocar a referência noturna por esta" : "Usar como referência noturna"}
+                                </button>
+                              )}
                             </div>
                           )}
                         </div>
                       </div>
+
+                      {(verificacao || selectedCam.tem_referencia_noite || selectedCam.tem_imagem_dia || selectedCam.analise_imagem) && (
+                        <div style={{ marginTop: 28, paddingTop: 18, borderTop: "1px solid var(--border)" }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
+                            <ScanEye size={16} color="#f59e0b" />
+                            <span style={{ fontWeight: 700, fontSize: 15 }}>Verificação diária</span>
+                            {!verificacao && <span className="text-xs text-muted">(desligada neste equipamento)</span>}
+                          </div>
+                          <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 14 }}>
+                            Dia: comparada com a referência ideal, na gravação das {selectedCam.perfect_image_hora || "12:00"}
+                            {selectedCam.perfect_image_hora ? " (horário da referência)" : " (horário padrão: capture a referência de novo para usar o horário da captura)"}.
+                            {" "}Noite: comparada com a referência noturna.
+                          </div>
+                          <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 16 }}>
+                            <ResultadoAnalise titulo="Dia" r={selectedCam.analise_imagem?.dia} />
+                            <ResultadoAnalise titulo="Noite" r={selectedCam.analise_imagem?.noite} />
+                          </div>
+                          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))", gap: 24 }}>
+                            <div>
+                              <CameraImagePanel
+                                dotColor="#f59e0b"
+                                label={selectedCam.day_image_date ? `DIA — ${fmtDate(selectedCam.day_image_date)}` : "IMAGEM DO DIA"}
+                                base64={imgsVerif?.canal === selectedCam.canal ? imgsVerif.dia : null}
+                                alt="Dia"
+                                emptyText={selectedCam.tem_imagem_dia ? "Carregando..." : (selectedCam.perfect_image_base64 ? "Capturada pelo agente na próxima verificação" : "Defina a referência ideal")}
+                                onZoom={src => setZoomImage({ src, title: `${nomeCam(selectedCam)} - DIA` })}
+                              />
+                            </div>
+                            <div>
+                              <CameraImagePanel
+                                dotColor="#6366f1"
+                                label={selectedCam.referencia_noite_date ? `REFERÊNCIA NOTURNA — ${fmtDate(selectedCam.referencia_noite_date)}` : "REFERÊNCIA NOTURNA"}
+                                base64={imgsVerif?.canal === selectedCam.canal ? imgsVerif.refNoite : null}
+                                alt="Referência noturna"
+                                emptyText={selectedCam.tem_referencia_noite ? "Carregando..." : "Sem referência noturna: use \"Usar como referência noturna\" na imagem da noite"}
+                                onZoom={src => setZoomImage({ src, title: `${nomeCam(selectedCam)} - REFERÊNCIA NOTURNA` })}
+                              />
+                              {!somenteLeitura && selectedCam.tem_referencia_noite && (
+                                <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+                                  <button className="btn btn-secondary" disabled={refNoiteOcupada} onClick={() => definirReferenciaNoite(selectedCam, true)}
+                                    style={{ display: "flex", gap: 6, alignItems: "center", color: "var(--danger)" }}>
+                                    <Trash2 size={15} /> Remover referência noturna
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      )}
                     </>
                   ) : (
                     <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-muted)", flexDirection: "column", gap: 16 }}>

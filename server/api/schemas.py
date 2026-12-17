@@ -90,8 +90,15 @@ class NVRResponse(NVRBase):
     backup_guardado: Optional[BackupGuardadoInfo] = None
     # Envio em partes em andamento: {nome, tamanho, recebido}
     backup_guardado_envio: Optional[Dict[str, Any]] = None
+    # Verificação diária das imagens das câmeras ligada neste equipamento
+    analise_imagem_ativa: bool = False
 
     model_config = {"from_attributes": True}
+
+    @field_validator("analise_imagem_ativa", mode="before")
+    @classmethod
+    def _analise_nula(cls, v):
+        return bool(v)
 
     @field_validator("backup_sob_demanda", mode="before")
     @classmethod
@@ -158,6 +165,13 @@ class NVRCameraResponse(BaseModel):
     captura_horario: Optional[datetime] = None
     offline_segundos: Optional[int] = None
     offline_aprox: bool = False
+    # Verificação diária das imagens (as imagens em si saem em GET .../cameras/{canal}/imagem)
+    perfect_image_hora: Optional[str] = None
+    tem_referencia_noite: bool = False
+    referencia_noite_date: Optional[datetime] = None
+    tem_imagem_dia: bool = False
+    day_image_date: Optional[datetime] = None
+    analise_imagem: Optional[Dict[str, Any]] = None
 
     model_config = {"from_attributes": True}
 
@@ -219,6 +233,10 @@ class NVRCameraSetPerfect(BaseModel):
     canal: int
     nome: str
     image_base64: str
+    # Como a imagem foi obtida: "ao_vivo" (horário = agora), "gravacao" (horário em `horario`, relógio do gravador)
+    # ou "arquivo" (horário desconhecido). Define o horário em que a imagem do dia é capturada para comparar.
+    origem: Optional[Literal["ao_vivo", "gravacao", "arquivo"]] = None
+    horario: Optional[str] = None
 
     @field_validator("image_base64")
     @classmethod
@@ -245,6 +263,18 @@ class NVRCameraNightImage(BaseModel):
     ip: Optional[str] = None
     modelo: Optional[str] = None
     canal_rtsp: Optional[int] = None
+    # Agente >= 1.2.3: "dia" = imagem do dia da verificação diária (a data vem em night_image_date)
+    periodo: Literal["noite", "dia"] = "noite"
+
+
+class NVRCameraReferenciaNoite(BaseModel):
+    """Usa a imagem da noite atual do canal como referência noturna (ou remove a referência)."""
+    canal: int
+    remover: bool = False
+
+
+class AnaliseImagemConfig(BaseModel):
+    ativa: bool
 
 
 # ─────────────────────────────────────────────
@@ -419,6 +449,9 @@ class AgentEquipamento(BaseModel):
     # Agente >= 1.1.96: backup completo só quando pedido, e quando o servidor recebeu o último (UTC; null = nenhum)
     backup_sob_demanda: bool = False
     backup_guardado_em: Optional[datetime] = None
+    # Agente >= 1.2.3: câmeras da verificação diária das imagens ({canal, nome, noite, noite_data, dia_hora,
+    # dia_data}); None = verificação desligada no equipamento
+    analise_imagem: Optional[List[Dict[str, Any]]] = None
 
 
 class AgentConfigResponse(BaseModel):
@@ -442,6 +475,8 @@ class PingResponse(BaseModel):
     conexao_task: Optional[dict] = None
     # Armar/desarmar central do DEFENSE (agente >= 1.1.50; os antigos não recebem)
     alarme_task: Optional[dict] = None
+    # Autorizar/configurar ONU numa OLT FiberHome (agente >= 1.2.2, recurso "provisionar_onu"; os antigos não recebem)
+    onu_task: Optional[dict] = None
     # Ler câmeras e gravações sem backup (agente >= 1.1.78; os antigos não recebem)
     cameras_task: Optional[dict] = None
     # Só online/offline das câmeras, na hora, para as consultas das IAs (agente >= 1.1.79): todos de uma vez
@@ -628,6 +663,44 @@ class ComandoAlarmeResultado(BaseModel):
     """Resultado do comando: enviado pelo agente e devolvido ao painel."""
     sucesso: bool
     mensagem: Optional[str] = Field(default=None, max_length=500)
+
+
+MODOS_ONU = ("SO_AUTORIZAR", "PPPOE", "DHCP", "BRIDGE")
+PORTAS_WAN_ONU = ("fe1", "fe2", "fe3", "fe4", "ssid1", "ssid2", "ssid3", "ssid4")
+
+
+class ProvisionarOnuRequest(BaseModel):
+    """Autorizar e configurar uma ONU numa OLT FiberHome (services/provisionamento_onu.py valida e monta os comandos)."""
+    olt_ip: Optional[str] = Field(default=None, max_length=64, description=(
+        "IP da OLT, como aparece em consultar_onus. Obrigatório só quando o equipamento tem mais de uma OLT."))
+    slot: int = Field(ge=1, le=20, description="Slot da placa PON.")
+    pon: int = Field(ge=1, le=16, description="Porta PON da placa.")
+    onu: Optional[int] = Field(default=None, ge=1, le=128, description=(
+        "Número da ONU na PON. Vazio = o menor número livre na última leitura da OLT."))
+    serial: str = Field(min_length=12, max_length=17, description=(
+        "Serial GPON da ONU (ex.: FHTT1234ABCD) ou MAC de 12 dígitos (EPON)."))
+    tipo_onu: str = Field(min_length=1, max_length=32, description=(
+        "Modelo da ONU como a OLT reconhece (ex.: HG6145F, AN5506-04-FA, 5006-04)."))
+    modo: Literal["SO_AUTORIZAR", "PPPOE", "DHCP", "BRIDGE"] = Field(description=(
+        "SO_AUTORIZAR = só a autorização (whitelist); PPPOE/DHCP = WAN roteada na ONU; BRIDGE = VLAN numa porta LAN."))
+    vlan: Optional[int] = Field(default=None, ge=1, le=4085, description="VLAN de serviço (obrigatória fora de SO_AUTORIZAR).")
+    cos: int = Field(default=0, ge=0, le=7, description="Prioridade 802.1p (0 a 7).")
+    pppoe_usuario: Optional[str] = Field(default=None, max_length=64, description="Usuário PPPoE (só no modo PPPOE).")
+    pppoe_senha: Optional[str] = Field(default=None, max_length=64, description="Senha PPPoE (só no modo PPPOE).")
+    portas_wan: Optional[List[Literal["fe1", "fe2", "fe3", "fe4", "ssid1", "ssid2", "ssid3", "ssid4"]]] = Field(
+        default=None, max_length=8, description="Portas ligadas à WAN (PPPOE/DHCP). Vazio = fe1 a fe4 e ssid1.")
+    porta_lan: int = Field(default=1, ge=1, le=4, description="Porta LAN da ONU que recebe a VLAN (só no modo BRIDGE).")
+    salvar: bool = Field(default=True, description="Salvar a configuração na flash da OLT no fim.")
+
+
+class ProvisionarOnuResultado(BaseModel):
+    """Resultado do provisionamento: enviado pelo agente (sem os campos do servidor) e devolvido ao painel/IA."""
+    sucesso: bool
+    mensagem: Optional[str] = Field(default=None, max_length=500)
+    familia: Optional[str] = Field(default=None, max_length=20)  # CLI detectado: classico (AN5516) ou config (AN6000)
+    saida: List[dict] = Field(default_factory=list, max_length=40)  # [{"comando", "resposta", "ok"}], senha mascarada
+    indice: Optional[str] = None  # slot/pon/onu
+    modo: Optional[str] = None
 
 
 # ─────────────────────────────────────────────
@@ -1133,6 +1206,8 @@ class CustomerResponse(CustomerBase):
     # Entidade do GLPI ligada ao Cliente (None = sem vínculo)
     glpi_entidade_id: Optional[int] = None
     glpi_entidade_nome: Optional[str] = None
+    glpi_auto_ativo: bool = False  # chamado automático de câmera offline ligado
+    glpi_backup_ativo: bool = False  # registro semanal do backup no GLPI ligado
     machines: List[MachineResponse] = []  # ordenadas por queue_order
 
     model_config = {"from_attributes": True}

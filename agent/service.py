@@ -32,6 +32,7 @@ def _pyinstaller_hidden_imports():
     import src.application.api_client  # noqa: F401
     import src.application.presenca_cameras  # noqa: F401
     import src.application.captura_noite_vms  # noqa: F401
+    import src.application.verificacao_imagens  # noqa: F401
     import src.application.status_olt  # noqa: F401
     import src.application.status_antena  # noqa: F401
     import src.application.status_pabx  # noqa: F401
@@ -61,6 +62,7 @@ _CAMPOS_TAREFA_PING = {
     "cameras_task": ("task_id", "tipo", "name", "ip"),
     "status_cameras_tasks": ("task_id", "tipo", "name", "ip"),
     "alarme_task": ("equipamento", "central_id", "acao"),
+    "onu_task": ("equipamento", "olt_ip", "indice", "modo"),
 }
 
 # Usa ProgramData para logs — gravavel sem privilegios de admin
@@ -504,6 +506,22 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
 
         threading.Thread(target=executar, daemon=True).start()
 
+    @staticmethod
+    def _disparar_provisionamento_onu(ping_resp: dict, conf: dict):
+        """Autorizar/configurar ONU pedido pelo painel ou pela IA: roda em thread, como o comando de alarme."""
+        task = ping_resp.get("onu_task")
+        if not isinstance(task, dict):
+            return
+        log(f"Provisionamento de ONU solicitado: {task.get('indice')} modo {task.get('modo')} na OLT "
+            f"{task.get('olt_ip')} ({task.get('equipamento')}).")
+        from src.olt.provisionar_onu import atender_provisionamento_onu
+
+        def executar(task=task):
+            sucesso = atender_provisionamento_onu(task, conf)
+            log(f"Provisionamento da ONU {task.get('indice')} concluido: sucesso={sucesso}", is_error=not sucesso)
+
+        threading.Thread(target=executar, daemon=True).start()
+
     def _ping_loop(self, conf: dict):
         """Pinga independente de backups em andamento no loop principal: um a cada 15 s (início a início) ou, se o
         servidor segura o ping ("ping_longo", >= 1.1.82), um logo depois do outro."""
@@ -516,7 +534,8 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
             ping_resp = None
             try:
                 # "comando_alarme": o servidor só entrega o alarme_task (leva a senha do DEFENSE) a quem declara
-                ping_resp = ping_server(conf, recursos_extra=("comando_alarme",))
+                # "provisionar_onu" (>= 1.2.2): idem para o onu_task (leva a senha Telnet da OLT e a do PPPoE)
+                ping_resp = ping_server(conf, recursos_extra=("comando_alarme", "provisionar_onu"))
                 if ping_resp:
                     # O servidor já registra cada ping: esta linha fica só no arquivo local
                     log(f"Ping recebido pelo servidor. Instrucoes: {self._resumo_ping(ping_resp)}", remoto=False)
@@ -532,6 +551,7 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
                         # o loop principal está preso nele e nunca leria este comando
                         self._reinicio_forcado("reinicio pedido pelo painel com backup travado.")
                     self._disparar_comando_alarme(ping_resp, conf)
+                    self._disparar_provisionamento_onu(ping_resp, conf)
                     self.ping_responses.put(ping_resp)
                     win32event.SetEvent(self.hPingResp)
                 else:
@@ -618,6 +638,28 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
                     capturar_noite_vms(equipamentos_do_config(fetch_server_config(conf)), conf)
             except Exception as e:
                 log(f"Falha no ciclo da imagem da noite: {e}", is_error=True)
+
+            if self._esperar_parada(INTERVALO_CICLO_S):
+                return
+
+    def _verificacao_loop(self, conf: dict):
+        """Verificação diária das imagens: captura da gravação a imagem do dia e a da noite das câmeras com
+        referência (equipamentos com a verificação ligada no painel), fora do backup, uma câmera por vez."""
+        from src.application import estado
+        from src.application.api_client import fetch_server_config
+        from src.application.verificacao_imagens import INTERVALO_CICLO_S, executar_ciclo
+        from src.core.config import equipamentos_do_config
+
+        if self._esperar_parada(180):
+            return
+
+        while not self.stop_requested:
+            try:
+                if not estado.backup_em_andamento:
+                    executar_ciclo(equipamentos_do_config(fetch_server_config(conf)), conf,
+                                   parar=lambda: self.stop_requested or estado.backup_em_andamento)
+            except Exception as e:
+                log(f"Falha no ciclo da verificação das imagens: {e}", is_error=True)
 
             if self._esperar_parada(INTERVALO_CICLO_S):
                 return
@@ -825,6 +867,7 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
             threading.Thread(target=self._ping_loop, args=(conf,), daemon=True).start()
             threading.Thread(target=self._presenca_loop, args=(conf,), daemon=True).start()
             threading.Thread(target=self._noite_loop, args=(conf,), daemon=True).start()
+            threading.Thread(target=self._verificacao_loop, args=(conf,), daemon=True).start()
             threading.Thread(target=self._olt_loop, args=(conf,), daemon=True).start()
             threading.Thread(target=self._alarmes_loop, args=(conf,), daemon=True).start()
             threading.Thread(target=self._antena_loop, args=(conf,), daemon=True).start()
