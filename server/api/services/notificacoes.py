@@ -1200,11 +1200,16 @@ def verificar_discos_servidor(db: Session, agora: Optional[datetime] = None) -> 
     return enviados
 
 
+def _abertura_automatica_glpi(db: Session) -> int:
+    from services.glpi_automatico import processar  # import tardio: o GLPI é opcional
+    return processar(db)
+
+
 def verificar_notificacoes(db: Session) -> dict:
     """Roda as verificações (cada uma isolada: uma falhar não impede as outras) e salva. Usada pela tarefa
     de fundo do main.py. Retorna um pequeno resumo para o log."""
     resumo = {"emails_licenca": 0, "emails_personalizadas": 0, "emails_camera_offline": 0, "emails_alarme": 0,
-              "emails_antena": 0, "emails_olt": 0, "emails_disco": 0, "emails_pabx": 0, "resumos_enviados": 0}
+              "emails_antena": 0, "emails_olt": 0, "emails_disco": 0, "emails_pabx": 0, "resumos_enviados": 0, "chamados_glpi": 0}
     etapas = [
         (None, encerrar_sem_alvo, "alertas sem alvo"),
         ("emails_licenca", verificar_licencas_unm2000, "licenças da UNM2000"),
@@ -1218,6 +1223,8 @@ def verificar_notificacoes(db: Session) -> dict:
         ("emails_disco", verificar_discos_servidor, "discos dos servidores"),
         ("emails_personalizadas", verificar_personalizadas, "notificações personalizadas"),
         ("resumos_enviados", enviar_resumo_diario, "e-mail diário das notificações"),
+        # Por último: abre/acompanha chamados no GLPI com os alertas que as etapas acima acabaram de gravar
+        ("chamados_glpi", _abertura_automatica_glpi, "abertura automática de chamados no GLPI"),
     ]
     for chave, verificar, descricao in etapas:
         # Cada etapa grava o seu resultado. Se falhar, desfaz só a parte dela: sem o rollback a sessão ficava em

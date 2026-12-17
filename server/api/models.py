@@ -149,6 +149,19 @@ class Customer(Base):
     # vínculo (para mostrar sem consultar o GLPI). None = sem vínculo.
     glpi_entidade_id = Column(Integer, nullable=True)
     glpi_entidade_nome = Column(String(500), nullable=True)
+    # Abertura automática de chamado no GLPI (services/glpi_automatico.py): chave do Cliente, modo por tipo de problema
+    # ({"CAMERA": "HISTORICO"|"SEMPRE"|"NUNCA"}; ausente = HISTORICO) e desde quando está ligada (só as
+    # notificações abertas depois disso viram chamado).
+    glpi_auto_ativo = Column(Boolean, default=False, server_default="false", nullable=False)
+    glpi_auto_tipos = Column(JSON, nullable=True)
+    glpi_auto_desde = Column(DateTime, nullable=True)
+    # Chamado semanal de registro do backup das configurações (rodada toda OK): chave, desde quando, último chamado
+    glpi_backup_ativo = Column(Boolean, default=False, server_default="false", nullable=False)
+    glpi_backup_desde = Column(DateTime, nullable=True)
+    glpi_backup_chamado_em = Column(DateTime, nullable=True)
+    glpi_backup_chamado_id = Column(Integer, nullable=True)
+    # Ids dos chamados abertos pela automação (os últimos 300): não contam como histórico da equipe
+    glpi_auto_chamados = Column(JSON, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     # Conta dona do Cliente/Setor (obrigatória; preenchida no startup para dados antigos)
     conta_id = Column(UUID(as_uuid=True), ForeignKey("contas.id", ondelete="RESTRICT"), nullable=False, index=True)
@@ -511,6 +524,11 @@ class Notificacao(Base):
     resolvido_em = Column(DateTime, nullable=True)
     # Dedup do e-mail (LICENCA_UNM2000 e PERSONALIZADA no modo DATA): no máx. 1 por dia corrido enquanto aberto
     ultimo_email_em = Column(Date, nullable=True)
+    # Chamado do GLPI ligado ao alerta pela abertura automática (services/glpi_automatico.py) e o que foi feito nele:
+    # CHAMADO (aberto por este alerta), ACOMPANHAMENTO (entrou num chamado aberto do mesmo problema) ou NORMALIZADO
+    # (o alerta fechou e o chamado recebeu o aviso). None = nenhum chamado.
+    glpi_chamado_id = Column(Integer, nullable=True)
+    glpi_situacao = Column(String(20), nullable=True)
 
 
 class NotificacaoEmailFila(Base):

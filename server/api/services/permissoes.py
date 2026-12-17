@@ -17,7 +17,7 @@ GRUPOS_OPERACAO: Dict[str, tuple] = {
     "usuarios": ("Usuários da conta", "Criar e editar usuários"),
     "notificacoes": ("Notificações da conta", "Tipos ligados, câmeras, OLTs e centrais que avisam, notificações personalizadas"),
     "dashboards": ("Dashboards e links públicos", "Editar o dashboard do Cliente e criar, mudar ou revogar o link público"),
-    "glpi": ("Chamados GLPI", "Ligar a entidade, abrir chamados e lançar horas"),
+    "glpi": ("Chamados GLPI", "Ligar a entidade, abrir chamados, lançar horas e configurar os chamados automáticos"),
     "alarmes": ("Comandos de alarme", "Armar e desarmar as centrais de alarme"),
     "onus": ("Provisionar ONUs", "Autorizar e configurar ONUs nas OLTs FiberHome (WAN PPPoE/DHCP ou bridge)"),
 }

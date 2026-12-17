@@ -685,6 +685,8 @@ export interface Customer {
   // Entidade do GLPI ligada ao Cliente (null = sem vínculo)
   glpi_entidade_id?: number | null;
   glpi_entidade_nome?: string | null;
+  glpi_auto_ativo?: boolean; // chamado automático de câmera offline no GLPI ligado
+  glpi_backup_ativo?: boolean; // registro semanal do backup no GLPI ligado
   machines: Machine[]; // ordenadas por queue_order
 }
 

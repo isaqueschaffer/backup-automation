@@ -152,3 +152,56 @@ export const registrarHorasChamado = (
   customerId: string, chamadoId: number, dados: GlpiRegistroHoras,
 ): Promise<{ id: number | null }> =>
   api.post(`/clients/${customerId}/chamados/${chamadoId}/horas`, dados).then((r) => r.data);
+
+// ── Abertura automática de chamados ──────────────────────────────────────────
+// Câmera offline vira chamado sozinho (tarefa de notificações, a cada 10 min), com a imagem de referência. HISTORICO:
+// só se a equipe já costuma abrir chamado de câmera para o cliente (aprende pelo GLPI). Registro semanal do backup:
+// um chamado por semana com a rodada toda OK e as câmeras offline.
+
+export type GlpiTipoProblema = "CAMERA";
+export type GlpiModoAutomatico = "HISTORICO" | "SEMPRE" | "NUNCA";
+
+export interface GlpiAutoTipo {
+  tipo: GlpiTipoProblema;
+  rotulo: string;
+  modo: GlpiModoAutomatico;
+  quantidade: number | null; // chamados do tipo no histórico (null = GLPI não lido)
+  abre: boolean | null;      // um alerta novo vira chamado com o modo e o histórico de agora?
+  ultimo: { id: number; titulo: string; categoria: string | null; tecnicos: string[]; aberto_em: string | null; link: string } | null;
+}
+
+export interface GlpiAutoRecente {
+  notificacao_id: string;
+  titulo: string;
+  criado_em: string;
+  resolvido_em: string | null;
+  glpi_chamado_id: number;
+  situacao: "CHAMADO" | "ACOMPANHAMENTO" | "NORMALIZADO" | null;
+  link: string;
+}
+
+export interface GlpiAutomatico {
+  customer_id: string;
+  glpi_entidade_id: number | null;
+  ativo: boolean;
+  desde: string | null;
+  janela_dias: number;
+  minimo_chamados: number;
+  tipos: GlpiAutoTipo[];
+  historico_erro: string | null;
+  recentes: GlpiAutoRecente[];
+  backup_ativo: boolean;
+  backup_desde: string | null;
+  backup_ultimo_em: string | null;
+  backup_ultimo_id: number | null;
+  backup_ultimo_link: string | null;
+}
+
+export const fetchGlpiAutomatico = (customerId: string, atualizar = false): Promise<GlpiAutomatico> =>
+  api.get(`/clients/${customerId}/glpi-automatico`, { params: atualizar ? { atualizar: true } : {} }).then((r) => r.data);
+
+export const salvarGlpiAutomatico = (
+  customerId: string, ativo: boolean, tipos: Partial<Record<GlpiTipoProblema, GlpiModoAutomatico>>,
+  backupAtivo: boolean,
+): Promise<GlpiAutomatico> =>
+  api.put(`/clients/${customerId}/glpi-automatico`, { ativo, tipos, backup_ativo: backupAtivo }).then((r) => r.data);

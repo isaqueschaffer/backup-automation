@@ -149,6 +149,8 @@ def _to_response(customer: Customer, db: Session, commit: bool = True, ctx: Opti
         has_zip_password=bool(customer.zip_password),
         glpi_entidade_id=customer.glpi_entidade_id,
         glpi_entidade_nome=customer.glpi_entidade_nome,
+        glpi_auto_ativo=bool(customer.glpi_auto_ativo),
+        glpi_backup_ativo=bool(customer.glpi_backup_ativo),
         machines=machines_resp,
     )
 

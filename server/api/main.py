@@ -284,6 +284,17 @@ _MIGRACOES_COLUNAS = [
     ("client_groups", "glpi_entidade_nome", "ALTER TABLE client_groups ADD COLUMN glpi_entidade_nome VARCHAR(500);"),
     # Operações que o ADMIN da conta (e os demais usuários dela) não podem fazer, escolhidas pelo super admin (16/12/2026)
     ("contas", "operacoes_bloqueadas", "ALTER TABLE contas ADD COLUMN operacoes_bloqueadas JSON NOT NULL DEFAULT '[]';"),
+    # Abertura automática de chamado no GLPI (16/12/2026)
+    ("client_groups", "glpi_auto_ativo", "ALTER TABLE client_groups ADD COLUMN glpi_auto_ativo BOOLEAN NOT NULL DEFAULT FALSE;"),
+    ("client_groups", "glpi_auto_tipos", "ALTER TABLE client_groups ADD COLUMN glpi_auto_tipos JSON;"),
+    ("client_groups", "glpi_auto_desde", "ALTER TABLE client_groups ADD COLUMN glpi_auto_desde TIMESTAMP WITHOUT TIME ZONE;"),
+    ("notificacoes", "glpi_chamado_id", "ALTER TABLE notificacoes ADD COLUMN glpi_chamado_id INTEGER;"),
+    ("notificacoes", "glpi_situacao", "ALTER TABLE notificacoes ADD COLUMN glpi_situacao VARCHAR(20);"),
+    ("client_groups", "glpi_backup_ativo", "ALTER TABLE client_groups ADD COLUMN glpi_backup_ativo BOOLEAN NOT NULL DEFAULT FALSE;"),
+    ("client_groups", "glpi_backup_desde", "ALTER TABLE client_groups ADD COLUMN glpi_backup_desde TIMESTAMP WITHOUT TIME ZONE;"),
+    ("client_groups", "glpi_backup_chamado_em", "ALTER TABLE client_groups ADD COLUMN glpi_backup_chamado_em TIMESTAMP WITHOUT TIME ZONE;"),
+    ("client_groups", "glpi_backup_chamado_id", "ALTER TABLE client_groups ADD COLUMN glpi_backup_chamado_id INTEGER;"),
+    ("client_groups", "glpi_auto_chamados", "ALTER TABLE client_groups ADD COLUMN glpi_auto_chamados JSON;"),
 ]
 
 _colunas_cache: dict = {}
