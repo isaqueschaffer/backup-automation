@@ -8,6 +8,7 @@ import {
   Plano,
   TipoConta,
   Usuario,
+  UsuarioComSenha,
 } from "./types";
 
 export interface NovaContaPayload {
@@ -21,9 +22,11 @@ export interface NovaContaPayload {
   admin: {
     nome: string;
     email: string;
-    senha: string;
   };
 }
+
+// Conta nova: a senha provisória do primeiro administrador vem uma vez só
+export type ContaCriada = ContaDetalhe & { admin_senha_gerada?: string | null; admin_email_enviado?: boolean | null };
 
 export interface EditarContaPayload {
   nome: string;
@@ -69,7 +72,7 @@ export const fetchContas = (): Promise<Conta[]> =>
 export const fetchConta = (id: string): Promise<ContaDetalhe> =>
   api.get(`/admin/contas/${id}`).then((r) => r.data);
 
-export const createConta = (data: NovaContaPayload): Promise<ContaDetalhe> =>
+export const createConta = (data: NovaContaPayload): Promise<ContaCriada> =>
   api.post("/admin/contas", data).then((r) => r.data);
 
 export const updateConta = (
@@ -108,13 +111,12 @@ export const fetchSuperAdmins = (): Promise<Usuario[]> =>
 export const createSuperAdmin = (data: {
   nome: string;
   email: string;
-  senha: string;
-}): Promise<Usuario> => api.post("/admin/super-admins", data).then((r) => r.data);
+}): Promise<UsuarioComSenha> => api.post("/admin/super-admins", data).then((r) => r.data);
 
 export const updateSuperAdmin = (
   id: string,
-  data: { nome?: string; email?: string; ativo?: boolean; senha?: string }
-): Promise<Usuario> => api.put(`/admin/super-admins/${id}`, data).then((r) => r.data);
+  data: { nome?: string; email?: string; ativo?: boolean; redefinir_senha?: boolean }
+): Promise<UsuarioComSenha> => api.put(`/admin/super-admins/${id}`, data).then((r) => r.data);
 
 // ── Gestão da Conta & Usuários da Conta ──────────────────────────────
 
@@ -130,14 +132,13 @@ export const createUsuarioConta = (
   data: {
     nome: string;
     email: string;
-    senha: string;
     papel: "ADMIN" | "VISUALIZADOR" | "LEITURA";
     maquinas?: string[];
     notif_email?: boolean;
     notif_tipos?: string[] | null;
   },
   contaId?: string
-): Promise<Usuario> => {
+): Promise<UsuarioComSenha> => {
   const config = contaId ? { headers: { "X-Conta-ID": contaId } } : undefined;
   return api.post("/conta/usuarios", data, config).then((r) => r.data);
 };
@@ -152,10 +153,10 @@ export const updateUsuarioConta = (
     notif_email?: boolean;
     notif_tipos?: string[] | null;
     ativo?: boolean;
-    senha?: string;
+    redefinir_senha?: boolean;
   },
   contaId?: string
-): Promise<Usuario> => {
+): Promise<UsuarioComSenha> => {
   const config = contaId ? { headers: { "X-Conta-ID": contaId } } : undefined;
   return api.put(`/conta/usuarios/${id}`, data, config).then((r) => r.data);
 };

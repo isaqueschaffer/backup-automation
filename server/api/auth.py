@@ -55,6 +55,8 @@ class Contexto:
     via: Optional[str] = None
     # Grupos de operação bloqueados pelo super admin para a conta (services/permissoes.py); vazio para o super admin
     operacoes_bloqueadas: frozenset = frozenset()
+    # Senha provisória ainda não trocada: só as rotas da própria sessão (get_contexto_sem_bloqueio) atendem
+    senha_provisoria: bool = False
 
     def pode_operacao(self, grupo: str) -> bool:
         return self.super_admin or grupo not in self.operacoes_bloqueadas
@@ -100,6 +102,7 @@ def _montar_contexto(token: str, x_conta_id: Optional[str], db: Session) -> Cont
     if not sub:
         raise _nao_autorizado()
 
+    usuario = None
     if sub == "admin":
         usuario_id = None
         nome = "Administrador"
@@ -119,6 +122,7 @@ def _montar_contexto(token: str, x_conta_id: Optional[str], db: Session) -> Cont
         nome = usuario.nome
         email = usuario.email
         papel = usuario.papel
+    senha_provisoria = bool(usuario.senha_provisoria) if usuario is not None else False
 
     if papel == "SUPER_ADMIN":
         conta_id = None
@@ -147,6 +151,7 @@ def _montar_contexto(token: str, x_conta_id: Optional[str], db: Session) -> Cont
             conta=conta,
             somente_leitura=False,
             via=payload.get("via"),
+            senha_provisoria=senha_provisoria,
         )
 
     # Usuário ADMIN, VISUALIZADOR ou LEITURA (ignora X-Conta-ID)
@@ -173,7 +178,19 @@ def _montar_contexto(token: str, x_conta_id: Optional[str], db: Session) -> Cont
         maquinas_permitidas=maquinas_permitidas,
         via=payload.get("via"),
         operacoes_bloqueadas=bloqueadas_da_conta(conta),
+        senha_provisoria=senha_provisoria,
     )
+
+
+def _exigir_senha_definitiva(ctx: Contexto) -> Contexto:
+    """403 enquanto o usuário não trocar a senha provisória (cadastro/redefinição; desde 17/12/2026). Só as rotas da
+    própria sessão (/auth/me, /auth/trocar-senha, /auth/renovar), que usam get_contexto_sem_bloqueio, atendem antes."""
+    if ctx.senha_provisoria:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Troque a senha provisória antes de continuar.",
+        )
+    return ctx
 
 
 def _bloquear_escrita(request: Request, ctx: Contexto) -> None:
@@ -193,7 +210,7 @@ def get_contexto(
     db: Session = Depends(get_db),
 ) -> Contexto:
     """Contexto padrão das rotas do painel (REGRA-010): já barra a escrita de quem é somente leitura."""
-    ctx = _montar_contexto(credentials.credentials, x_conta_id, db)
+    ctx = _exigir_senha_definitiva(_montar_contexto(credentials.credentials, x_conta_id, db))
     _bloquear_escrita(request, ctx)
     return ctx
 
@@ -205,7 +222,7 @@ def get_contexto_preferencia(
 ) -> Contexto:
     """Como `get_contexto`, mas sem barrar o somente leitura. Só para preferências de tela do PRÓPRIO usuário
     (a Visão Geral de cada um): nunca em rota que altere cadastro ou algo que outra pessoa veja."""
-    return _montar_contexto(credentials.credentials, x_conta_id, db)
+    return _exigir_senha_definitiva(_montar_contexto(credentials.credentials, x_conta_id, db))
 
 
 def get_contexto_teste(
@@ -216,7 +233,7 @@ def get_contexto_teste(
 ) -> Contexto:
     """Para as rotas de TESTE (captura ao vivo, "Testar conexão"): como `get_contexto`, mas o VISUALIZADOR passa.
     Só usar em rota que não altera cadastro; a própria rota barra o que o VISUALIZADOR não pode (ex.: salvar imagem)."""
-    ctx = _montar_contexto(credentials.credentials, x_conta_id, db)
+    ctx = _exigir_senha_definitiva(_montar_contexto(credentials.credentials, x_conta_id, db))
     if not ctx.pode_testar:
         _bloquear_escrita(request, ctx)
     return ctx
@@ -231,7 +248,7 @@ def get_contexto_visualizador(
     """Para as poucas alterações liberadas ao VISUALIZADOR (renomear a máquina, escolher as próprias notificações):
     ADMIN e VISUALIZADOR passam; LEITURA e conta vencida/suspensa continuam barrados. A rota só pode mexer no campo
     liberado: nunca usar em rota que altera o resto do cadastro."""
-    ctx = _montar_contexto(credentials.credentials, x_conta_id, db)
+    ctx = _exigir_senha_definitiva(_montar_contexto(credentials.credentials, x_conta_id, db))
     if not ctx.pode_testar:
         _bloquear_escrita(request, ctx)
     return ctx

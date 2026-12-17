@@ -528,6 +528,44 @@ def baixar_relatorio_cliente_pdf(customer_id: UUID, db: Session = Depends(get_db
                     headers={"Content-Disposition": f'attachment; filename="{nome}"'})
 
 
+@router.get("/{customer_id}/relatorio-mensal/meses")
+def listar_meses_relatorio_mensal(customer_id: UUID, db: Session = Depends(get_db), ctx: Contexto = Depends(get_contexto)):
+    """Meses que têm histórico, para escolher o relatório mensal ({mes: "AAAA-MM", rotulo, parcial}); mais recente
+    primeiro. O mês corrente sai como parcial."""
+    from services import relatorio_mensal
+
+    _get_customer_or_404(customer_id, db, ctx)
+    return relatorio_mensal.meses_disponiveis(db, datetime.utcnow())
+
+
+@router.get("/{customer_id}/relatorio-mensal", response_class=Response)
+def baixar_relatorio_mensal(
+    customer_id: UUID,
+    mes: str = Query(..., pattern=r"^\d{4}-\d{2}$", description="AAAA-MM (mês de Brasília)"),
+    db: Session = Depends(get_db),
+    ctx: Contexto = Depends(get_contexto),
+):
+    """Relatório mensal do Cliente/Setor em PDF, gerado na hora a partir do histórico (desde 17/12/2026): por máquina,
+    disponibilidade do agente, ocorrências do mês e o resumo dos equipamentos e da saúde do servidor. Qualquer usuário
+    que veja o Cliente; quem só vê algumas máquinas recebe só as dele. Divide as vagas com o relatório geral."""
+    from services import relatorio_mensal, relatorio_pdf
+
+    customer = _get_customer_or_404(customer_id, db, ctx)
+    if not _vagas_relatorio.acquire(blocking=False):
+        raise HTTPException(status_code=429, detail="Há outros relatórios sendo gerados agora. Tente de novo em alguns segundos.")
+    try:
+        agora = datetime.utcnow()
+        maquinas = sorted(maquinas_visiveis(ctx, customer.machines), key=lambda m: (m.name or "").lower())
+        dados = relatorio_mensal.montar(db, maquinas, mes, agora)
+        rotulo = rotulos_da_conta(customer.conta)["grupo_singular"]
+        conteudo = relatorio_pdf.gerar_pdf_mensal(customer.name, rotulo, dados, agora)
+    finally:
+        _vagas_relatorio.release()
+    base = "".join(c if c.isalnum() else "_" for c in f"Relatorio_mensal_{customer.name}").strip("_")
+    return Response(content=conteudo, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{base}_{dados["mes"]}.pdf"'})
+
+
 # ─── Rodadas de backup do Cliente ──────────────────────────────────────────
 
 def _get_run_or_404(customer_id: UUID, run_id: UUID, db: Session) -> CustomerBackupRun:

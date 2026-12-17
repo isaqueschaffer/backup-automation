@@ -1,14 +1,22 @@
 """Hash de senhas dos usuários do painel (bcrypt direto, sem passlib)."""
 import re
+import secrets
 
 import bcrypt
 
 SENHA_MIN = 10
 SENHA_MAX_BYTES = 72  # limite do bcrypt
-# Senha aplicada automaticamente quando ADMIN ou SUPER_ADMIN troca o e-mail de um usuário sem informar nova senha
-SENHA_PADRAO_TROCA_EMAIL = "senha12345"
+# Letras e números sem os que se confundem (0/O, 1/l/I), para a senha provisória ser fácil de digitar
+_ALFABETO_PROVISORIA = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 # Hash fixo para igualar o tempo de resposta quando o e-mail não existe
 _HASH_FALSO = bcrypt.hashpw(b"senha-inexistente-trilan", bcrypt.gensalt()).decode()
+
+
+def gerar_senha_provisoria() -> str:
+    """Senha aleatória do cadastro/redefinição: 3 blocos de 4 (ex.: "Kx7m-Pq3r-Zt8w"), 14 caracteres e ~70 bits.
+    O usuário troca no primeiro login (Usuario.senha_provisoria)."""
+    blocos = ["".join(secrets.choice(_ALFABETO_PROVISORIA) for _ in range(4)) for _ in range(3)]
+    return "-".join(blocos)
 
 
 def validar_senha_nova(senha: str) -> None:

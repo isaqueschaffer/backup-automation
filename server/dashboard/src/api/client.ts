@@ -55,7 +55,7 @@ api.interceptors.response.use(
 
 // ── Auth ──────────────────────────────────────────────────────
 // Com e-mail: usuário de uma conta. Sem e-mail: administrador da plataforma (senha única).
-export const login = (email: string | null, password: string) =>
+export const login = (email: string | null, password: string): Promise<{ access_token: string; trocar_senha?: boolean }> =>
   api.post("/auth/login", email ? { email, password } : { password }).then((r) => r.data);
 // Troca o token ainda válido por um novo (a tela aberta não cai no login). Login só com senha não renova (400).
 export const renovarSessao = (): Promise<{ access_token: string }> =>
@@ -292,6 +292,16 @@ export const baixarRelatorioEquipamento = async (machineId: string, equipamentoI
 
 // Relatório geral do Cliente/Setor (resumo + cada gravador, OLT e PABX), gerado na hora com a última leitura guardada.
 // 429 = muitos relatórios sendo gerados ao mesmo tempo. Erros vêm dentro do blob: use extractBlobError.
+// Relatório mensal (histórico): meses com dados e o PDF de um mês (AAAA-MM), gerado na hora pelo servidor
+export type MesRelatorio = { mes: string; rotulo: string; parcial: boolean };
+export const fetchMesesRelatorioMensal = (customerId: string): Promise<MesRelatorio[]> =>
+  api.get(`/clients/${customerId}/relatorio-mensal/meses`).then(r => r.data);
+export const baixarRelatorioMensal = async (customerId: string, mes: string): Promise<{ blob: Blob; nome: string }> => {
+  const res = await api.get(`/clients/${customerId}/relatorio-mensal`, { params: { mes }, responseType: "blob" });
+  const nome = /filename="?([^";]+)"?/.exec(String(res.headers["content-disposition"] || ""))?.[1] || `relatorio_${mes}.pdf`;
+  return { blob: res.data as Blob, nome };
+};
+
 export const baixarRelatorioCliente = async (customerId: string): Promise<{ blob: Blob; nome: string }> => {
   const res = await api.get(`/clients/${customerId}/relatorio-pdf`, { responseType: "blob" });
   const nome = /filename="?([^";]+)"?/.exec(String(res.headers["content-disposition"] || ""))?.[1] || "relatorio.pdf";

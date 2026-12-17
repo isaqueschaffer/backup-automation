@@ -73,6 +73,9 @@ class Settings(BaseSettings):
     RESEND_API_KEY: Optional[str] = None
     RESEND_FROM: Optional[str] = None
 
+    # Endereço do painel, usado no e-mail com a senha provisória de um usuário novo
+    PAINEL_URL: str = "https://backups.suportetrilan.com.br"
+
     class Config:
         env_file = ".env"
         extra = "ignore"

@@ -499,6 +499,7 @@ A tabela nasce por `Base.metadata.create_all` (`main.py`), sem migração inline
 | papel | VARCHAR(20) | str | NOT NULL | — (CheckConstraint: `papel IN ('SUPER_ADMIN', 'ADMIN', 'VISUALIZADOR', 'LEITURA')`) |
 | ativo | BOOLEAN | bool | NOT NULL | TRUE |
 | token_versao | INTEGER | int | NOT NULL | 1 (incrementa ao trocar senha/e-mail/papel/ativo) |
+| senha_provisoria | BOOLEAN | bool | NOT NULL | FALSE (TRUE = senha gerada pelo sistema; a pessoa troca no primeiro login. Desde 17/12/2026) |
 | ultimo_login | TIMESTAMP WITHOUT TIME ZONE | datetime naive | NULL | — |
 | criado_em | TIMESTAMP WITHOUT TIME ZONE | datetime naive | NOT NULL | utcnow() |
 
@@ -570,6 +571,7 @@ datetime.utcnow()            # naive em UTC — compativel com o banco
 - Gerado via `POST /api/v1/auth/login`: com `{email, password}` para usuário (`usuarios`, senha bcrypt) → JWT `{sub: <uuid do usuário>, tv: <token_versao>}`; com só `{password}` (`ADMIN_PASSWORD` ou `settings.admin_password_hash`) → administrador da plataforma legado, JWT `{sub: "admin"}` (usado pelo `agent/publish_version.ps1`; não remover)
 - Expira em `ACCESS_TOKEN_EXPIRE_HOURS` (padrao 8h), algoritmo `HS256`
 - Cada requisição recarrega o usuário (`get_contexto`, `auth.py`): inativo ou `tv` diferente de `token_versao` → 401 (trocar senha, papel ou desativar derruba os tokens já emitidos)
+- **Senha provisória (desde 17/12/2026)**: ninguém digita a senha de outra pessoa. Criar usuário (Minha Conta, super admin, primeiro admin de conta nova) gera uma senha aleatória (`senhas.gerar_senha_provisoria`, 3 blocos de 4 letras/números sem 0/O/1/l/I), mostrada uma vez na tela de quem cadastrou e enviada por e-mail à pessoa (`services/senha_provisoria.py`, pelo Resend/SMTP; a senha nunca vai a log). Vale também ao redefinir a senha (`redefinir_senha: true`) e ao trocar o e-mail de alguém (o antigo `senha12345` acabou). Com `usuarios.senha_provisoria = TRUE`, o login devolve `trocar_senha: true`, o painel abre a tela de troca obrigatória e o servidor responde 403 "Troque a senha provisória antes de continuar." em toda rota do painel, menos `/auth/me`, `/auth/renovar` e `/auth/trocar-senha` (`_exigir_senha_definitiva` em `auth.py`). A nova senha precisa ser diferente da atual
 - Papéis: `SUPER_ADMIN` (plataforma, sem conta própria; escolhe a conta pelo header `X-Conta-ID`, sem ele fica na conta da plataforma — não existe visão "todas as contas" desde 29/10/2026), `ADMIN`, `VISUALIZADOR` (vê e roda testes; só renomeia máquinas e escolhe os próprios e-mails de notificação) e `LEITURA` (de uma conta; `X-Conta-ID` é ignorado). Isolamento por conta: REGRA-010
 
 **Agente Windows:** API Key + Client ID
@@ -684,13 +686,13 @@ Comparacao de versoes usa `tuple(int(x) for x in v.split("."))`.
 ```
 POST /api/v1/auth/login { "email": "...", "password": "..." }   # usuário de conta ou super admin nomeado
 POST /api/v1/auth/login { "password": "..." }                   # administrador da plataforma (senha única)
-    -> 200 { "access_token": "...", "token_type": "bearer" }
+    -> 200 { "access_token": "...", "token_type": "bearer", "trocar_senha": false }
     -> 401 "E-mail ou senha incorretos" | 429 depois de 10 erros por IP em 5 min
 
 Requisicoes protegidas:
     Authorization: Bearer <access_token>
     X-Conta-ID: <uuid>      # opcional, só o super admin: conta em uso
-GET /api/v1/auth/me -> { usuario, conta (status, validade, dias_restantes), somente_leitura, rotulos }
+GET /api/v1/auth/me -> { usuario, conta (status, validade, dias_restantes), somente_leitura, rotulos, trocar_senha }
 ```
 
 Senhas de usuários: bcrypt (`services/senhas.py`, `bcrypt==4.2.1` direto, sem `passlib`), de 10 a 72 bytes. Conta vencida pode entrar (fica somente leitura). Validade da conta e avisos: ADR-009.
@@ -759,16 +761,16 @@ Todas as rotas de dados abaixo (máquinas, equipamentos, Clientes/Setores, dashb
 |---|---|---|
 | POST | `/api/v1/auth/login` | Login — retorna JWT (`{email, password}` ou só `{password}` para o administrador da plataforma) |
 | GET | `/api/v1/auth/me` | Usuário, conta (status, validade), `somente_leitura` e rótulos ("Cliente" ou "Setor") |
-| POST | `/api/v1/auth/trocar-senha` | Troca a própria senha (devolve token novo; vale com a conta bloqueada) |
+| POST | `/api/v1/auth/trocar-senha` | Troca a própria senha (devolve token novo; vale com a conta bloqueada e com a senha provisória; 400 se a nova for igual à atual; desliga `senha_provisoria`) |
 | GET | `/api/v1/conta` | Minha conta: plano, validade e histórico de renovações |
-| GET/POST/PUT | `/api/v1/conta/usuarios` · `/{id}` | Usuários da conta (só ADMIN da conta ou super admin com `X-Conta-ID`; 409 ao tirar o último ADMIN ativo ou e-mail duplicado; trocar o e-mail redefine a senha padrão para `senha12345` se não houver nova senha) |
+| GET/POST/PUT | `/api/v1/conta/usuarios` · `/{id}` | Usuários da conta (só ADMIN da conta ou super admin com `X-Conta-ID`; 409 ao tirar o último ADMIN ativo ou e-mail duplicado). O POST não recebe senha: gera uma provisória e devolve `senha_gerada` e `email_enviado`; o PUT aceita `redefinir_senha: true`, e trocar o e-mail também gera senha provisória (devolve os mesmos campos) |
 | GET/POST/PUT | `/api/v1/admin/planos` · `/{id}` | **(plataforma)** Planos (nome + dias); sem DELETE, desativar com `ativo=false` |
 | GET/POST | `/api/v1/admin/contas` | **(plataforma)** Listar contas (com status e totais) / criar conta com o primeiro ADMIN (validade = hoje + dias do plano) |
 | GET/PUT | `/api/v1/admin/contas/{id}` | **(plataforma)** Detalhe com histórico / editar dados e ajustar `expira_em` à mão; `operacoes_bloqueadas` (lista de grupos, `[]` = tudo liberado) define o que o ADMIN e os demais usuários da conta podem fazer (409 se bloquear algo na conta da plataforma) |
 | GET | `/api/v1/admin/operacoes` | **(plataforma)** Grupos de operação liberáveis por conta (`chave`, `rotulo`, `descricao`) |
 | POST | `/api/v1/admin/contas/{id}/renovar` · `/suspender` · `/reativar` | **(plataforma)** Renovar (maior entre agora e a validade atual + dias do plano) / suspender / reativar; 409 na conta da plataforma |
 | POST | `/api/v1/admin/clientes/{id}/mover-conta` | **(plataforma)** Move o Cliente/Setor e as máquinas dele para outra conta (409 com fila ativa) |
-| GET/POST/PUT | `/api/v1/admin/super-admins` · `/{id}` | **(plataforma)** Administradores da plataforma com e-mail e senha (trocar o e-mail redefine a senha padrão para `senha12345` se não houver nova senha) |
+| GET/POST/PUT | `/api/v1/admin/super-admins` · `/{id}` | **(plataforma)** Administradores da plataforma com e-mail e senha (mesmas regras de senha provisória de `/conta/usuarios`) |
 | GET/POST | `/api/v1/machines` | Listar (filtros `customer_id`, `unassigned`) / criar máquina (`customer_id` opcional) |
 | GET/PUT/DELETE | `/api/v1/machines/{id}` | Detalhar/atualizar/deletar máquina |
 | PUT | `/api/v1/machines/{id}/nome` | Só renomeia a máquina (`{"name"}`); ADMIN e VISUALIZADOR (`get_contexto_visualizador`), LEITURA não; vai para a Auditoria |
@@ -812,6 +814,8 @@ Todas as rotas de dados abaixo (máquinas, equipamentos, Clientes/Setores, dashb
 | POST | `/api/v1/clients/{id}/runs/{run_id}/resend-email` | Reenviar e-mail da rodada (409 se aberta) |
 | GET | `/api/v1/clients/{id}/download-latest` | ZIP unificado do último backup do Cliente |
 | GET | `/api/v1/clients/{id}/relatorio-pdf` | Relatório geral do Cliente/Setor em PDF, para qualquer papel: resumo (máquinas online, câmeras, ONUs e ramais online, situação de cada equipamento) e depois o detalhe de cada NVR/DIGIFORT/DEFENSE, OLT e PABX ativo, como o PDF do equipamento. Gerado só quando pedido, com a última leitura guardada (não pede nada ao agente); no máximo 2 ao mesmo tempo (429 além disso). Usuário restrito a algumas máquinas recebe só as dele |
+| GET | `/api/v1/clients/{id}/relatorio-mensal/meses` | Meses que o relatório mensal cobre (do começo do histórico até o mês atual, mais recente primeiro; `parcial` no mês em curso) |
+| GET | `/api/v1/clients/{id}/relatorio-mensal?mes=AAAA-MM` | Relatório mensal do Cliente/Setor em PDF, para qualquer papel, montado do histórico (`services/relatorio_mensal.py`): disponibilidade de cada máquina, ocorrências do mês e equipamentos com problema (piores itens), mais CPU/RAM/disco do servidor; mês no horário de Brasília. Sem `mes` = último mês fechado; mês futuro ou inválido = 400. Divide com o relatório geral o limite de 2 ao mesmo tempo (429). Botão "Relatório mensal" na tela do Cliente |
 | GET | `/api/v1/glpi/status` | Integração com o GLPI configurada? `{configurado, url}` (glpi.py; esta e as três abaixo são só da equipe da plataforma: super admin ou usuário da conta da plataforma, senão 403) |
 | GET | `/api/v1/glpi/entidades?busca=` | Entidades do GLPI `[{id, nome, nome_completo}]` para vincular a um Cliente (503 sem configuração, 502 se o GLPI falhar) |
 | PUT | `/api/v1/clients/{id}/glpi-entidade` | Liga o Cliente a uma entidade do GLPI `{entidade_id}` (null desfaz); grava o id e o nome completo |
@@ -1077,6 +1081,7 @@ Historico: o merge de 06/10 (`538600f`) levou datas com fuso (ADR-006), compose 
 | `SMTP_PASSWORD` | None | Senha do e-mail |
 | `RESEND_API_KEY` | None (desligado) | Chave da API do Resend. Definida, todo e-mail (relatórios, alertas, avisos de conta) sai pelo Resend (`POST https://api.resend.com/emails`) e o SMTP vira reserva, usado só se o Resend falhar. A tela de Configurações mostra quando está ativo; a chave nunca é devolvida pela API |
 | `RESEND_FROM` | None | Remetente do Resend, ex. `Trilan Backups <backups@dominio.com.br>` (domínio verificado no Resend). Vazio = usa o e-mail remetente do SMTP |
+| `PAINEL_URL` | `https://backups.suportetrilan.com.br` | Endereço do painel citado no e-mail da senha provisória |
 | `PUBLISH_TOKEN` | `""` (desativado) | Token só para registrar versões do agente (`POST /api/v1/admin/agent-version`), enviado em `X-Publish-Token`; não dá acesso ao painel (REGRA-003) |
 | `GLPI_URL`, `GLPI_CLIENT_ID`, `GLPI_CLIENT_SECRET`, `GLPI_USUARIO`, `GLPI_SENHA` | `""` (desligada) | Integração com o GLPI (API v2, OAuth2 grant `password`): raiz do GLPI, cliente OAuth e o usuário GLPI com que o sistema consulta. Faltando qualquer uma, as rotas do GLPI respondem 503 |
 | `MAX_UPLOAD_MB` | `1024` | Tamanho máximo do ZIP enviado pelo agente (413 acima) |
