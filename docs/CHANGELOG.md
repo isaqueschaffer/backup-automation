@@ -9,6 +9,16 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-17] — Merge da producao no isaque (PR #24 da Helena)
+
+- **Entrou:** relatório de período na aba Clientes/Setores (no lugar do relatório mensal), notificações só dos
+  equipamentos da conta e relatório de 24 h anexado ao e-mail diário (migração `notificacoes_email_reenvio.anexo`/
+  `anexo_nome`), provisionamento de ONU na AN5516 (pon no whitelist, serial em hexadecimal minúsculo) e limpeza de
+  funções e scripts sem uso. Auditoria sem achados (datas, segredos, isolamento por conta).
+- **Bloqueado:** `server/dashboard/vite.config.js`, `vite.config.d.ts` e `tsconfig*.tsbuildinfo` (commit `04f0282`),
+  gerados por `tsc -b`. O Vite lê `vite.config.js` antes do `.ts`, então a cópia compilada passaria a valer no lugar
+  do `vite.config.ts` e esconderia as próximas mudanças nele. Removidos e postos no `server/dashboard/.gitignore`.
+
 ### [2026-12-17] — Erro 500 ao abrir chamado com atribuição ao controller
 
 - **Problema:** ao abrir o chamado pelo painel (entrada abaixo) aparecia erro, embora o chamado fosse criado no GLPI
@@ -18,6 +28,71 @@ nova entrada que cite a antiga.
 - **Correção:** `_pedir` devolve `None` em 204 ou em 200/201 sem JSON; `_atribuir_ao_controller` também registra no
   log qualquer outro erro, sem derrubar a abertura (o chamado já existe). Teste `test_atribuir_aceita_201_sem_corpo`.
 - **Arquivos:** `server/api/services/glpi.py`, `server/api/services/glpi_automatico.py`, `server/api/tests/test_glpi.py`.
+
+### [2026-12-17] — Limpeza: funções sem uso e scripts antigos de `tools/`
+
+**Problema:** sobraram funções que nada chama mais (substituídas por versões novas) e scripts avulsos de antes do
+agente atual, o que confundia quem procura onde algo é feito.
+
+**Correção:** apagados, depois de conferir que nenhum código (nem o dashboard, nem testes de produção) os usa:
+- Agente: `coletar_presenca_defense` (`vms/defense.py`), `descrever` (`application/agenda.py`) e `nomes_das_onus`
+  (`olt/unm_nomes.py`; os testes passam a usar `consultar_nomes`, que é o que a coleta chama).
+- API: `encontrar_backup_individual` (`services/backup_guardado.py`), `proxima_ocorrencia` (`services/agenda.py`),
+  `save_zip` e `delete_old_backups` (`services/storage_service.py`; a gravação real é `save_zip_stream`, e os testes
+  de armazenamento passam a gravar por ela).
+- Painel: `linkBackupGuardado` (substituída por `linkBackupIndividual`), `fetchWidgetCatalog`, `fmtSchedule`,
+  `isStatusOk`, `safeFileName` e `backupZipFilename`.
+- `tools/`: `agente_digifort.py`, `agente_webhook_digifort.py`, `simulador_digifort.py`, `test_webhook.py`,
+  `snmp_sniffer.py` e `teste_print_hikvision.py` (o agente já cobre Digifort e Hikvision); `tools/README.md` atualizado.
+
+**Mantidos de propósito:** o webhook do Digifort no servidor e o tipo CAMERA (o CFTV 04 da Navarro ainda depende do
+webhook, sem `pasta_gravacoes`, e há 286 câmeras avulsas cadastradas), `webhook_defense.py`,
+`tools/verificar_regras.py`, os testes ponta a ponta e `archive/`.
+
+**Testes:** API igual a antes (só as 8 falhas conhecidas de caminho longo no Windows em `test_backup_guardado.py`);
+`test_unm_telnet` com as mesmas 2 falhas que já tinha sem esta mudança; build do painel ok.
+
+---
+
+### [2026-12-17] — Notificações só dos equipamentos cadastrados e relatório de 24 h no e-mail diário
+
+- **Pedido**: a aba Notificações deve mostrar só as notificações dos equipamentos cadastrados (o super admin continua vendo todas), e o e-mail diário com o resumo das notificações deve levar o relatório de 24 h.
+- **Aba Notificações**: nova rota `GET /notificacoes/tipos-disponiveis` diz quais tipos a conta pode usar, pelas máquinas e equipamentos ativos dela (ex.: sem PABX, somem "PABX" e "Ramal do PABX"; OLT VSOL ou Huawei não mostra a licença da UNM2000; só Mikrotik não mostra o disco do servidor). As preferências gerais, os cards Câmeras offline, OLTs e Alarmes e a lista "O que eu recebo por e-mail" seguem essa lista. Super admin: todos. A tela de usuários da conta (Minha Conta) não mudou. Tipos já escolhidos antes continuam salvos, só não aparecem.
+- **E-mail diário (7h)**: leva em anexo o PDF das últimas 24 h (o mesmo do botão Relatório da aba Clientes/Setores), com as máquinas que cada pessoa vê, e passa a sair **todo dia**, mesmo sem avisos ("nenhum aviso" no assunto). Quem recebe os mesmos avisos e as mesmas máquinas vai no mesmo e-mail. Conta vencida ou suspensa não recebe o relatório (os avisos continuam). Se o PDF falhar, o e-mail sai sem ele (no log). A nova tentativa depois de falha do SMTP sai com o anexo (colunas `anexo`/`anexo_nome` em `notificacoes_email_reenvio`). Na primeira rodada depois da publicação, o sistema só marca o horário (Setting `notificacoes_relatorio_diario`), para não disparar e-mails no meio do dia; o primeiro relatório sai às 7h seguintes.
+- **Arquivos**: `services/notificacoes.py` (`TODOS_OS_TIPOS`, `tipos_disponiveis`, `enviar_resumo_diario`, `_relatorio_24h`), `services/relatorio_periodo.py` (`agrupar_por_cliente`, agora usado pela rota do relatório e pelo e-mail), `routers/notificacoes.py`, `routers/customers.py`, `models.py` e `main.py` (colunas do reenvio); testes `test_tipos_notificacao.py` (novo), `test_resumo_diario_notificacoes.py`, `test_relatorio_periodo.py`; painel: `NotificacoesPage.tsx`, `MinhasNotificacoesCard.tsx`, `Contas/NotificacoesUsuarioCampo.tsx`, `api/client.ts`.
+
+---
+
+### [2026-12-17] — Relatório de período na aba Clientes/Setores (no lugar do relatório mensal)
+
+- **Pedido**: o relatório feito com o histórico deixa de ser por Cliente e passa para a aba Clientes/Setores, com escolha de quais Clientes ou máquinas entram e do período (24 h, semanal, mensal, 90 dias, 1 ano ou datas), como no Histórico da máquina.
+- **Como ficou**: o botão "Relatório mensal" saiu da tela do Cliente (o "Relatório PDF" do estado atual continua lá). Na aba Clientes/Setores, o botão "Relatório" abre a lista de Clientes com caixinha (marcar o Cliente marca todas as máquinas dele; dá para abrir e desmarcar uma a uma), com busca, "Marcar todos" e o seletor de período. Sai um PDF só: a 1ª página traz os totais e a disponibilidade das máquinas, separada por Cliente/Setor; depois, uma página por máquina (equipamentos com problema, saúde do servidor e ocorrências), com o mesmo conteúdo do mensal. Em 24 h, a saúde do servidor usa as leituras de 5 min; até 31 dias, as de hora em hora; acima disso, as diárias.
+- **Mudança de API**: saíram `GET /clients/{id}/relatorio-mensal/meses` e `GET /clients/{id}/relatorio-mensal` (entrada "Relatório mensal por Cliente/Setor" abaixo). Entrou `GET /clients/relatorio-periodo?clientes=..&maquinas=..&periodo=..` (ou `de`/`ate`). O painel manda o Cliente inteiro quando todas as máquinas dele estão marcadas, para a URL ficar curta. As ferramentas do MCP acompanham sozinhas (`listar_meses_relatorio_mensal` e `baixar_relatorio_mensal` dão lugar a `baixar_relatorio_periodo`).
+- **Arquivos**: `services/relatorio_mensal.py` -> `services/relatorio_periodo.py`, `services/relatorio_pdf.py` (`gerar_pdf_mensal` -> `gerar_pdf_periodo`), `routers/customers.py`, `tests/test_relatorio_mensal.py` -> `tests/test_relatorio_periodo.py` (inclui a rota: Clientes + máquinas avulsas, conta e máquinas do usuário, período inválido); painel: `pages/Customers/components/RelatorioPeriodoModal.tsx` (novo), `CustomersPage.tsx`, `CustomerDetail/index.tsx`, `CustomerHeader.tsx`, `api/client.ts`; `RelatorioMensalModal.tsx` removido.
+
+---
+
+### [2026-12-17] — UNM2000 sem exportar backup ("backup task error"): PYTHONHOME dos serviços (correção no servidor, sem código)
+
+- **Problema**: o backup da OLT UNM2000 falhava com "backup task error". O UNM parou de gerar o `*_allback.zip`, e o agente não tinha o que copiar. A mesma falha já tinha acontecido em 18/11/2026 no UNM2000 da Trilan OLT (192.168.75.27). Lá o log do UNM mostrava `Init directory for database ... error` e `Get table list from <db> error`.
+- **Causa**: o exportador do UNM (serviços `UNMCMService` e `UNMCMAgent`) usa um Python 2.7 embutido (`<UNM>\platform\thirdparty\win32_vc9_x86\...\python27.dll`). Esse Python só acha a biblioteca padrão pela variável `PYTHONHOME`. A variável sumiu do sistema, provavelmente quando instalaram um Python 3 na máquina. Sem ela, o Python do UNM quebra com "No module named site" e a exportação falha.
+- **Correção**: criar `PYTHONHOME=<UNM>\platform\thirdparty\win32_vc9_x86\Python27` só nos dois serviços do UNM, no valor `Environment` (REG_MULTI_SZ) de `HKLM\SYSTEM\CurrentControlSet\Services\UNMCMService` e `...\UNMCMAgent`. Não criar no sistema inteiro, para não quebrar o Python 3. Depois, reiniciar os dois serviços (a gerência do UNM fica fora por alguns instantes; combinar o horário com o cliente). Com isso a exportação voltou e o backup deu OK, também em 17/12/2026.
+- **Como diagnosticar**: ver a data do último `*_allback.zip` no `emsback`; procurar "No module named site" nos `.log` do UNM; ler o `Environment` dos dois serviços; ver se há Python 3 instalado (`where.exe python` e a lista de programas instalados, com a data). Se o `PYTHONHOME` estiver certo, a causa é outra: verificar o espaço em disco e os serviços do UNM e do banco.
+- **Arquivos**: nenhum (correção feita no servidor do cliente).
+
+---
+
+### [2026-12-17] — Provisionamento de ONU: serial com hexadecimal em minúsculas na AN5516
+
+- **Problema:** com o `pon` já no ar, a AN5516 da Surfland aceitou a sintaxe e recusou o serial: `[Error -598]: Invalid Physical ID.` para `FHTT969EBFE8`.
+- **Causa:** o servidor manda o serial normalizado em maiúsculas; a OLT só aceita o hexadecimal em minúsculas (`FHTT969ebfe8`), como ela mesma lista em `show discovery`/`show authorization`.
+- **Correção:** `serial_cli_classico` em `services/provisionamento_onu.py` (só no `set whitelist` da família clássica; MAC de EPON e a família `config` da AN6000 seguem sem mudança, a conferência continua em maiúsculas) e testes em `tests/test_provisionamento_onu.py`.
+
+### [2026-12-17] — Provisionamento de ONU: `pon` no lugar de `link` na AN5516
+
+- **Problema:** no primeiro teste numa OLT real (Surfland, AN5516, 17/12/2026) o `set whitelist` da família clássica parou com `% Unknown command.`.
+- **Causa:** conferido com `?` na própria OLT, o parâmetro depois de `slot` é `pon`, não `link` (sintaxe da skill, que nunca tinha rodado). Sintaxe certa: `set whitelist phy_addr address <SN> password null action add slot <s> pon <p> onu <n> type <modelo>`, no diretório `onu`.
+- **Correção:** `services/provisionamento_onu.py` (`_comandos_classico`) e `tests/test_provisionamento_onu.py`. Sem agente novo (os comandos vêm do servidor). Os comandos de WAN e bridge da AN5516 continuam sem conferência numa OLT real.
 
 ### [2026-12-17] — Chamado manual no padrão do automático, com as câmeras offline e as imagens
 
@@ -42,6 +117,8 @@ vê a prévia e só revisa e envia.
 **Arquivos:** `server/api/routers/glpi.py`, `server/api/services/glpi.py`, `server/api/services/glpi_automatico.py`,
 `server/api/tests/test_glpi_automatico.py`, `server/dashboard/src/api/glpi.ts`,
 `server/dashboard/src/components/glpi/AbrirChamadoModal.tsx`, `PROJECT_SPEC.md`. Sem mudança no agente.
+
+---
 
 ### [2026-12-17] — Verificação diária das imagens das câmeras (agente 1.2.3)
 

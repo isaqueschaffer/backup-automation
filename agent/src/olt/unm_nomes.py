@@ -178,8 +178,3 @@ def consultar_nomes(cfg: dict, buscar=None, provisionar=None) -> Tuple[Dict[str,
                     nomes[serial] = nome
             break
     return nomes, erros
-
-
-def nomes_das_onus(cfg: dict, buscar=None) -> Dict[str, str]:
-    """So os nomes de `consultar_nomes` (falhas ficam no log)."""
-    return consultar_nomes(cfg, buscar)[0]

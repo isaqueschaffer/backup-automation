@@ -304,6 +304,9 @@ _MIGRACOES_COLUNAS = [
     ("nvr_cameras", "day_image_base64", "ALTER TABLE nvr_cameras ADD COLUMN day_image_base64 TEXT;"),
     ("nvr_cameras", "day_image_date", "ALTER TABLE nvr_cameras ADD COLUMN day_image_date TIMESTAMP WITHOUT TIME ZONE;"),
     ("nvr_cameras", "analise_imagem", "ALTER TABLE nvr_cameras ADD COLUMN analise_imagem JSON;"),
+    # Relatório de 24 h anexado ao e-mail diário das notificações: guardado para as novas tentativas (17/12/2026)
+    ("notificacoes_email_reenvio", "anexo", "ALTER TABLE notificacoes_email_reenvio ADD COLUMN anexo BYTEA;"),
+    ("notificacoes_email_reenvio", "anexo_nome", "ALTER TABLE notificacoes_email_reenvio ADD COLUMN anexo_nome VARCHAR(255);"),
 ]
 
 _colunas_cache: dict = {}

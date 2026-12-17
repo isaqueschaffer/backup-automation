@@ -1,11 +1,11 @@
-import { ArrowLeft, ArrowRightLeft, CalendarRange, Clock, CloudLightning, Download, Edit2, FileText, LayoutDashboard, RotateCcw, Trash2 } from "lucide-react";
+import { ArrowLeft, ArrowRightLeft, Clock, CloudLightning, Download, Edit2, FileText, LayoutDashboard, RotateCcw, Trash2 } from "lucide-react";
 import { Customer } from "../../../../api/types";
 import { fmtDate } from "../../../../utils/date";
 import { agendaDosCampos, fmtAgenda } from "../../../../utils/agenda";
 import HealthBadge, { QueueBadge } from "../../components/HealthBadge";
 import { useRotulos, useSomenteLeitura, useSuperAdmin } from "../../../../contexts/AuthContext";
 
-export type CustomerAction = "backup" | "stop" | "zip" | "pdf" | "mensal" | "edit" | "delete";
+export type CustomerAction = "backup" | "stop" | "zip" | "pdf" | "edit" | "delete";
 
 // Cabeçalho do cliente: nome, resumo e ações principais
 export default function CustomerHeader({ customer, busy, onBack, onAction, onDashboard, onMoverConta }: {
@@ -66,10 +66,6 @@ export default function CustomerHeader({ customer, busy, onBack, onAction, onDas
           <button className="btn btn-secondary" disabled={busy === "pdf"} onClick={() => onAction("pdf")}
             title={`Relatório geral do ${singularMin} em PDF: resumo e cada gravador, OLT e PABX, com a última leitura guardada`}>
             {busy === "pdf" ? <span className="spinner spinner-sm" /> : <FileText size={15} />} Relatório PDF
-          </button>
-          <button className="btn btn-secondary" onClick={() => onAction("mensal")}
-            title={`Relatório de um mês do ${singularMin} em PDF, com o histórico: disponibilidade, ocorrências e equipamentos`}>
-            <CalendarRange size={15} /> Relatório mensal
           </button>
           {onDashboard && (
             <button className="btn btn-secondary" onClick={onDashboard}>

@@ -15,6 +15,7 @@ import {
   fetchNotificacoes,
   fetchNotificacoesPersonalizadas,
   fetchOltsNotificacao,
+  fetchTiposDisponiveis,
 } from "../../api/client";
 import {
   ConfiguracaoNotificacao, EquipamentoAlarmesNotificacao, EquipamentoCamerasNotificacao, EquipamentoOltNotificacao, Notificacao, NotificacaoPersonalizada,
@@ -90,6 +91,8 @@ export default function NotificacoesPage() {
   const [cameras, setCameras] = useState<EquipamentoCamerasNotificacao[]>([]);
   const [alarmes, setAlarmes] = useState<EquipamentoAlarmesNotificacao[]>([]);
   const [olts, setOlts] = useState<EquipamentoOltNotificacao[]>([]);
+  // Tipos dos equipamentos cadastrados na conta (o super admin recebe todos); null = ainda não chegou (mostra tudo)
+  const [disponiveis, setDisponiveis] = useState<TipoNotificacao[] | null>(null);
   // chaves "camera:<máquina>" e "alarme:<máquina>": cada card abre e fecha as suas máquinas
   const [maquinasAbertas, setMaquinasAbertas] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
@@ -103,9 +106,11 @@ export default function NotificacoesPage() {
     if (!silencioso) setLoading(true);
     Promise.all([
       fetchNotificacoes(true), fetchConfigNotificacoes(), fetchNotificacoesPersonalizadas(),
-      fetchAlarmesNotificacao(), fetchOltsNotificacao(),
+      fetchAlarmesNotificacao(), fetchOltsNotificacao(), fetchTiposDisponiveis(),
     ])
-      .then(([n, c, p, alm, olt]) => { setAbertas(n); setConfig(c); setPersonalizadas(p); setAlarmes(alm); setOlts(olt); })
+      .then(([n, c, p, alm, olt, td]) => {
+        setAbertas(n); setConfig(c); setPersonalizadas(p); setAlarmes(alm); setOlts(olt); setDisponiveis(td.tipos);
+      })
       .catch(() => { if (!silencioso) toast("Erro ao carregar notificações.", "error"); })
       .finally(() => setLoading(false));
     fetchCamerasNotificacao()
@@ -117,6 +122,8 @@ export default function NotificacoesPage() {
   useEffect(() => { carregar(); }, [carregar]);
   // Não atualiza enquanto salva uma alteração ou com o formulário aberto (não desfaz o que a pessoa está fazendo)
   useAutoAtualizar(() => { carregar(true); }, 30000, salvando === null && formAberto === null);
+
+  const mostra = useCallback((tipo: TipoNotificacao) => disponiveis === null || disponiveis.includes(tipo), [disponiveis]);
 
   const cameraPorMaquina = useMemo(() => agruparPorMaquina(cameras), [cameras]);
   const alarmePorMaquina = useMemo(() => agruparPorMaquina(alarmes), [alarmes]);
@@ -299,12 +306,15 @@ export default function NotificacoesPage() {
           )}
         </div>
 
-        {podeEscolherEmails && <MinhasNotificacoesCard />}
+        {podeEscolherEmails && <MinhasNotificacoesCard disponiveis={disponiveis} />}
 
         <div className="card">
           <div className="section-title"><Bell size={15} />Preferências de notificação</div>
+          {!config.some((c) => TIPOS_AUTOMATICOS.includes(c.tipo) && mostra(c.tipo)) && (
+            <p className="text-sm text-muted">Nenhuma máquina cadastrada ainda: as notificações aparecem aqui conforme os equipamentos da conta.</p>
+          )}
           <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            {config.filter((c) => TIPOS_AUTOMATICOS.includes(c.tipo)).map(({ tipo, ativo }) => {
+            {config.filter((c) => TIPOS_AUTOMATICOS.includes(c.tipo) && mostra(c.tipo)).map(({ tipo, ativo }) => {
               const Icone = ICONE_NOTIFICACAO[tipo];
               const cor = COR_NOTIFICACAO[tipo];
               return (
@@ -338,326 +348,332 @@ export default function NotificacoesPage() {
           </div>
         </div>
 
-        <div className="card">
-          <div className="section-title"><VideoOff size={15} color={COR_NOTIFICACAO.CAMERA_OFFLINE} />Câmeras offline</div>
-          <p className="text-sm text-muted" style={{ marginBottom: 10 }}>
-            Escolha quais câmeras devem avisar quando ficarem offline por mais de 15 minutos. Câmeras novas começam desativadas.
-          </p>
-          {carregandoCameras && cameraPorMaquina.length === 0 ? (
-            <div className="text-sm text-muted" style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <span className="spinner spinner-sm" /> Carregando as câmeras...
-            </div>
-          ) : cameraPorMaquina.length === 0 ? (
-            <p className="text-sm text-muted">Nenhum equipamento com câmeras cadastradas.</p>
-          ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              {cameraPorMaquina.map((maquina) => {
-                const chave = `camera:${maquina.machine_id}`;
-                const aberta = maquinasAbertas.has(chave);
-                const totalCameras = maquina.equipamentos.reduce((soma, eq) => soma + eq.cameras.length, 0);
-                const totalOffline = maquina.equipamentos.reduce(
-                  (soma, eq) => soma + eq.cameras.filter((c) => c.status_comunicacao === "OFFLINE").length, 0);
-                return (
-                <div key={maquina.machine_id}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", borderBottom: aberta ? "none" : "1px solid var(--border)" }}>
-                  <button
-                    type="button"
-                    onClick={() => alternarMaquinaAberta(chave)}
-                    aria-expanded={aberta}
-                    style={{
-                      display: "flex", alignItems: "center", gap: 8, flex: "1 1 220px", minWidth: 0, flexWrap: "wrap", textAlign: "left",
-                      background: "none", border: "none", padding: "8px 4px", cursor: "pointer",
-                    }}
-                  >
-                    {aberta ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                    <span style={{ fontWeight: 600, fontSize: 13, color: "var(--text-primary)" }}>{maquina.machine_nome}</span>
-                    <span style={SELO_NEUTRO}>{totalCameras} câmera(s)</span>
-                    {totalOffline > 0 && <span style={SELO_ERRO}>{totalOffline} offline</span>}
-                  </button>
-                  {botaoTodos(`todas:camera:${maquina.machine_id}`, maquina.equipamentos.flatMap((eq) => eq.cameras.map((c) => ({
-                    ativo: c.notificar_offline, aplicar: (alvo: boolean) => atualizarCameraNotificacao(c.id, alvo),
-                  }))))}
-                  </div>
-                  {aberta && (
-                  <div style={{ display: "flex", flexDirection: "column", gap: 14, paddingLeft: 20, marginTop: 10, marginBottom: 10, borderLeft: "2px solid var(--border)" }}>
-                    {maquina.equipamentos.map((eq) => (
-                      <div key={eq.nvr_id}>
-                        <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4, color: eqCor(eq.nvr_tipo) }}>
-                          {eqIcone(eq.nvr_tipo, 14)}
-                          <span style={{ fontWeight: 600, fontSize: 12.5, color: "var(--text-primary)" }}>{eq.nvr_nome}</span>
-                          <span style={{ fontSize: 11, color: "var(--text-muted)" }}>({eqRotulo(eq.nvr_tipo)})</span>
-                        </div>
-                        <div style={{ display: "flex", flexDirection: "column" }}>
-                          {eq.cameras.map((cam) => (
-                            <div
-                              key={cam.id}
-                              style={{ display: "flex", gap: 12, alignItems: "center", padding: "8px 4px", borderBottom: "1px solid var(--border)" }}
-                            >
-                              <span style={{
-                                width: 8, height: 8, borderRadius: "50%", flexShrink: 0,
-                                background: cam.status_comunicacao === "OFFLINE" ? "var(--err)" : "var(--ok)",
-                              }} />
-                              <div style={{ flex: 1 }}>
-                                <div style={{ fontWeight: 500, fontSize: 13 }}>{cam.nome}</div>
-                                {cam.status_comunicacao === "OFFLINE" && (
-                                  <div style={{ fontSize: 12, color: "var(--err)" }}>Offline agora</div>
+        {mostra("CAMERA_OFFLINE") && (
+          <div className="card">
+            <div className="section-title"><VideoOff size={15} color={COR_NOTIFICACAO.CAMERA_OFFLINE} />Câmeras offline</div>
+            <p className="text-sm text-muted" style={{ marginBottom: 10 }}>
+              Escolha quais câmeras devem avisar quando ficarem offline por mais de 15 minutos. Câmeras novas começam desativadas.
+            </p>
+            {carregandoCameras && cameraPorMaquina.length === 0 ? (
+              <div className="text-sm text-muted" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span className="spinner spinner-sm" /> Carregando as câmeras...
+              </div>
+            ) : cameraPorMaquina.length === 0 ? (
+              <p className="text-sm text-muted">Nenhum equipamento com câmeras cadastradas.</p>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                {cameraPorMaquina.map((maquina) => {
+                  const chave = `camera:${maquina.machine_id}`;
+                  const aberta = maquinasAbertas.has(chave);
+                  const totalCameras = maquina.equipamentos.reduce((soma, eq) => soma + eq.cameras.length, 0);
+                  const totalOffline = maquina.equipamentos.reduce(
+                    (soma, eq) => soma + eq.cameras.filter((c) => c.status_comunicacao === "OFFLINE").length, 0);
+                  return (
+                  <div key={maquina.machine_id}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", borderBottom: aberta ? "none" : "1px solid var(--border)" }}>
+                    <button
+                      type="button"
+                      onClick={() => alternarMaquinaAberta(chave)}
+                      aria-expanded={aberta}
+                      style={{
+                        display: "flex", alignItems: "center", gap: 8, flex: "1 1 220px", minWidth: 0, flexWrap: "wrap", textAlign: "left",
+                        background: "none", border: "none", padding: "8px 4px", cursor: "pointer",
+                      }}
+                    >
+                      {aberta ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                      <span style={{ fontWeight: 600, fontSize: 13, color: "var(--text-primary)" }}>{maquina.machine_nome}</span>
+                      <span style={SELO_NEUTRO}>{totalCameras} câmera(s)</span>
+                      {totalOffline > 0 && <span style={SELO_ERRO}>{totalOffline} offline</span>}
+                    </button>
+                    {botaoTodos(`todas:camera:${maquina.machine_id}`, maquina.equipamentos.flatMap((eq) => eq.cameras.map((c) => ({
+                      ativo: c.notificar_offline, aplicar: (alvo: boolean) => atualizarCameraNotificacao(c.id, alvo),
+                    }))))}
+                    </div>
+                    {aberta && (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 14, paddingLeft: 20, marginTop: 10, marginBottom: 10, borderLeft: "2px solid var(--border)" }}>
+                      {maquina.equipamentos.map((eq) => (
+                        <div key={eq.nvr_id}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4, color: eqCor(eq.nvr_tipo) }}>
+                            {eqIcone(eq.nvr_tipo, 14)}
+                            <span style={{ fontWeight: 600, fontSize: 12.5, color: "var(--text-primary)" }}>{eq.nvr_nome}</span>
+                            <span style={{ fontSize: 11, color: "var(--text-muted)" }}>({eqRotulo(eq.nvr_tipo)})</span>
+                          </div>
+                          <div style={{ display: "flex", flexDirection: "column" }}>
+                            {eq.cameras.map((cam) => (
+                              <div
+                                key={cam.id}
+                                style={{ display: "flex", gap: 12, alignItems: "center", padding: "8px 4px", borderBottom: "1px solid var(--border)" }}
+                              >
+                                <span style={{
+                                  width: 8, height: 8, borderRadius: "50%", flexShrink: 0,
+                                  background: cam.status_comunicacao === "OFFLINE" ? "var(--err)" : "var(--ok)",
+                                }} />
+                                <div style={{ flex: 1 }}>
+                                  <div style={{ fontWeight: 500, fontSize: 13 }}>{cam.nome}</div>
+                                  {cam.status_comunicacao === "OFFLINE" && (
+                                    <div style={{ fontSize: 12, color: "var(--err)" }}>Offline agora</div>
+                                  )}
+                                </div>
+                                {!somenteLeitura && (
+                                  <button
+                                    type="button"
+                                    className={`btn btn-sm ${cam.notificar_offline ? "btn-secondary" : "btn-primary"}`}
+                                    disabled={salvando === cam.id}
+                                    onClick={() => alternarCamera(cam.id, cam.notificar_offline)}
+                                    style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 6 }}
+                                  >
+                                    {cam.notificar_offline ? <Power size={13} /> : <PowerOff size={13} />}
+                                    {cam.notificar_offline ? "Ativada" : "Desativada"}
+                                  </button>
                                 )}
                               </div>
-                              {!somenteLeitura && (
-                                <button
-                                  type="button"
-                                  className={`btn btn-sm ${cam.notificar_offline ? "btn-secondary" : "btn-primary"}`}
-                                  disabled={salvando === cam.id}
-                                  onClick={() => alternarCamera(cam.id, cam.notificar_offline)}
-                                  style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 6 }}
-                                >
-                                  {cam.notificar_offline ? <Power size={13} /> : <PowerOff size={13} />}
-                                  {cam.notificar_offline ? "Ativada" : "Desativada"}
-                                </button>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                  )}
-                </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        <div className="card">
-          <div className="section-title"><Unplug size={15} color={COR_NOTIFICACAO.ONU_OFFLINE} />OLTs</div>
-          <p className="text-sm text-muted" style={{ marginBottom: 10 }}>
-            Escolha, em cada OLT, se quer aviso de ONU offline (sem energia, fibra desconectada ou offline) e/ou de sinal óptico
-            crítico (-27 dBm ou pior). Uma ONU entra no aviso depois de 10 minutos no problema; vem um alerta por OLT, com a lista
-            das ONUs, e o alerta entra no e-mail diário quando abre e quando entram ONUs novas. O agente lê as ONUs de 30 s em 30 s (5 min nos agentes até 1.1.81). OLTs
-            novas começam com os dois avisos desativados.
-          </p>
-          {oltPorMaquina.length === 0 ? (
-            <p className="text-sm text-muted">Nenhuma OLT cadastrada.</p>
-          ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              {oltPorMaquina.map((maquina) => {
-                const chave = `olt:${maquina.machine_id}`;
-                const aberta = maquinasAbertas.has(chave);
-                const totalOffline = maquina.equipamentos.reduce((s, eq) => s + eq.onus_offline + eq.onus_sem_energia + eq.onus_fibra, 0);
-                const totalSinal = maquina.equipamentos.reduce((s, eq) => s + eq.onus_sinal_critico, 0);
-                return (
-                <div key={maquina.machine_id}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", borderBottom: aberta ? "none" : "1px solid var(--border)" }}>
-                  <button
-                    type="button"
-                    onClick={() => alternarMaquinaAberta(chave)}
-                    aria-expanded={aberta}
-                    style={{
-                      display: "flex", alignItems: "center", gap: 8, flex: "1 1 220px", minWidth: 0, flexWrap: "wrap", textAlign: "left",
-                      background: "none", border: "none", padding: "8px 4px", cursor: "pointer",
-                    }}
-                  >
-                    {aberta ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                    <span style={{ fontWeight: 600, fontSize: 13, color: "var(--text-primary)" }}>{maquina.machine_nome}</span>
-                    <span style={SELO_NEUTRO}>{maquina.equipamentos.length} OLT(s)</span>
-                    {totalOffline > 0 && <span style={SELO_ERRO}>{totalOffline} ONU(s) offline</span>}
-                    {totalSinal > 0 && <span style={SELO_ERRO}>{totalSinal} com sinal crítico</span>}
-                  </button>
-                  {botaoTodos(`todas:olt:${maquina.machine_id}`, maquina.equipamentos.map((eq) => ({
-                    ativo: eq.onu_offline && eq.sinal_critico,
-                    aplicar: (alvo: boolean) => atualizarOltNotificacao(eq.nvr_id, { onu_offline: alvo, sinal_critico: alvo }),
-                  })))}
-                  </div>
-                  {aberta && (
-                  <div style={{ display: "flex", flexDirection: "column", gap: 14, paddingLeft: 20, marginTop: 10, marginBottom: 10, borderLeft: "2px solid var(--border)" }}>
-                    {maquina.equipamentos.map((eq) => {
-                      const offline = eq.onus_offline + eq.onus_sem_energia + eq.onus_fibra;
-                      const opcoes: { campo: "onu_offline" | "sinal_critico"; rotulo: string; detalhe: string; problema: boolean }[] = [
-                        {
-                          campo: "onu_offline", rotulo: "ONU offline",
-                          detalhe: offline > 0
-                            ? `Agora: ${eq.onus_sem_energia} sem energia, ${eq.onus_fibra} fibra desconectada, ${eq.onus_offline} offline`
-                            : "Sem energia, fibra desconectada ou offline",
-                          problema: offline > 0,
-                        },
-                        {
-                          campo: "sinal_critico", rotulo: "Sinal óptico crítico",
-                          detalhe: eq.onus_sinal_critico > 0 ? `Agora: ${eq.onus_sinal_critico} ONU(s) com -27 dBm ou pior` : "-27 dBm ou pior, em ONU online",
-                          problema: eq.onus_sinal_critico > 0,
-                        },
-                      ];
-                      return (
-                      <div key={eq.nvr_id}>
-                        <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4, color: eqCor("OLT"), flexWrap: "wrap" }}>
-                          {eqIcone("OLT", 14)}
-                          <span style={{ fontWeight: 600, fontSize: 12.5, color: "var(--text-primary)" }}>{eq.nvr_nome}</span>
-                          <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
-                            ({eq.fabricante || "OLT"}{eq.atualizado_em ? ` · ${eq.total_onus} ONU(s) · coletado em ${fmtDate(eq.atualizado_em, { short: true })}` : ""})
-                          </span>
-                        </div>
-                        {eq.erro && (
-                          <div style={{ fontSize: 12, color: "var(--err)", padding: "4px 4px 8px" }}>Sem resposta da OLT: {eq.erro}</div>
-                        )}
-                        {!eq.atualizado_em && (
-                          <div style={{ fontSize: 12, color: "var(--text-muted)", padding: "4px 4px 8px" }}>
-                            Ainda sem leitura das ONUs. O agente envia o status de 30 s em 30 s (OLT com monitoramento configurado).
+                            ))}
                           </div>
-                        )}
-                        <div style={{ display: "flex", flexDirection: "column" }}>
-                          {opcoes.map((op) => {
-                            const ativo = eq[op.campo];
-                            const chaveOpcao = `${eq.nvr_id}:${op.campo}`;
-                            return (
-                            <div key={op.campo}
-                              style={{ display: "flex", gap: 12, alignItems: "center", padding: "8px 4px", borderBottom: "1px solid var(--border)" }}>
-                              <span style={{ width: 8, height: 8, borderRadius: "50%", flexShrink: 0, background: op.problema ? "var(--err)" : "var(--ok)" }} />
-                              <div style={{ flex: 1 }}>
-                                <div style={{ fontWeight: 500, fontSize: 13 }}>{op.rotulo}</div>
-                                <div style={{ fontSize: 12, color: op.problema ? "var(--err)" : "var(--text-muted)" }}>{op.detalhe}</div>
-                              </div>
-                              {!somenteLeitura && (
-                                <button
-                                  type="button"
-                                  className={`btn btn-sm ${ativo ? "btn-secondary" : "btn-primary"}`}
-                                  disabled={salvando === chaveOpcao}
-                                  onClick={() => alternarOlt(eq.nvr_id, op.campo, ativo)}
-                                  style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 6 }}
-                                >
-                                  {ativo ? <Power size={13} /> : <PowerOff size={13} />}
-                                  {ativo ? "Ativada" : "Desativada"}
-                                </button>
-                              )}
-                            </div>
-                            );
-                          })}
                         </div>
-                      </div>
-                      );
-                    })}
+                      ))}
+                    </div>
+                    )}
                   </div>
-                  )}
-                </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
 
-        <div className="card">
-          <div className="section-title"><Siren size={15} color={COR_NOTIFICACAO.ALARME} />Alarmes</div>
-          <p className="text-sm text-muted" style={{ marginBottom: 10 }}>
-            Escolha quais centrais de alarme (cadastradas nos equipamentos Defense) devem avisar quando disparar, desconectar,
-            tiver partição desarmada ou o painel de alarmes não responder. O agente consulta a cada 5 minutos. Centrais novas
-            começam desativadas.
-          </p>
-          {alarmePorMaquina.length === 0 ? (
-            <p className="text-sm text-muted">Nenhum equipamento Defense cadastrado.</p>
-          ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              {alarmePorMaquina.map((maquina) => {
-                const chave = `alarme:${maquina.machine_id}`;
-                const aberta = maquinasAbertas.has(chave);
-                const centrais = maquina.equipamentos.flatMap((eq) => eq.centrais);
-                const totalDisparadas = centrais.filter((c) => c.disparada).length;
-                const totalComProblema = centrais.filter((c) => !c.conectada).length
-                  + maquina.equipamentos.filter((eq) => eq.erro).length;
-                return (
-                <div key={maquina.machine_id}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", borderBottom: aberta ? "none" : "1px solid var(--border)" }}>
-                  <button
-                    type="button"
-                    onClick={() => alternarMaquinaAberta(chave)}
-                    aria-expanded={aberta}
-                    style={{
-                      display: "flex", alignItems: "center", gap: 8, flex: "1 1 220px", minWidth: 0, flexWrap: "wrap", textAlign: "left",
-                      background: "none", border: "none", padding: "8px 4px", cursor: "pointer",
-                    }}
-                  >
-                    {aberta ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                    <span style={{ fontWeight: 600, fontSize: 13, color: "var(--text-primary)" }}>{maquina.machine_nome}</span>
-                    <span style={SELO_NEUTRO}>{centrais.length} central(is)</span>
-                    {totalDisparadas > 0 && <span style={SELO_ERRO}>{totalDisparadas} em disparo</span>}
-                    {totalComProblema > 0 && <span style={SELO_ERRO}>{totalComProblema} sem comunicação</span>}
-                  </button>
-                  {botaoTodos(`todas:alarme:${maquina.machine_id}`, maquina.equipamentos.flatMap((eq) => eq.centrais.map((c) => ({
-                    ativo: c.notificar, aplicar: (alvo: boolean) => atualizarCentralNotificacao(eq.nvr_id, c.central_id, alvo),
-                  }))))}
+        {(mostra("ONU_OFFLINE") || mostra("SINAL_OPTICO")) && (
+          <div className="card">
+            <div className="section-title"><Unplug size={15} color={COR_NOTIFICACAO.ONU_OFFLINE} />OLTs</div>
+            <p className="text-sm text-muted" style={{ marginBottom: 10 }}>
+              Escolha, em cada OLT, se quer aviso de ONU offline (sem energia, fibra desconectada ou offline) e/ou de sinal óptico
+              crítico (-27 dBm ou pior). Uma ONU entra no aviso depois de 10 minutos no problema; vem um alerta por OLT, com a lista
+              das ONUs, e o alerta entra no e-mail diário quando abre e quando entram ONUs novas. O agente lê as ONUs de 30 s em 30 s (5 min nos agentes até 1.1.81). OLTs
+              novas começam com os dois avisos desativados.
+            </p>
+            {oltPorMaquina.length === 0 ? (
+              <p className="text-sm text-muted">Nenhuma OLT cadastrada.</p>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                {oltPorMaquina.map((maquina) => {
+                  const chave = `olt:${maquina.machine_id}`;
+                  const aberta = maquinasAbertas.has(chave);
+                  const totalOffline = maquina.equipamentos.reduce((s, eq) => s + eq.onus_offline + eq.onus_sem_energia + eq.onus_fibra, 0);
+                  const totalSinal = maquina.equipamentos.reduce((s, eq) => s + eq.onus_sinal_critico, 0);
+                  return (
+                  <div key={maquina.machine_id}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", borderBottom: aberta ? "none" : "1px solid var(--border)" }}>
+                    <button
+                      type="button"
+                      onClick={() => alternarMaquinaAberta(chave)}
+                      aria-expanded={aberta}
+                      style={{
+                        display: "flex", alignItems: "center", gap: 8, flex: "1 1 220px", minWidth: 0, flexWrap: "wrap", textAlign: "left",
+                        background: "none", border: "none", padding: "8px 4px", cursor: "pointer",
+                      }}
+                    >
+                      {aberta ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                      <span style={{ fontWeight: 600, fontSize: 13, color: "var(--text-primary)" }}>{maquina.machine_nome}</span>
+                      <span style={SELO_NEUTRO}>{maquina.equipamentos.length} OLT(s)</span>
+                      {totalOffline > 0 && <span style={SELO_ERRO}>{totalOffline} ONU(s) offline</span>}
+                      {totalSinal > 0 && <span style={SELO_ERRO}>{totalSinal} com sinal crítico</span>}
+                    </button>
+                    {botaoTodos(`todas:olt:${maquina.machine_id}`, maquina.equipamentos.map((eq) => ({
+                      ativo: eq.onu_offline && eq.sinal_critico,
+                      aplicar: (alvo: boolean) => atualizarOltNotificacao(eq.nvr_id, { onu_offline: alvo, sinal_critico: alvo }),
+                    })))}
+                    </div>
+                    {aberta && (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 14, paddingLeft: 20, marginTop: 10, marginBottom: 10, borderLeft: "2px solid var(--border)" }}>
+                      {maquina.equipamentos.map((eq) => {
+                        const offline = eq.onus_offline + eq.onus_sem_energia + eq.onus_fibra;
+                        const opcoes: { campo: "onu_offline" | "sinal_critico"; rotulo: string; detalhe: string; problema: boolean }[] = [
+                          {
+                            campo: "onu_offline", rotulo: "ONU offline",
+                            detalhe: offline > 0
+                              ? `Agora: ${eq.onus_sem_energia} sem energia, ${eq.onus_fibra} fibra desconectada, ${eq.onus_offline} offline`
+                              : "Sem energia, fibra desconectada ou offline",
+                            problema: offline > 0,
+                          },
+                          {
+                            campo: "sinal_critico", rotulo: "Sinal óptico crítico",
+                            detalhe: eq.onus_sinal_critico > 0 ? `Agora: ${eq.onus_sinal_critico} ONU(s) com -27 dBm ou pior` : "-27 dBm ou pior, em ONU online",
+                            problema: eq.onus_sinal_critico > 0,
+                          },
+                        ];
+                        return (
+                        <div key={eq.nvr_id}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4, color: eqCor("OLT"), flexWrap: "wrap" }}>
+                            {eqIcone("OLT", 14)}
+                            <span style={{ fontWeight: 600, fontSize: 12.5, color: "var(--text-primary)" }}>{eq.nvr_nome}</span>
+                            <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                              ({eq.fabricante || "OLT"}{eq.atualizado_em ? ` · ${eq.total_onus} ONU(s) · coletado em ${fmtDate(eq.atualizado_em, { short: true })}` : ""})
+                            </span>
+                          </div>
+                          {eq.erro && (
+                            <div style={{ fontSize: 12, color: "var(--err)", padding: "4px 4px 8px" }}>Sem resposta da OLT: {eq.erro}</div>
+                          )}
+                          {!eq.atualizado_em && (
+                            <div style={{ fontSize: 12, color: "var(--text-muted)", padding: "4px 4px 8px" }}>
+                              Ainda sem leitura das ONUs. O agente envia o status de 30 s em 30 s (OLT com monitoramento configurado).
+                            </div>
+                          )}
+                          <div style={{ display: "flex", flexDirection: "column" }}>
+                            {opcoes.map((op) => {
+                              const ativo = eq[op.campo];
+                              const chaveOpcao = `${eq.nvr_id}:${op.campo}`;
+                              return (
+                              <div key={op.campo}
+                                style={{ display: "flex", gap: 12, alignItems: "center", padding: "8px 4px", borderBottom: "1px solid var(--border)" }}>
+                                <span style={{ width: 8, height: 8, borderRadius: "50%", flexShrink: 0, background: op.problema ? "var(--err)" : "var(--ok)" }} />
+                                <div style={{ flex: 1 }}>
+                                  <div style={{ fontWeight: 500, fontSize: 13 }}>{op.rotulo}</div>
+                                  <div style={{ fontSize: 12, color: op.problema ? "var(--err)" : "var(--text-muted)" }}>{op.detalhe}</div>
+                                </div>
+                                {!somenteLeitura && (
+                                  <button
+                                    type="button"
+                                    className={`btn btn-sm ${ativo ? "btn-secondary" : "btn-primary"}`}
+                                    disabled={salvando === chaveOpcao}
+                                    onClick={() => alternarOlt(eq.nvr_id, op.campo, ativo)}
+                                    style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 6 }}
+                                  >
+                                    {ativo ? <Power size={13} /> : <PowerOff size={13} />}
+                                    {ativo ? "Ativada" : "Desativada"}
+                                  </button>
+                                )}
+                              </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                        );
+                      })}
+                    </div>
+                    )}
                   </div>
-                  {aberta && (
-                  <div style={{ display: "flex", flexDirection: "column", gap: 14, paddingLeft: 20, marginTop: 10, marginBottom: 10, borderLeft: "2px solid var(--border)" }}>
-                    {maquina.equipamentos.map((eq) => (
-                      <div key={eq.nvr_id}>
-                        <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4, color: eqCor("DEFENSE") }}>
-                          {eqIcone("DEFENSE", 14)}
-                          <span style={{ fontWeight: 600, fontSize: 12.5, color: "var(--text-primary)" }}>{eq.nvr_nome}</span>
-                          {eq.atualizado_em && (
-                            <span style={{ fontSize: 11, color: "var(--text-muted)" }}>· coletado em {fmtDate(eq.atualizado_em, { short: true })}</span>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {mostra("ALARME") && (
+          <div className="card">
+            <div className="section-title"><Siren size={15} color={COR_NOTIFICACAO.ALARME} />Alarmes</div>
+            <p className="text-sm text-muted" style={{ marginBottom: 10 }}>
+              Escolha quais centrais de alarme (cadastradas nos equipamentos Defense) devem avisar quando disparar, desconectar,
+              tiver partição desarmada ou o painel de alarmes não responder. O agente consulta a cada 5 minutos. Centrais novas
+              começam desativadas.
+            </p>
+            {alarmePorMaquina.length === 0 ? (
+              <p className="text-sm text-muted">Nenhum equipamento Defense cadastrado.</p>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                {alarmePorMaquina.map((maquina) => {
+                  const chave = `alarme:${maquina.machine_id}`;
+                  const aberta = maquinasAbertas.has(chave);
+                  const centrais = maquina.equipamentos.flatMap((eq) => eq.centrais);
+                  const totalDisparadas = centrais.filter((c) => c.disparada).length;
+                  const totalComProblema = centrais.filter((c) => !c.conectada).length
+                    + maquina.equipamentos.filter((eq) => eq.erro).length;
+                  return (
+                  <div key={maquina.machine_id}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", borderBottom: aberta ? "none" : "1px solid var(--border)" }}>
+                    <button
+                      type="button"
+                      onClick={() => alternarMaquinaAberta(chave)}
+                      aria-expanded={aberta}
+                      style={{
+                        display: "flex", alignItems: "center", gap: 8, flex: "1 1 220px", minWidth: 0, flexWrap: "wrap", textAlign: "left",
+                        background: "none", border: "none", padding: "8px 4px", cursor: "pointer",
+                      }}
+                    >
+                      {aberta ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                      <span style={{ fontWeight: 600, fontSize: 13, color: "var(--text-primary)" }}>{maquina.machine_nome}</span>
+                      <span style={SELO_NEUTRO}>{centrais.length} central(is)</span>
+                      {totalDisparadas > 0 && <span style={SELO_ERRO}>{totalDisparadas} em disparo</span>}
+                      {totalComProblema > 0 && <span style={SELO_ERRO}>{totalComProblema} sem comunicação</span>}
+                    </button>
+                    {botaoTodos(`todas:alarme:${maquina.machine_id}`, maquina.equipamentos.flatMap((eq) => eq.centrais.map((c) => ({
+                      ativo: c.notificar, aplicar: (alvo: boolean) => atualizarCentralNotificacao(eq.nvr_id, c.central_id, alvo),
+                    }))))}
+                    </div>
+                    {aberta && (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 14, paddingLeft: 20, marginTop: 10, marginBottom: 10, borderLeft: "2px solid var(--border)" }}>
+                      {maquina.equipamentos.map((eq) => (
+                        <div key={eq.nvr_id}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4, color: eqCor("DEFENSE") }}>
+                            {eqIcone("DEFENSE", 14)}
+                            <span style={{ fontWeight: 600, fontSize: 12.5, color: "var(--text-primary)" }}>{eq.nvr_nome}</span>
+                            {eq.atualizado_em && (
+                              <span style={{ fontSize: 11, color: "var(--text-muted)" }}>· coletado em {fmtDate(eq.atualizado_em, { short: true })}</span>
+                            )}
+                          </div>
+                          {eq.erro && (
+                            <div style={{ fontSize: 12, color: "var(--err)", padding: "4px 4px 8px" }}>
+                              Sem resposta do painel de alarmes: {eq.erro}
+                            </div>
+                          )}
+                          {!eq.atualizado_em ? (
+                            <div style={{ fontSize: 12, color: "var(--text-muted)", padding: "4px 4px 8px" }}>
+                              Ainda sem dados. O agente envia o status a cada 5 minutos.
+                            </div>
+                          ) : eq.centrais.length === 0 && !eq.erro ? (
+                            <div style={{ fontSize: 12, color: "var(--text-muted)", padding: "4px 4px 8px" }}>
+                              Nenhuma central de alarme encontrada neste equipamento.
+                            </div>
+                          ) : (
+                          <div style={{ display: "flex", flexDirection: "column" }}>
+                            {eq.centrais.map((central) => {
+                              const chaveCentral = `${eq.nvr_id}:${central.central_id}`;
+                              const problema = central.disparada || !central.conectada;
+                              return (
+                              <div
+                                key={central.central_id}
+                                style={{ display: "flex", gap: 12, alignItems: "center", padding: "8px 4px", borderBottom: "1px solid var(--border)" }}
+                              >
+                                <span style={{
+                                  width: 8, height: 8, borderRadius: "50%", flexShrink: 0,
+                                  background: problema ? "var(--err)" : "var(--ok)",
+                                }} />
+                                <div style={{ flex: 1 }}>
+                                  <div style={{ fontWeight: 500, fontSize: 13 }}>{central.nome}</div>
+                                  <div style={{ fontSize: 12, color: problema ? "var(--err)" : "var(--text-muted)" }}>
+                                    {central.disparada ? "Em disparo · " : ""}
+                                    {central.conectada ? "Conectada" : "Desconectada"}
+                                    {" · "}
+                                    {central.particoes_desarmadas} de {central.particoes_total} partição(ões) desarmada(s)
+                                  </div>
+                                </div>
+                                {!somenteLeitura && (
+                                  <button
+                                    type="button"
+                                    className={`btn btn-sm ${central.notificar ? "btn-secondary" : "btn-primary"}`}
+                                    disabled={salvando === chaveCentral}
+                                    onClick={() => alternarCentral(eq.nvr_id, central.central_id, central.notificar)}
+                                    style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 6 }}
+                                  >
+                                    {central.notificar ? <Power size={13} /> : <PowerOff size={13} />}
+                                    {central.notificar ? "Ativada" : "Desativada"}
+                                  </button>
+                                )}
+                              </div>
+                              );
+                            })}
+                          </div>
                           )}
                         </div>
-                        {eq.erro && (
-                          <div style={{ fontSize: 12, color: "var(--err)", padding: "4px 4px 8px" }}>
-                            Sem resposta do painel de alarmes: {eq.erro}
-                          </div>
-                        )}
-                        {!eq.atualizado_em ? (
-                          <div style={{ fontSize: 12, color: "var(--text-muted)", padding: "4px 4px 8px" }}>
-                            Ainda sem dados. O agente envia o status a cada 5 minutos.
-                          </div>
-                        ) : eq.centrais.length === 0 && !eq.erro ? (
-                          <div style={{ fontSize: 12, color: "var(--text-muted)", padding: "4px 4px 8px" }}>
-                            Nenhuma central de alarme encontrada neste equipamento.
-                          </div>
-                        ) : (
-                        <div style={{ display: "flex", flexDirection: "column" }}>
-                          {eq.centrais.map((central) => {
-                            const chaveCentral = `${eq.nvr_id}:${central.central_id}`;
-                            const problema = central.disparada || !central.conectada;
-                            return (
-                            <div
-                              key={central.central_id}
-                              style={{ display: "flex", gap: 12, alignItems: "center", padding: "8px 4px", borderBottom: "1px solid var(--border)" }}
-                            >
-                              <span style={{
-                                width: 8, height: 8, borderRadius: "50%", flexShrink: 0,
-                                background: problema ? "var(--err)" : "var(--ok)",
-                              }} />
-                              <div style={{ flex: 1 }}>
-                                <div style={{ fontWeight: 500, fontSize: 13 }}>{central.nome}</div>
-                                <div style={{ fontSize: 12, color: problema ? "var(--err)" : "var(--text-muted)" }}>
-                                  {central.disparada ? "Em disparo · " : ""}
-                                  {central.conectada ? "Conectada" : "Desconectada"}
-                                  {" · "}
-                                  {central.particoes_desarmadas} de {central.particoes_total} partição(ões) desarmada(s)
-                                </div>
-                              </div>
-                              {!somenteLeitura && (
-                                <button
-                                  type="button"
-                                  className={`btn btn-sm ${central.notificar ? "btn-secondary" : "btn-primary"}`}
-                                  disabled={salvando === chaveCentral}
-                                  onClick={() => alternarCentral(eq.nvr_id, central.central_id, central.notificar)}
-                                  style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 6 }}
-                                >
-                                  {central.notificar ? <Power size={13} /> : <PowerOff size={13} />}
-                                  {central.notificar ? "Ativada" : "Desativada"}
-                                </button>
-                              )}
-                            </div>
-                            );
-                          })}
-                        </div>
-                        )}
-                      </div>
-                    ))}
+                      ))}
+                    </div>
+                    )}
                   </div>
-                  )}
-                </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="card">
           <div className="section-title" style={{ justifyContent: "space-between", display: "flex" }}>

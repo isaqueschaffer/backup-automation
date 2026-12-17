@@ -3,9 +3,10 @@
 
 O servidor valida os dados e monta os comandos das DUAS famílias de CLI (o agente descobre a família depois do login,
 como na leitura, e roda a lista dela, parando no primeiro erro). Assim, ajustar a sintaxe não exige agente novo.
-- classico (AN5516/AN5116, firmware V104): o agente entra já no diretório `onu`. Sintaxe da skill olt-fiberhome-config
-  (`set whitelist`, `set wancfg`/`set wanbind`/`apply`, `cd lan` + `set epon ... vlan_mode`), ainda não conferida
-  numa OLT real.
+- classico (AN5516/AN5116, firmware V104): o agente entra já no diretório `onu`. O `set whitelist` foi conferido com
+  `?` numa AN5516 real (Surfland, 17/12/2026): o parâmetro é `pon`, não `link` (com `link` a OLT responde
+  "% Unknown command."). O resto (`set wancfg`/`set wanbind`/`apply`, `cd lan` + `set epon ... vlan_mode`) vem da skill
+  olt-fiberhome-config e ainda não foi conferido.
 - config (AN6000/AN6001, V105): o agente entra já no modo `config`. Sintaxe do "AN6000 Series CLI Configuration
   Guide" versão B (whitelist add, interface pon, onu wan-cfg, onu port vlan, save).
 
@@ -39,6 +40,14 @@ def normalizar_serial(serial: str) -> str:
         raise ValueError("Serial inválido: use o serial GPON (4 letras + 8 hexadecimais, ex.: FHTT1234ABCD) ou o MAC "
                          "de 12 dígitos da ONU.")
     return s
+
+
+def serial_cli_classico(serial: str) -> str:
+    """Serial como a AN5516 aceita no `set whitelist`: o hexadecimal em minúsculas ('FHTT969EBFE8' -> 'FHTT969ebfe8').
+    Conferido na Surfland (17/12/2026): em maiúsculas a OLT responde "[Error -598]: Invalid Physical ID.", e
+    `show discovery`/`show authorization` listam o serial assim. MAC (EPON, 12 hexadecimais) segue como veio."""
+    gpon = _RE_SERIAL_GPON.match(serial) and not _RE_MAC.match(serial)
+    return serial[:4] + serial[4:].lower() if gpon else serial
 
 
 def hosts_da_config(cfg: dict) -> List[Dict[str, str]]:
@@ -90,8 +99,8 @@ def validar(p: ProvisionarOnuRequest) -> Dict[str, Any]:
 
 def _comandos_classico(d: dict) -> List[Tuple[str, int]]:
     s, p, n = d["slot"], d["pon"], d["onu"]
-    cmds = [f"set whitelist phy_addr address {d['serial']} password null action add slot {s} link {p} onu {n} "
-            f"type {d['tipo']}"]
+    cmds = [f"set whitelist phy_addr address {serial_cli_classico(d['serial'])} password null action add slot {s} "
+            f"pon {p} onu {n} type {d['tipo']}"]
     if d["modo"] in ("PPPOE", "DHCP"):
         dsp = (f"pppoe proxy disable {d['usuario']} {d['senha']} null auto" if d["modo"] == "PPPOE" else "dhcp")
         cmds += [
