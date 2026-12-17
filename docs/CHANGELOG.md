@@ -9,6 +9,12 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-17] — Provisionamento de ONU: `pon` no lugar de `link` na AN5516
+
+- **Problema:** no primeiro teste numa OLT real (Surfland, AN5516, 17/12/2026) o `set whitelist` da família clássica parou com `% Unknown command.`.
+- **Causa:** conferido com `?` na própria OLT, o parâmetro depois de `slot` é `pon`, não `link` (sintaxe da skill, que nunca tinha rodado). Sintaxe certa: `set whitelist phy_addr address <SN> password null action add slot <s> pon <p> onu <n> type <modelo>`, no diretório `onu`.
+- **Correção:** `services/provisionamento_onu.py` (`_comandos_classico`) e `tests/test_provisionamento_onu.py`. Sem agente novo (os comandos vêm do servidor). Os comandos de WAN e bridge da AN5516 continuam sem conferência numa OLT real.
+
 ### [2026-12-17] — Chamado manual no padrão do automático, com as câmeras offline e as imagens
 
 **Pedido:** a abertura manual de chamado deve sair igual à automática, já com as câmeras offline na descrição e as
