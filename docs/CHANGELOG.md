@@ -9,6 +9,16 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-17] — Erro 500 ao abrir chamado com atribuição ao controller
+
+- **Problema:** ao abrir o chamado pelo painel (entrada abaixo) aparecia erro, embora o chamado fosse criado no GLPI
+  e atribuído ao grupo Controller (ex.: #1071, Recanto Real). O GLPI responde a `POST .../TeamMember` com 201 e corpo
+  vazio; o `_pedir` fazia `r.json()` e o `JSONDecodeError` subia até a rota (`_atribuir_ao_controller` só tratava
+  `GlpiErro`). O chamado automático passava pela mesma função.
+- **Correção:** `_pedir` devolve `None` em 204 ou em 200/201 sem JSON; `_atribuir_ao_controller` também registra no
+  log qualquer outro erro, sem derrubar a abertura (o chamado já existe). Teste `test_atribuir_aceita_201_sem_corpo`.
+- **Arquivos:** `server/api/services/glpi.py`, `server/api/services/glpi_automatico.py`, `server/api/tests/test_glpi.py`.
+
 ### [2026-12-17] — Chamado manual no padrão do automático, com as câmeras offline e as imagens
 
 **Pedido:** a abertura manual de chamado deve sair igual à automática, já com as câmeras offline na descrição e as

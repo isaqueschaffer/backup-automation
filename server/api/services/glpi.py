@@ -116,8 +116,15 @@ def _pedir(metodo: str, caminho: str, params: Optional[dict] = None, corpo: Opti
             raise GlpiErro("Não foi possível falar com o GLPI. Tente de novo em instantes.") from e
         if r.status_code == 401 and tentativa == 0:
             continue
+        if r.status_code == 204:
+            return None
         if r.status_code in (200, 201, 206):  # 206 = página de uma lista maior
-            return r.json()
+            # Algumas rotas (ex.: TeamMember) respondem 201 sem corpo: o pedido deu certo, só não há o que ler
+            try:
+                return r.json()
+            except ValueError:
+                logger.warning("GLPI: %s %s respondeu HTTP %s sem JSON", metodo, caminho, r.status_code)
+                return None
         if r.status_code == 404:
             raise GlpiErro("Registro não encontrado no GLPI (ou o usuário da integração não tem acesso a ele).")
         if r.status_code == 403:
