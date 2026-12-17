@@ -22,8 +22,9 @@ import {
   NovaContaPayload,
   EditarContaPayload,
 } from "../../api/contas";
-import { Conta, Plano, Usuario } from "../../api/types";
+import { Conta, Plano, Usuario, UsuarioComSenha } from "../../api/types";
 import Modal from "../../components/Modal";
+import SenhaGeradaModal from "../../components/SenhaGeradaModal";
 import { useToast } from "../../components/Toast";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { useAuth } from "../../contexts/AuthContext";
@@ -45,13 +46,14 @@ function SuperAdminsSection() {
   const [showNovo, setShowNovo] = useState(false);
   const [nome, setNome] = useState("");
   const [email, setEmail] = useState("");
-  const [senha, setSenha] = useState("");
   const [saving, setSaving] = useState(false);
+  // Senha provisória gerada (mostrada uma vez); `sair` = era o próprio usuário: sai ao fechar
+  const [senhaGerada, setSenhaGerada] = useState<{ usuario: UsuarioComSenha; sair: boolean } | null>(null);
 
   const [editingAdmin, setEditingAdmin] = useState<Usuario | null>(null);
   const [editNome, setEditNome] = useState("");
   const [editEmail, setEditEmail] = useState("");
-  const [editSenha, setEditSenha] = useState("");
+  const [editRedefinir, setEditRedefinir] = useState(false);
   const [editSaving, setEditSaving] = useState(false);
 
   const [togglingId, setTogglingId] = useState<string | null>(null);
@@ -81,23 +83,17 @@ function SuperAdminsSection() {
       toast("Nome e e-mail são obrigatórios.", "error");
       return;
     }
-    if (senha.length < 10) {
-      toast("A senha deve ter no mínimo 10 caracteres.", "error");
-      return;
-    }
-
     setSaving(true);
     try {
-      await createSuperAdmin({
+      const criado = await createSuperAdmin({
         nome: nomeTrim,
         email: emailTrim,
-        senha,
       });
-      toast("Administrador criado com sucesso.", "success");
       setShowNovo(false);
       setNome("");
       setEmail("");
-      setSenha("");
+      if (criado.senha_gerada) setSenhaGerada({ usuario: criado, sair: false });
+      else toast("Administrador criado com sucesso.", "success");
       await load();
     } catch (err) {
       toast(apiErrorMessage(err, "Erro ao criar administrador."), "error");
@@ -135,7 +131,7 @@ function SuperAdminsSection() {
     setEditingAdmin(u);
     setEditNome(u.nome);
     setEditEmail(u.email);
-    setEditSenha("");
+    setEditRedefinir(false);
   };
 
   const handleEditar = async (e: FormEvent) => {
@@ -148,38 +144,23 @@ function SuperAdminsSection() {
       return;
     }
     const emailMudou = emailTrim !== editingAdmin.email.trim().toLowerCase();
-    const temNovaSenha = editSenha.trim().length > 0;
-    if (temNovaSenha && editSenha.length < 10) {
-      toast("A nova senha deve ter no mínimo 10 caracteres.", "error");
-      return;
-    }
 
     const editouProprio = editingAdmin.id === me?.usuario.id;
     setEditSaving(true);
     try {
-      await updateSuperAdmin(editingAdmin.id, {
+      const atualizado = await updateSuperAdmin(editingAdmin.id, {
         nome: nomeTrim,
         email: emailMudou ? emailTrim : undefined,
-        senha: temNovaSenha ? editSenha : undefined,
+        redefinir_senha: editRedefinir || undefined,
       });
-      if (editouProprio && (emailMudou || temNovaSenha)) {
-        toast(
-          emailMudou && !temNovaSenha
-            ? "Seu e-mail foi alterado e a senha redefinida para senha12345. Entre novamente."
-            : "Suas credenciais foram alteradas. Entre novamente.",
-          "success"
-        );
-        setEditingAdmin(null);
-        logout();
+      setEditingAdmin(null);
+      if (atualizado.senha_gerada) {
+        // Com o próprio usuário, a sessão cai: mostra a senha e sai ao fechar
+        setSenhaGerada({ usuario: atualizado, sair: editouProprio });
+        if (!editouProprio) await load();
         return;
       }
-      toast(
-        emailMudou && !temNovaSenha
-          ? "Administrador atualizado. A senha foi redefinida para senha12345."
-          : "Administrador atualizado com sucesso.",
-        "success"
-      );
-      setEditingAdmin(null);
+      toast("Administrador atualizado com sucesso.", "success");
       await load();
       if (editouProprio) void recarregarMe();
     } catch (err) {
@@ -226,7 +207,6 @@ function SuperAdminsSection() {
           onClick={() => {
             setNome("");
             setEmail("");
-            setSenha("");
             setShowNovo(true);
           }}
         >
@@ -353,21 +333,9 @@ function SuperAdminsSection() {
                 required
               />
             </div>
-            <div className="form-group">
-              <label className="form-label">Senha *</label>
-              <input
-                type="password"
-                className="form-input"
-                placeholder="Mínimo de 10 caracteres"
-                value={senha}
-                onChange={(e) => setSenha(e.target.value)}
-                required
-                minLength={10}
-              />
-              <div className="text-xs text-muted" style={{ marginTop: 4 }}>
-                Mínimo de 10 caracteres. Passe a senha ao administrador por um canal
-                seguro.
-              </div>
+            <div className="text-xs text-muted" style={{ marginBottom: 12 }}>
+              A senha é gerada automaticamente: ela aparece uma vez ao criar e vai para o e-mail do administrador, que
+              cria uma senha nova no primeiro acesso.
             </div>
             <div
               className="flex gap-3 mt-4"
@@ -429,28 +397,15 @@ function SuperAdminsSection() {
               />
               {editEmail.trim().toLowerCase() !== editingAdmin.email.trim().toLowerCase() && (
                 <div className="text-xs" style={{ marginTop: 4, color: "var(--warn)" }}>
-                  Ao trocar o e-mail, a senha padrão passa a ser <strong>senha12345</strong> (ou a nova senha digitada abaixo). O usuário pode alterá-la depois em Minha conta.
+                  Ao trocar o e-mail, o sistema gera uma senha provisória nova e a envia ao novo e-mail.
                 </div>
               )}
             </div>
             <div className="form-group">
-              <label className="form-label">Nova senha (opcional)</label>
-              <input
-                type="password"
-                className="form-input"
-                placeholder={
-                  editEmail.trim().toLowerCase() !== editingAdmin.email.trim().toLowerCase()
-                    ? "Vazio = senha padrão (senha12345)"
-                    : "Deixe em branco para não alterar"
-                }
-                value={editSenha}
-                onChange={(e) => setEditSenha(e.target.value)}
-              />
-              <div className="text-xs text-muted" style={{ marginTop: 4 }}>
-                {editEmail.trim().toLowerCase() !== editingAdmin.email.trim().toLowerCase()
-                  ? "Em branco aplica a senha padrão senha12345."
-                  : "Deixe em branco para não alterar."}
-              </div>
+              <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+                <input type="checkbox" checked={editRedefinir} onChange={(e) => setEditRedefinir(e.target.checked)} />
+                <span className="text-sm">Redefinir a senha (gera uma senha provisória e envia por e-mail)</span>
+              </label>
             </div>
             <div
               className="flex gap-3 mt-4"
@@ -479,6 +434,19 @@ function SuperAdminsSection() {
           </form>
         </Modal>
       )}
+      {senhaGerada && (
+        <SenhaGeradaModal
+          nome={senhaGerada.usuario.nome}
+          email={senhaGerada.usuario.email}
+          senha={senhaGerada.usuario.senha_gerada || ""}
+          emailEnviado={senhaGerada.usuario.email_enviado}
+          onClose={() => {
+            const sair = senhaGerada.sair;
+            setSenhaGerada(null);
+            if (sair) logout();
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -497,6 +465,8 @@ export default function ContasPage() {
   const [showPlanosModal, setShowPlanosModal] = useState(false);
   const [showNovoContaModal, setShowNovoContaModal] = useState(false);
   const [savingNovo, setSavingNovo] = useState(false);
+  // Conta nova: senha provisória do primeiro administrador (mostrada uma vez; ao fechar, abre a conta)
+  const [senhaNovaConta, setSenhaNovaConta] = useState<{ contaId: string; nome: string; email: string; senha: string; enviado?: boolean | null } | null>(null);
 
   // Filtros
   // Também no endereço da página (link compartilhável; voltar não perde o filtro)
@@ -541,10 +511,16 @@ export default function ContasPage() {
   ) => {
     setSavingNovo(true);
     try {
-      const nova = await createConta(dados as NovaContaPayload);
+      const payload = dados as NovaContaPayload;
+      const nova = await createConta(payload);
       toast("Conta criada.", "success");
       setShowNovoContaModal(false);
-      navigate(`/contas/${nova.id}`);
+      if (nova.admin_senha_gerada) {
+        setSenhaNovaConta({ contaId: nova.id, nome: payload.admin.nome, email: payload.admin.email,
+          senha: nova.admin_senha_gerada, enviado: nova.admin_email_enviado });
+      } else {
+        navigate(`/contas/${nova.id}`);
+      }
     } catch (err) {
       toast(apiErrorMessage(err, "Erro ao criar conta."), "error");
     } finally {
@@ -881,6 +857,20 @@ export default function ContasPage() {
           saving={savingNovo}
           onSave={handleCreateConta}
           onClose={() => setShowNovoContaModal(false)}
+        />
+      )}
+
+      {senhaNovaConta && (
+        <SenhaGeradaModal
+          nome={senhaNovaConta.nome}
+          email={senhaNovaConta.email}
+          senha={senhaNovaConta.senha}
+          emailEnviado={senhaNovaConta.enviado}
+          onClose={() => {
+            const id = senhaNovaConta.contaId;
+            setSenhaNovaConta(null);
+            navigate(`/contas/${id}`);
+          }}
         />
       )}
     </>

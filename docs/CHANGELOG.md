@@ -9,6 +9,16 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-17] — Relatório mensal por Cliente/Setor e senha provisória gerada pelo sistema
+
+- **Pedido**: aproveitar o histórico para um relatório mensal de cada Cliente/Setor, baixado por botão; e, ao cadastrar um usuário, gerar uma senha aleatória e obrigar a troca no primeiro login.
+- **Relatório mensal**: botão "Relatório mensal" na tela do Cliente abre a escolha do mês (padrão: último mês fechado; o mês atual aparece "até hoje") e baixa um PDF com disponibilidade de cada máquina, ocorrências do mês e equipamentos com problema (sem backups), mais CPU/RAM/disco do servidor. Gerado só quando pedido, para qualquer papel, e divide o limite de 2 relatórios simultâneos com o relatório geral. Rotas `GET /clients/{id}/relatorio-mensal/meses` e `GET /clients/{id}/relatorio-mensal?mes=AAAA-MM`.
+- **Senha provisória**: o cadastro de usuário (Minha Conta, super admins e primeiro admin de conta nova) não pede mais senha; o sistema gera uma (ex.: `Kp7m-Qx3t-Hn9w`), mostra uma vez com botão de copiar e manda por e-mail à pessoa. O mesmo vale ao marcar "Redefinir a senha" e ao trocar o e-mail de alguém. No primeiro login a pessoa só passa da tela de troca obrigatória; até trocar, o servidor recusa (403) todas as rotas do painel menos `/auth/me`, `/auth/renovar` e `/auth/trocar-senha`. A nova senha precisa ser diferente da atual. Usuários existentes não mudam.
+- **Mudança de API**: `POST /conta/usuarios`, `POST /admin/super-admins` e o `admin` de `POST /admin/contas` ignoram `senha`; nos PUT, `senha` deu lugar a `redefinir_senha`. A senha padrão `senha12345` na troca de e-mail (antes de 17/12) acabou.
+- **Arquivos**: `models.py`/`main.py` (`usuarios.senha_provisoria`), `auth.py`, `routers/auth_router.py`, `routers/conta.py`, `routers/contas_admin.py`, `routers/customers.py`, `schemas.py`, `config.py` (`PAINEL_URL`), `services/senhas.py`, `services/contas.py`, `services/senha_provisoria.py` (novo), `services/relatorio_mensal.py` (novo), `services/relatorio_pdf.py` (`gerar_pdf_mensal`); painel: `TrocaSenhaObrigatoria.tsx`, `SenhaGeradaModal.tsx`, `RelatorioMensalModal.tsx` (novos), `UsuariosSection.tsx`, `ContasPage.tsx`, `ContaFormModal.tsx`, `AuthContext.tsx`, `App.tsx`; testes `test_relatorio_mensal.py` (novo), `test_usuario_troca_email.py`.
+
+---
+
 ### [2026-12-17] — Senha enable da OLT Hot Beach You recusada (agente 1.2.1)
 
 - **Problema**: a OLT FiberHome da Hot Beach You (prompt `fiberhome#`, 192.168.90.3) respondia "Bad Password" ao enable do agente, mas aceitava a mesma senha digitada no terminal. Usuário, senha do login, campo "Senha enable" (redigitado em 17/12) e o caminho painel → servidor → agente foram conferidos e estavam certos; o prompt `fiberhome#` já era reconhecido desde a 1.1.100.

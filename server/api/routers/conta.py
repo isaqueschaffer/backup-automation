@@ -12,12 +12,14 @@ from schemas import (
     ContaDetalheResponse,
     RenovacaoResponse,
     UsuarioCreate,
+    UsuarioCriadoResponse,
     UsuarioResponse,
     UsuarioUpdate,
 )
-from services import senhas
+from services.senha_provisoria import enviar_senha_provisoria
 from services.permissoes import GRUPOS_OPERACAO, bloqueadas_da_conta
 from services.contas import (
+    aplicar_senha_provisoria,
     atualizar_credenciais_usuario,
     contagens_por_conta,
     obter_conta_plataforma_id,
@@ -27,6 +29,16 @@ from services.contas import (
 router = APIRouter(prefix="/api/v1/conta", tags=["Conta"])
 
 _PAPEIS_DA_CONTA = ("ADMIN", "VISUALIZADOR", "LEITURA")
+
+
+def resposta_com_senha(db: Session, usuario: Usuario, senha: Optional[str], motivo: str) -> UsuarioCriadoResponse:
+    """Resposta do cadastro/alteração: com senha gerada, manda o e-mail ao usuário e devolve a senha (uma vez só).
+    Usado também pelas rotas do super admin (contas_admin.py)."""
+    resposta = UsuarioCriadoResponse.model_validate(usuario)
+    if senha:
+        resposta.senha_gerada = senha
+        resposta.email_enviado = enviar_senha_provisoria(db, usuario, senha, motivo)
+    return resposta
 
 
 def montar_conta_detalhe(conta: Conta, db: Session, plataforma_id: Optional[UUID]) -> ContaDetalheResponse:
@@ -94,13 +106,13 @@ def listar_usuarios(
     return db.query(Usuario).filter(Usuario.conta_id == ctx.conta_id).order_by(Usuario.nome.asc()).all()
 
 
-@router.post("/usuarios", status_code=status.HTTP_201_CREATED, response_model=UsuarioResponse, dependencies=[operacao("usuarios")])
+@router.post("/usuarios", status_code=status.HTTP_201_CREATED, response_model=UsuarioCriadoResponse, dependencies=[operacao("usuarios")])
 def criar_usuario(
     body: UsuarioCreate,
     ctx: Contexto = Depends(exigir_admin_conta),
     db: Session = Depends(get_db),
 ):
-    """Cria um usuário do painel nesta conta."""
+    """Cria um usuário do painel nesta conta, com senha provisória gerada pelo servidor (troca no 1º login)."""
     if body.papel not in _PAPEIS_DA_CONTA:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Papel inválido.")
 
@@ -111,21 +123,22 @@ def criar_usuario(
     usuario = Usuario(
         nome=body.nome,
         email=email,
-        senha_hash=senhas.gerar_hash(body.senha),
+        senha_hash="",
         papel=body.papel,
         conta_id=ctx.conta_id,
         ativo=True,
         notif_email=body.notif_email if body.notif_email is not None else body.papel == "ADMIN",
         notif_tipos=body.notif_tipos,
     )
+    senha = aplicar_senha_provisoria(usuario)
     _definir_maquinas(db, ctx, usuario, body.maquinas)
     db.add(usuario)
     db.commit()
     db.refresh(usuario)
-    return usuario
+    return resposta_com_senha(db, usuario, senha, "novo")
 
 
-@router.put("/usuarios/{id}", response_model=UsuarioResponse, dependencies=[operacao("usuarios")])
+@router.put("/usuarios/{id}", response_model=UsuarioCriadoResponse, dependencies=[operacao("usuarios")])
 def atualizar_usuario(
     id: UUID,
     body: UsuarioUpdate,
@@ -155,12 +168,13 @@ def atualizar_usuario(
                 detail="A conta precisa de pelo menos um administrador ativo.",
             )
 
-    mudou_seguranca = atualizar_credenciais_usuario(
+    email_antes = usuario.email
+    mudou_seguranca, senha = atualizar_credenciais_usuario(
         db,
         usuario,
         email_informado="email" in body.model_fields_set,
         novo_email=body.email,
-        nova_senha=body.senha,
+        redefinir_senha=body.redefinir_senha,
     )
 
     if body.papel is not None and body.papel != usuario.papel:
@@ -189,4 +203,4 @@ def atualizar_usuario(
 
     db.commit()
     db.refresh(usuario)
-    return usuario
+    return resposta_com_senha(db, usuario, senha, "email" if usuario.email != email_antes else "redefinida")

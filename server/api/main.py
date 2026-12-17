@@ -257,6 +257,7 @@ _MIGRACOES_COLUNAS = [
     # Notificações por e-mail escolhidas por usuário (admins atuais começam ligados, ver abaixo)
     ("usuarios", "notif_email", "ALTER TABLE usuarios ADD COLUMN notif_email BOOLEAN NOT NULL DEFAULT FALSE;"),
     ("usuarios", "notif_tipos", "ALTER TABLE usuarios ADD COLUMN notif_tipos JSON;"),
+    ("usuarios", "senha_provisoria", "ALTER TABLE usuarios ADD COLUMN senha_provisoria BOOLEAN NOT NULL DEFAULT FALSE;"),
     # Agenda do backup diária/semanal/mensal no Cliente, na Máquina e no Equipamento (30/11/2026)
     ("client_groups", "agenda_frequencia", "ALTER TABLE client_groups ADD COLUMN agenda_frequencia VARCHAR(10) NOT NULL DEFAULT 'DIARIA';"),
     ("client_groups", "agenda_dia_semana", "ALTER TABLE client_groups ADD COLUMN agenda_dia_semana INTEGER;"),

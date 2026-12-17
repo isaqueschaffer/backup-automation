@@ -94,6 +94,9 @@ class Usuario(Base):
     token_versao = Column(Integer, default=1, nullable=False)
     ultimo_login = Column(DateTime, nullable=True)
     criado_em = Column(DateTime, default=datetime.utcnow, nullable=False)
+    # Senha gerada pelo sistema (cadastro, redefinição ou troca de e-mail): o usuário precisa trocá-la no próximo
+    # login e, até trocar, só usa as rotas da própria sessão (auth.py). Desde 17/12/2026.
+    senha_provisoria = Column(Boolean, default=False, nullable=False)
     # Recebe por e-mail as notificações (câmera, OLT, alarme, antena, licença, personalizadas); o e-mail de backup é
     # outro (lista de cada máquina/cliente). notif_tipos: lista dos tipos que recebe (None = todos). O escopo segue
     # as máquinas do usuário (vazio = todas; ADMIN sempre todas).

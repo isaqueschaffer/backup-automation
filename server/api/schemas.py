@@ -777,6 +777,7 @@ class LoginRequest(BaseModel):
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
+    trocar_senha: bool = False  # senha provisória: o painel abre a troca obrigatória antes de qualquer outra tela
 
 
 # ─────────────────────────────────────────────
@@ -1313,6 +1314,8 @@ class MeResponse(BaseModel):
     rotulos: Rotulos
     # Grupos de operação que a conta não pode fazer (o painel esconde os botões); vazio para o super admin
     operacoes_bloqueadas: List[str] = []
+    # Senha provisória ainda não trocada: o painel só mostra a troca obrigatória (e o servidor recusa o resto)
+    trocar_senha: bool = False
 
 
 class PlanoCreate(BaseModel):
@@ -1377,9 +1380,9 @@ class MinhasNotificacoes(BaseModel):
 
 
 class UsuarioCreate(BaseModel):
+    """A senha não vem mais no cadastro (17/12/2026): o servidor gera uma provisória e o usuário troca no 1º login."""
     nome: str
     email: str
-    senha: str
     papel: str
     # None = padrão do papel (admin recebe, os demais não)
     notif_email: Optional[bool] = None
@@ -1402,11 +1405,6 @@ class UsuarioCreate(BaseModel):
     def _check_email(cls, v: str) -> str:
         return _validar_email_usuario(v, obrigatorio=True)
 
-    @field_validator("senha")
-    @classmethod
-    def _check_senha(cls, v: str) -> str:
-        return _validar_senha_schema(v, obrigatorio=True)
-
     @field_validator("papel")
     @classmethod
     def _check_papel(cls, v: str) -> str:
@@ -1418,7 +1416,8 @@ class UsuarioUpdate(BaseModel):
     email: Optional[str] = None
     papel: Optional[str] = None
     ativo: Optional[bool] = None
-    senha: Optional[str] = None
+    # True = gera uma senha provisória nova (mostrada uma vez e enviada por e-mail); trocar o e-mail também gera
+    redefinir_senha: bool = False
     notif_email: Optional[bool] = None
     notif_tipos: Optional[List[str]] = None  # enviado como null = todos os tipos; ausente = não mexe
     # None = não mexe; [] = volta a ver todas as máquinas
@@ -1446,10 +1445,6 @@ class UsuarioUpdate(BaseModel):
     def _check_papel(cls, v: Optional[str]) -> Optional[str]:
         return _validar_papel_usuario(v, obrigatorio=False)
 
-    @field_validator("senha")
-    @classmethod
-    def _check_senha(cls, v: Optional[str]) -> Optional[str]:
-        return _validar_senha_schema(v, obrigatorio=False)
 
 
 class UsuarioResponse(BaseModel):
@@ -1463,14 +1458,21 @@ class UsuarioResponse(BaseModel):
     notif_tipos: Optional[List[str]] = None
     ultimo_login: Optional[datetime] = None
     criado_em: datetime
+    senha_provisoria: bool = False  # ainda não trocou a senha gerada pelo sistema
 
     model_config = {"from_attributes": True}
+
+
+class UsuarioCriadoResponse(UsuarioResponse):
+    """Cadastro ou alteração de usuário. `senha_gerada` vem só quando o servidor gerou uma senha provisória (cadastro,
+    "Redefinir senha" ou troca de e-mail): a tela mostra uma vez; `email_enviado` diz se ela saiu por e-mail."""
+    senha_gerada: Optional[str] = None
+    email_enviado: Optional[bool] = None
 
 
 class SuperAdminCreate(BaseModel):
     nome: str
     email: str
-    senha: str
 
     @field_validator("nome")
     @classmethod
@@ -1482,17 +1484,12 @@ class SuperAdminCreate(BaseModel):
     def _check_email(cls, v: str) -> str:
         return _validar_email_usuario(v, obrigatorio=True)
 
-    @field_validator("senha")
-    @classmethod
-    def _check_senha(cls, v: str) -> str:
-        return _validar_senha_schema(v, obrigatorio=True)
-
 
 class SuperAdminUpdate(BaseModel):
     nome: Optional[str] = None
     email: Optional[str] = None
     ativo: Optional[bool] = None
-    senha: Optional[str] = None
+    redefinir_senha: bool = False
 
     @field_validator("nome")
     @classmethod
@@ -1506,10 +1503,6 @@ class SuperAdminUpdate(BaseModel):
             return None
         return _validar_email_usuario(v, obrigatorio=True)
 
-    @field_validator("senha")
-    @classmethod
-    def _check_senha(cls, v: Optional[str]) -> Optional[str]:
-        return _validar_senha_schema(v, obrigatorio=False)
 
 
 # Primeiro ADMIN da conta, criado junto com ela: mesmos campos e validações do super admin
@@ -1631,6 +1624,12 @@ class ContaResponse(ContaResumo):
 class ContaDetalheResponse(ContaResponse):
     renovacoes: List[RenovacaoResponse] = []
     operacoes_bloqueadas: List[str] = []
+
+
+class ContaCriadaResponse(ContaDetalheResponse):
+    """Conta nova: a senha provisória do primeiro administrador (mostrada uma vez) e se ela saiu por e-mail."""
+    admin_senha_gerada: Optional[str] = None
+    admin_email_enviado: Optional[bool] = None
 
 
 class GrupoOperacaoResponse(BaseModel):

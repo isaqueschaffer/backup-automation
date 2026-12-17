@@ -108,7 +108,7 @@ def login(body: LoginRequest, request: Request, db: Session = Depends(get_db)):
     db.commit()
 
     token = create_access_token_usuario(usuario)
-    return TokenResponse(access_token=token)
+    return TokenResponse(access_token=token, trocar_senha=bool(usuario.senha_provisoria))
 
 
 @router.get("/me", response_model=MeResponse)
@@ -137,6 +137,7 @@ def get_me(
         pode_testar=ctx.pode_testar,
         rotulos=rotulos,
         operacoes_bloqueadas=[g for g in GRUPOS_OPERACAO if g in ctx.operacoes_bloqueadas],
+        trocar_senha=ctx.senha_provisoria,
     )
 
 
@@ -156,7 +157,7 @@ def renovar(
     usuario = db.query(Usuario).filter(Usuario.id == ctx.usuario_id).first()
     if not usuario:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sessão expirada. Entre novamente.")
-    return TokenResponse(access_token=create_access_token_usuario(usuario))
+    return TokenResponse(access_token=create_access_token_usuario(usuario), trocar_senha=bool(usuario.senha_provisoria))
 
 
 @router.post("/trocar-senha", response_model=TokenResponse)
@@ -181,7 +182,14 @@ def trocar_senha(
             detail="Senha atual incorreta.",
         )
 
+    if body.senha_nova == body.senha_atual:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="A nova senha precisa ser diferente da atual.",
+        )
+
     usuario.senha_hash = senhas.gerar_hash(body.senha_nova)
+    usuario.senha_provisoria = False  # troca obrigatória do 1º login (ou depois de redefinida) concluída
     usuario.token_versao += 1
     db.commit()
 

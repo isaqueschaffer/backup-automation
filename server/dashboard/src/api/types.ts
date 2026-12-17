@@ -748,6 +748,8 @@ export interface Me {
   rotulos: Rotulos;
   // Grupos de operação que o super admin bloqueou para a conta (o painel esconde os botões); vazio = tudo liberado
   operacoes_bloqueadas?: GrupoOperacao[];
+  // Senha provisória ainda não trocada: só a tela de troca obrigatória abre
+  trocar_senha?: boolean;
 }
 
 // Grupos de operação que o super admin libera ou bloqueia por conta (server/api/services/permissoes.py)
@@ -806,6 +808,14 @@ export interface Usuario {
   // Recebe notificações por e-mail; notif_tipos null = todos os tipos
   notif_email?: boolean;
   notif_tipos?: string[] | null;
+  // Ainda não trocou a senha provisória gerada pelo sistema
+  senha_provisoria?: boolean;
+}
+
+// Cadastro/alteração de usuário: com senha gerada pelo servidor, ela vem uma vez só (e se saiu por e-mail)
+export interface UsuarioComSenha extends Usuario {
+  senha_gerada?: string | null;
+  email_enviado?: boolean | null;
 }
 
 

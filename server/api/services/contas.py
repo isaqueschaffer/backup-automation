@@ -188,12 +188,13 @@ def atualizar_credenciais_usuario(
     *,
     email_informado: bool,
     novo_email: Optional[str],
-    nova_senha: Optional[str],
-) -> bool:
-    """Atualiza e-mail e/ou senha de um usuário e informa se alguma credencial mudou (para invalidar tokens).
+    redefinir_senha: bool = False,
+) -> Tuple[bool, Optional[str]]:
+    """Atualiza o e-mail e/ou redefine a senha de um usuário. Devolve (alguma credencial mudou, senha gerada).
 
-    Ao alterar o e-mail sem informar uma senha personalizada, redefine a senha para `SENHA_PADRAO_TROCA_EMAIL`
-    para que o usuário entre com o novo e-mail e altere a senha depois se quiser.
+    Redefinir a senha ou trocar o e-mail gera uma senha provisória aleatória (`senhas.gerar_senha_provisoria`), que
+    o usuário troca no próximo login (Usuario.senha_provisoria). Quem chama mostra a senha uma vez e a manda por
+    e-mail (`services.senha_provisoria`). Antes de 17/12/2026 a troca de e-mail aplicava a senha fixa "senha12345".
     """
     mudou_email = False
     mudou_seguranca = False
@@ -212,12 +213,18 @@ def atualizar_credenciais_usuario(
             mudou_email = True
             mudou_seguranca = True
 
-    if nova_senha:
-        usuario.senha_hash = senhas.gerar_hash(nova_senha)
-        mudou_seguranca = True
-    elif mudou_email:
-        usuario.senha_hash = senhas.gerar_hash(senhas.SENHA_PADRAO_TROCA_EMAIL)
+    senha_gerada = None
+    if redefinir_senha or mudou_email:
+        senha_gerada = aplicar_senha_provisoria(usuario)
         mudou_seguranca = True
 
-    return mudou_seguranca
+    return mudou_seguranca, senha_gerada
+
+
+def aplicar_senha_provisoria(usuario: Usuario) -> str:
+    """Gera a senha provisória, grava o hash e marca a troca obrigatória. Devolve a senha (mostrar uma vez só)."""
+    senha = senhas.gerar_senha_provisoria()
+    usuario.senha_hash = senhas.gerar_hash(senha)
+    usuario.senha_provisoria = True
+    return senha
 

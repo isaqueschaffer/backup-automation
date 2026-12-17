@@ -1,4 +1,5 @@
-"""Troca de e-mail de usuários e super admins (apenas ADMIN/SUPER_ADMIN) com senha padrão 'senha12345'."""
+"""Troca de e-mail e senha de usuários e super admins (apenas ADMIN/SUPER_ADMIN). Desde 17/12/2026 a troca de e-mail,
+o cadastro e o "Redefinir senha" geram uma senha provisória aleatória, trocada no 1º login (antes: "senha12345")."""
 import uuid
 
 import pytest
@@ -20,9 +21,9 @@ from auth import (
 from database import Base
 from models import Conta, Usuario, UsuarioMaquina
 from routers.auth_router import LoginRequest, TrocarSenhaRequest, login, trocar_senha
-from routers.conta import atualizar_usuario
-from routers.contas_admin import atualizar_super_admin
-from schemas import SuperAdminUpdate, UsuarioUpdate
+from routers.conta import atualizar_usuario, criar_usuario
+from routers.contas_admin import atualizar_super_admin, criar_super_admin
+from schemas import SuperAdminCreate, SuperAdminUpdate, UsuarioCreate, UsuarioUpdate
 from services import senhas
 
 
@@ -102,7 +103,7 @@ def _ctx_usuario(db, usuario: Usuario, x_conta_id: str | None = None, method: st
     return get_contexto(request=req, credentials=_Credenciais(token), x_conta_id=x_conta_id, db=db)
 
 
-def test_admin_troca_email_aplica_senha_padrao_e_usuario_troca_depois(cenario):
+def test_admin_troca_email_gera_senha_provisoria_e_usuario_troca_no_login(cenario):
     db, conta_a, _, _, admin_a, leitor_a, _, _ = cenario
     ctx = exigir_admin_conta(_ctx_usuario(db, admin_a))
 
@@ -115,40 +116,53 @@ def test_admin_troca_email_aplica_senha_padrao_e_usuario_troca_depois(cenario):
     )
     assert resp.email == "novo.leitor@a.com.br"
     assert leitor_a.token_versao == versao_antes + 1
-    assert senhas.conferir(senhas.SENHA_PADRAO_TROCA_EMAIL, leitor_a.senha_hash)
-    assert senhas.SENHA_PADRAO_TROCA_EMAIL == "senha12345"
+    assert resp.senha_gerada and len(resp.senha_gerada) >= senhas.SENHA_MIN
+    assert resp.email_enviado is False  # sem envio de e-mail configurado no teste: a tela mostra a senha
+    assert senhas.conferir(resp.senha_gerada, leitor_a.senha_hash)
+    assert leitor_a.senha_provisoria is True
     assert not senhas.conferir("SenhaLeitor#123", leitor_a.senha_hash)
+    assert not senhas.conferir("senha12345", leitor_a.senha_hash)  # a senha fixa antiga não vale mais
 
-    # Login com novo e-mail e senha padrão funciona, e o usuário muda a senha se quiser
-    token_resp = login(LoginRequest(email="novo.leitor@a.com.br", password="senha12345"), request=_Pedido(), db=db)
-    ctx_leitor = get_contexto_sem_bloqueio(credentials=_Credenciais(create_access_token_usuario(leitor_a)), x_conta_id=None, db=db)
+    # Login com a provisória avisa a troca; até trocar, só as rotas da própria sessão atendem
+    token_resp = login(LoginRequest(email="novo.leitor@a.com.br", password=resp.senha_gerada), request=_Pedido(), db=db)
+    assert token_resp.trocar_senha is True
+    with pytest.raises(HTTPException) as bloqueio:
+        get_contexto(request=_Pedido(), credentials=_Credenciais(token_resp.access_token), x_conta_id=None, db=db)
+    assert bloqueio.value.status_code == 403
+    ctx_leitor = get_contexto_sem_bloqueio(credentials=_Credenciais(token_resp.access_token), x_conta_id=None, db=db)
+    assert ctx_leitor.senha_provisoria is True
+
+    # A nova precisa ser diferente da provisória
+    with pytest.raises(HTTPException) as igual:
+        trocar_senha(TrocarSenhaRequest(senha_atual=resp.senha_gerada, senha_nova=resp.senha_gerada), ctx=ctx_leitor, db=db)
+    assert igual.value.status_code == 400
+
     novo_token = trocar_senha(
-        TrocarSenhaRequest(senha_atual="senha12345", senha_nova="MinhaSenhaNova#99"),
+        TrocarSenhaRequest(senha_atual=resp.senha_gerada, senha_nova="MinhaSenhaNova#99"),
         ctx=ctx_leitor,
         db=db,
     )
-    assert token_resp.access_token and novo_token.access_token
     db.refresh(leitor_a)
     assert senhas.conferir("MinhaSenhaNova#99", leitor_a.senha_hash)
+    assert leitor_a.senha_provisoria is False and novo_token.trocar_senha is False
+    leitura = _Pedido()
+    leitura.method = "GET"
+    get_contexto(request=leitura, credentials=_Credenciais(novo_token.access_token), x_conta_id=None, db=db)
 
 
-def test_admin_troca_email_com_senha_personalizada_e_manter_email_nao_reseta(cenario):
+def test_redefinir_senha_e_manter_email_nao_reseta(cenario):
     db, _, _, _, admin_a, leitor_a, vis_a, _ = cenario
     ctx = exigir_admin_conta(_ctx_usuario(db, admin_a))
 
-    # Troca e-mail + senha informada explicitamente -> usa a senha informada
-    atualizar_usuario(
-        leitor_a.id,
-        UsuarioUpdate(email="leitor.custom@a.com.br", senha="SenhaCustom#123"),
-        ctx=ctx,
-        db=db,
-    )
-    assert senhas.conferir("SenhaCustom#123", leitor_a.senha_hash)
-    assert not senhas.conferir("senha12345", leitor_a.senha_hash)
+    # "Redefinir senha" sem trocar o e-mail -> nova provisória
+    versao = leitor_a.token_versao
+    resp = atualizar_usuario(leitor_a.id, UsuarioUpdate(redefinir_senha=True), ctx=ctx, db=db)
+    assert resp.senha_gerada and senhas.conferir(resp.senha_gerada, leitor_a.senha_hash)
+    assert leitor_a.senha_provisoria is True and leitor_a.token_versao == versao + 1
 
     # Alterar apenas nome (ou enviar o mesmo e-mail) NÃO redefine senha nem token_versao
     versao_vis = vis_a.token_versao
-    atualizar_usuario(
+    resp_vis = atualizar_usuario(
         vis_a.id,
         UsuarioUpdate(nome="Vis A Renomeado", email="VIS@A.COM.BR"),
         ctx=ctx,
@@ -156,7 +170,47 @@ def test_admin_troca_email_com_senha_personalizada_e_manter_email_nao_reseta(cen
     )
     assert vis_a.nome == "Vis A Renomeado"
     assert vis_a.token_versao == versao_vis
+    assert resp_vis.senha_gerada is None and resp_vis.email_enviado is None
     assert senhas.conferir("SenhaVis#1234", vis_a.senha_hash)
+    assert vis_a.senha_provisoria is False
+
+
+def test_cadastro_gera_senha_provisoria(cenario):
+    db, conta_a, _, super_admin, admin_a, _, _, _ = cenario
+    ctx = exigir_admin_conta(_ctx_usuario(db, admin_a))
+    resp = criar_usuario(UsuarioCreate(nome="Novo", email="novo@a.com.br", papel="LEITURA"), ctx=ctx, db=db)
+    novo = db.query(Usuario).filter(Usuario.email == "novo@a.com.br").one()
+    assert resp.senha_gerada and senhas.conferir(resp.senha_gerada, novo.senha_hash)
+    assert novo.senha_provisoria is True and resp.senha_provisoria is True
+    # Senha enviada no corpo (cliente antigo) é ignorada
+    resp2 = criar_usuario(UsuarioCreate(nome="Outro", email="outro@a.com.br", papel="ADMIN", senha="Qualquer#12345"),
+                          ctx=ctx, db=db)
+    outro = db.query(Usuario).filter(Usuario.email == "outro@a.com.br").one()
+    assert not senhas.conferir("Qualquer#12345", outro.senha_hash)
+    assert senhas.conferir(resp2.senha_gerada, outro.senha_hash)
+
+    ctx_sa = exigir_super_admin(_ctx_usuario(db, super_admin))
+    resp_sa = criar_super_admin(SuperAdminCreate(nome="SA Novo", email="sa.novo@trilan.com.br"), ctx=ctx_sa, db=db)
+    sa = db.query(Usuario).filter(Usuario.email == "sa.novo@trilan.com.br").one()
+    assert sa.senha_provisoria is True and senhas.conferir(resp_sa.senha_gerada, sa.senha_hash)
+
+
+def test_senha_provisoria_formato_e_aleatoria():
+    geradas = {senhas.gerar_senha_provisoria() for _ in range(50)}
+    assert len(geradas) == 50
+    for senha in geradas:
+        senhas.validar_senha_nova(senha)  # passa na regra de senha do painel
+        assert len(senha) == 14 and senha.count("-") == 2
+        assert not set(senha) & set("0O1lI")
+
+
+def test_email_da_senha_provisoria_tem_a_senha_e_o_painel():
+    from services.senha_provisoria import montar_mensagem
+    usuario = Usuario(nome="Maria", email="maria@a.com.br")
+    msg = montar_mensagem(usuario, "Abcd-Efgh-Jkmn", "novo", "Trilan <naoresponda@trilan.com.br>")
+    texto = msg.get_body(preferencelist=("plain",)).get_content()
+    assert "Abcd-Efgh-Jkmn" in texto and "maria@a.com.br" in texto and "http" in texto
+    assert msg["To"] == "maria@a.com.br"
 
 
 def test_nao_admin_bloqueado_e_validacoes_de_conflito_e_conta(cenario):
@@ -198,9 +252,9 @@ def test_super_admin_troca_email_usuario_de_conta_e_super_admin(cenario):
 
     # SUPER_ADMIN operando dentro de uma conta (via X-Conta-ID)
     ctx_conta = exigir_admin_conta(_ctx_usuario(db, super_admin, x_conta_id=str(conta_a.id)))
-    atualizar_usuario(vis_a.id, UsuarioUpdate(email="vis.super@a.com.br"), ctx=ctx_conta, db=db)
+    r_vis = atualizar_usuario(vis_a.id, UsuarioUpdate(email="vis.super@a.com.br"), ctx=ctx_conta, db=db)
     assert vis_a.email == "vis.super@a.com.br"
-    assert senhas.conferir("senha12345", vis_a.senha_hash)
+    assert senhas.conferir(r_vis.senha_gerada, vis_a.senha_hash) and vis_a.senha_provisoria is True
 
     # SUPER_ADMIN alterando outro SUPER_ADMIN (ou próprio super admin)
     outro_sa = Usuario(
@@ -220,7 +274,7 @@ def test_super_admin_troca_email_usuario_de_conta_e_super_admin(cenario):
     )
     assert resp.email == "outro.novo@trilan.com.br"
     assert outro_sa.token_versao == 2
-    assert senhas.conferir("senha12345", outro_sa.senha_hash)
+    assert senhas.conferir(resp.senha_gerada, outro_sa.senha_hash) and outro_sa.senha_provisoria is True
 
     # E-mail duplicado em super admin -> 409
     with pytest.raises(HTTPException) as erro_409:

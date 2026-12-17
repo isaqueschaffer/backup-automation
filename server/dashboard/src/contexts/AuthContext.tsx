@@ -16,6 +16,9 @@ export interface AuthCtx {
   login: (email: string | null, password: string) => Promise<void>;
   logout: () => void;
   recarregarMe: () => Promise<void>;
+  // Senha digitada no login, só na memória: a troca obrigatória da senha provisória não pede de novo
+  senhaDoLogin: string | null;
+  esquecerSenhaDoLogin: () => void;
   contaSelecionadaId: string | null; // só super admin
   escolherConta: (contaId: string | null) => void;
 }
@@ -32,6 +35,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   });
 
   const [me, setMe] = useState<Me | null>(null);
+  const [senhaDoLogin, setSenhaDoLogin] = useState<string | null>(null);
+  const esquecerSenhaDoLogin = useCallback(() => setSenhaDoLogin(null), []);
 
   const [contaSelecionadaId, setContaSelecionadaId] = useState<string | null>(() => {
     try {
@@ -53,6 +58,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(
     async (email: string | null, password: string) => {
       const data = await apiLogin(email, password);
+      setSenhaDoLogin(data.trocar_senha ? password : null);
       try {
         localStorage.setItem("trilan_token", data.access_token);
         sessionStorage.removeItem(NOTIF_POPUP_KEY); // login novo: o pop-up de notificações deve aparecer de novo
@@ -73,6 +79,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // localStorage indisponível
     }
     setMe(null);
+    setSenhaDoLogin(null);
     setContaSelecionadaId(null);
     setIsAuthenticated(false);
   }, []);
@@ -163,6 +170,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         login,
         logout,
         recarregarMe,
+        senhaDoLogin,
+        esquecerSenhaDoLogin,
         contaSelecionadaId,
         escolherConta,
       }}
