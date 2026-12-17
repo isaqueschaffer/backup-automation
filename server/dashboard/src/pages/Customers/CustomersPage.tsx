@@ -15,7 +15,7 @@ import { useRotulos, useSomenteLeitura } from "../../contexts/AuthContext";
 // Lista plana de Clientes: um clique abre o detalhe (/clientes/:id)
 export default function CustomersPage() {
   const { singular, plural, singularMin, pluralMin } = useRotulos();
-  const somenteLeitura = useSomenteLeitura();
+  const somenteLeitura = useSomenteLeitura("clientes");
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);

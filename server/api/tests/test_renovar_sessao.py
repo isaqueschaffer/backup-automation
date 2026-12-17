@@ -45,7 +45,7 @@ def test_renova_usuario_com_email():
     from config import settings
     from routers.auth_router import renovar
 
-    usuario = SimpleNamespace(id=uuid4(), token_versao=3)
+    usuario = SimpleNamespace(id=uuid4(), token_versao=3, senha_provisoria=False)
     resp = renovar(ctx=_ctx(usuario.id), db=_Db(usuario))
     payload = jwt.decode(resp.access_token, settings.SECRET_KEY, algorithms=[ALGORITHM])
     assert payload["sub"] == str(usuario.id)

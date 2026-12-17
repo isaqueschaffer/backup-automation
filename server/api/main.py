@@ -257,6 +257,7 @@ _MIGRACOES_COLUNAS = [
     # Notificações por e-mail escolhidas por usuário (admins atuais começam ligados, ver abaixo)
     ("usuarios", "notif_email", "ALTER TABLE usuarios ADD COLUMN notif_email BOOLEAN NOT NULL DEFAULT FALSE;"),
     ("usuarios", "notif_tipos", "ALTER TABLE usuarios ADD COLUMN notif_tipos JSON;"),
+    ("usuarios", "senha_provisoria", "ALTER TABLE usuarios ADD COLUMN senha_provisoria BOOLEAN NOT NULL DEFAULT FALSE;"),
     # Agenda do backup diária/semanal/mensal no Cliente, na Máquina e no Equipamento (30/11/2026)
     ("client_groups", "agenda_frequencia", "ALTER TABLE client_groups ADD COLUMN agenda_frequencia VARCHAR(10) NOT NULL DEFAULT 'DIARIA';"),
     ("client_groups", "agenda_dia_semana", "ALTER TABLE client_groups ADD COLUMN agenda_dia_semana INTEGER;"),
@@ -281,6 +282,8 @@ _MIGRACOES_COLUNAS = [
     # Integração com o GLPI: entidade ligada ao Cliente (14/12/2026)
     ("client_groups", "glpi_entidade_id", "ALTER TABLE client_groups ADD COLUMN glpi_entidade_id INTEGER;"),
     ("client_groups", "glpi_entidade_nome", "ALTER TABLE client_groups ADD COLUMN glpi_entidade_nome VARCHAR(500);"),
+    # Operações que o ADMIN da conta (e os demais usuários dela) não podem fazer, escolhidas pelo super admin (16/12/2026)
+    ("contas", "operacoes_bloqueadas", "ALTER TABLE contas ADD COLUMN operacoes_bloqueadas JSON NOT NULL DEFAULT '[]';"),
     # Abertura automática de chamado no GLPI (16/12/2026)
     ("client_groups", "glpi_auto_ativo", "ALTER TABLE client_groups ADD COLUMN glpi_auto_ativo BOOLEAN NOT NULL DEFAULT FALSE;"),
     ("client_groups", "glpi_auto_tipos", "ALTER TABLE client_groups ADD COLUMN glpi_auto_tipos JSON;"),
@@ -543,9 +546,10 @@ app.include_router(mcp_oauth.router)
 RUN_CLOSER_INTERVAL_SECONDS = 30
 # Contas: e-mails de 7/3/1 dia e do vencimento (marcos em contas.avisos_enviados)
 VENCIMENTOS_INTERVAL_SECONDS = 3600
-# Notificações do painel (licença UNM2000, backup com falha, agente offline...): abre, atualiza e resolve; a de
-# licença também manda e-mail (1 por dia corrido, dedup em notificacoes.ultimo_email_em) quando faltam <= 10 dias
-NOTIFICACOES_INTERVAL_SECONDS = 600
+# Notificações do painel (licença UNM2000, backup com falha, agente offline...): abre, atualiza e resolve a cada
+# 15 min. Os e-mails vão para uma fila e saem juntos, um por pessoa e por dia, às 7h de Brasília
+# (services/notificacoes.enviar_resumo_diario, que roda como a última etapa deste laço)
+NOTIFICACOES_INTERVAL_SECONDS = 900
 # Histórico: a cada minuto grava que a API está de pé (um buraco vira o período "sistema fora do ar"); de hora em
 # hora apaga o detalhe vencido (services/historico.py)
 HISTORICO_INTERVAL_SECONDS = 60

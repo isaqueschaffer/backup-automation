@@ -26,7 +26,9 @@ const statusDaMaquina = (m: Machine) => (!m.active ? "DESATIVADO" : m.is_online 
 
 export default function MachinesPage() {
   const { singular, singularMin } = useRotulos();
-  const somenteLeitura = useSomenteLeitura();
+  const somenteLeitura = useSomenteLeitura("maquinas");
+  const semAgentes = useSomenteLeitura("agentes");
+  const semBackups = useSomenteLeitura("backups");
   const [machines, setMachines] = useState<Machine[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [loading, setLoading] = useState(true);
@@ -155,19 +157,23 @@ export default function MachinesPage() {
             title="Planilha com processador, memória, placa de vídeo, sistema e discos de cada máquina da lista">
             <FileSpreadsheet size={15} /> {exportando ? "Gerando…" : "Exportar inventário"}
           </button>
-          {!somenteLeitura && (<>
+          {!semAgentes && (
             <button className="btn btn-secondary" onClick={() => handleBulk("restart")} disabled={bulkBusy}
               title="Reinicia o agente de todas as máquinas online">
               <RotateCcw size={15} /> Reiniciar todas
             </button>
+          )}
+          {!semBackups && (
             <button className="btn btn-secondary" onClick={() => handleBulk("backup")} disabled={bulkBusy}
               title="Dispara o backup em todas as máquinas online">
               <Play size={15} /> Backup de todas
             </button>
+          )}
+          {!somenteLeitura && (
             <button className="btn btn-primary" onClick={() => setShowCreate(true)}>
               <Plus size={15} /> Nova Máquina
             </button>
-          </>)}
+          )}
         </div>
       </div>
 

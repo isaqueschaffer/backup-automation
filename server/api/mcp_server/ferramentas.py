@@ -19,6 +19,7 @@ CAMPO_CONTA = "contexto_conta_id"
 _DEPS_CONTEXTO = {
     _auth.get_contexto,
     _auth.get_contexto_teste,
+    _auth.get_contexto_visualizador,
     _auth.get_contexto_sem_bloqueio,
     _auth.exigir_super_admin,
     _auth.exigir_admin_conta,

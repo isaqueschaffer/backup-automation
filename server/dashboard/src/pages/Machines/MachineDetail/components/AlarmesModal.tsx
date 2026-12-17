@@ -43,7 +43,7 @@ export default function AlarmesModal({ machineId, nvrId, nvrName, onClose }: {
 
   const { toast } = useToast();
   const confirmar = useConfirm();
-  const somenteLeitura = useSomenteLeitura();
+  const somenteLeitura = useSomenteLeitura("alarmes");
   const [enviando, setEnviando] = useState<string | null>(null);
   const [busca, setBusca] = useState("");
 

@@ -9,6 +9,13 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-17] — Merge da `producao` no `isaque` (publicações da Helena e do Wellington)
+
+- **Entrou:** 27 commits da `producao` (PRs #11 a #20): agente 1.2.1 (UNM2000), relatório mensal e PDFs, senha provisória com troca obrigatória, operações bloqueáveis por conta, e-mail pelo Resend, e-mail diário das notificações, deploy só do que mudou.
+- **Auditoria:** sem data com fuso, sem segredo e sem rota sem filtro de conta nas linhas novas; compose sem mudança; `requirements.txt` ganhou `reportlab==5.1.3`.
+- **Conflitos resolvidos mantendo os dois lados:** migrações do `main.py` (`contas.operacoes_bloqueadas` + colunas do GLPI automático), etapas de `verificar_notificacoes` (resumo diário e, por último, os chamados do GLPI), `test_pool_e_datas.py` (13 etapas) e este changelog.
+- **Ajuste:** `PUT /api/v1/clients/{id}/glpi-automatico` passa a exigir a operação `glpi` (bloqueável por conta, como as outras rotas de escrita do GLPI); a janela "Automático" fica só leitura quando a operação está bloqueada.
+
 ### [2026-12-16] — Chamados automáticos no GLPI: câmera offline (com imagem) e registro semanal do backup
 
 - **Pedido:** abrir chamado sozinho no GLPI, com base no histórico de chamados; por enquanto só para câmera offline (com a imagem de referência) e para registrar o backup das configurações uma vez por semana.
@@ -20,6 +27,106 @@ nova entrada que cite a antiga.
 - **Banco:** `client_groups.glpi_auto_ativo/glpi_auto_tipos/glpi_auto_desde/glpi_backup_ativo/glpi_backup_desde/glpi_backup_chamado_em/glpi_backup_chamado_id/glpi_auto_chamados`, `notificacoes.glpi_chamado_id/glpi_situacao` (migração inline).
 - **Rotas:** `GET/PUT /api/v1/clients/{id}/glpi-automatico` (só a equipe da plataforma). Cliente GLPI: acompanhamento (`Timeline/Followup`), solução (`Timeline/Solution`), atribuição (`TeamMember`), imagem no texto e leitura do histórico com ids de categoria e equipe.
 - **Arquivos:** `services/glpi_automatico.py` (novo), `services/glpi.py`, `services/notificacoes.py` (etapa final da tarefa), `routers/glpi.py`, `routers/customers.py`, `models.py`, `schemas.py`, `main.py`, `tests/test_glpi_automatico.py` (novo), `tests/test_pool_e_datas.py`, `dashboard/src/api/glpi.ts`, `api/types.ts`, `components/glpi/GlpiAutomaticoModal.tsx` (novo), `ChamadosGlpi.tsx`, `CustomerDetail/index.tsx`.
+### [2026-12-17] — Relatório mensal por Cliente/Setor e senha provisória gerada pelo sistema
+
+- **Pedido**: aproveitar o histórico para um relatório mensal de cada Cliente/Setor, baixado por botão; e, ao cadastrar um usuário, gerar uma senha aleatória e obrigar a troca no primeiro login.
+- **Relatório mensal**: botão "Relatório mensal" na tela do Cliente abre a escolha do mês (padrão: último mês fechado; o mês atual aparece "até hoje") e baixa um PDF com disponibilidade de cada máquina, ocorrências do mês e equipamentos com problema (sem backups), mais CPU/RAM/disco do servidor. Gerado só quando pedido, para qualquer papel, e divide o limite de 2 relatórios simultâneos com o relatório geral. Rotas `GET /clients/{id}/relatorio-mensal/meses` e `GET /clients/{id}/relatorio-mensal?mes=AAAA-MM`.
+- **Senha provisória**: o cadastro de usuário (Minha Conta, super admins e primeiro admin de conta nova) não pede mais senha; o sistema gera uma (ex.: `Kp7m-Qx3t-Hn9w`), mostra uma vez com botão de copiar e manda por e-mail à pessoa. O mesmo vale ao marcar "Redefinir a senha" e ao trocar o e-mail de alguém. No primeiro login a pessoa só passa da tela de troca obrigatória; até trocar, o servidor recusa (403) todas as rotas do painel menos `/auth/me`, `/auth/renovar` e `/auth/trocar-senha`. A nova senha precisa ser diferente da atual. Usuários existentes não mudam.
+- **Mudança de API**: `POST /conta/usuarios`, `POST /admin/super-admins` e o `admin` de `POST /admin/contas` ignoram `senha`; nos PUT, `senha` deu lugar a `redefinir_senha`. A senha padrão `senha12345` na troca de e-mail (antes de 17/12) acabou.
+- **Arquivos**: `models.py`/`main.py` (`usuarios.senha_provisoria`), `auth.py`, `routers/auth_router.py`, `routers/conta.py`, `routers/contas_admin.py`, `routers/customers.py`, `schemas.py`, `config.py` (`PAINEL_URL`), `services/senhas.py`, `services/contas.py`, `services/senha_provisoria.py` (novo), `services/relatorio_mensal.py` (novo), `services/relatorio_pdf.py` (`gerar_pdf_mensal`); painel: `TrocaSenhaObrigatoria.tsx`, `SenhaGeradaModal.tsx`, `RelatorioMensalModal.tsx` (novos), `UsuariosSection.tsx`, `ContasPage.tsx`, `ContaFormModal.tsx`, `AuthContext.tsx`, `App.tsx`; testes `test_relatorio_mensal.py` (novo), `test_usuario_troca_email.py`.
+
+---
+
+### [2026-12-17] — Senha enable da OLT Hot Beach You recusada (agente 1.2.1)
+
+- **Problema**: a OLT FiberHome da Hot Beach You (prompt `fiberhome#`, 192.168.90.3) respondia "Bad Password" ao enable do agente, mas aceitava a mesma senha digitada no terminal. Usuário, senha do login, campo "Senha enable" (redigitado em 17/12) e o caminho painel → servidor → agente foram conferidos e estavam certos; o prompt `fiberhome#` já era reconhecido desde a 1.1.100.
+- **Causa provável**: a forma de envio. O agente mandava a senha enable inteira de uma vez com CR LF; uma pessoa digita letra a letra. Não deu para confirmar sem testar na OLT.
+- **Correção**: quando a OLT recusa a senha enable e pede de novo na mesma sessão, o agente tenta mais uma vez letra a letra (50 ms entre letras) e só com CR no fim; se der certo, lembra a OLT e passa a começar assim. No máximo 2 tentativas por sessão (a OLT bloqueia com 5). A espera depois da senha enable termina também no novo pedido de senha, sem esperar o tempo-limite. As outras OLTs não mudam.
+- **Arquivos**: `agent/src/olt/unm_telnet.py` (`SessaoOlt._enviar_enable`, `entrar`), `agent/tests/test_unm_telnet.py` (3 testes). Versão 1.2.1 (updater.py, installer.iss, package.json).
+
+---
+
+### [2026-12-16] — Imagem da noite do Digifort só pelo super admin
+
+- **Pedido**: o Digifort não deve permitir a captura da imagem da noite a quem não for super admin.
+- **Por quê**: no Digifort a "noite" é uma captura ao vivo gravada como imagem da noite; feita fora de hora vira uma imagem diurna que passa a valer como referência noturna.
+- **Correção**: `POST .../test-rtsp?modo=noite` em equipamento DIGIFORT responde 403 para quem não é super admin (inclusive pela IA via MCP); na Galeria de câmeras, o bloco "Imagem da noite" e o botão da noite de cada câmera somem para esses usuários. A referência e o teste ao vivo continuam como antes; DEFENSE e NVR não mudam.
+- **Arquivos**: `server/api/routers/equipamentos.py` (`_preparar_teste_rtsp`), `NVRCamerasGalleryModal.tsx`, `tests/test_visualizador.py` (`test_noite_do_digifort_so_super_admin`).
+
+---
+
+### [2026-12-16] — "Reenviar e-mail" de máquina de Cliente usava os e-mails da máquina (vazios)
+
+- **Problema**: o botão "Reenviar e-mail" do histórico de backups respondia 500 ("Verifique os logs e configurações SMTP") nas máquinas "FOZ SERVER OLT" e "Hot Beach You OLT". O log mostrava `No valid recipients configured ... (received: [])`: a rota usava `machine.email_to`, mas máquina vinculada a Cliente não tem e-mails próprios (eles são do Cliente, e a edição da máquina recusa mudá-los). O envio automático, por rodada, já usava os do Cliente. Não tinha relação com o Resend.
+- **Correção**: `POST /api/v1/backups/{id}/resend-email` usa os e-mails do Cliente quando a máquina tem Cliente (avulsa continua com os da máquina). Sem nenhum destinatário, responde 400 com o motivo ("Nenhum e-mail de destino cadastrado no cliente X"), em vez de 500 falando de SMTP.
+- **Arquivos**: `server/api/routers/backups.py`, `server/api/tests/test_email_saude.py`.
+
+---
+
+### [2026-12-16] — Deploy da produção só do que mudou
+
+- **Problema**: cada deploy levava de 15 a 30 min, porque o CI sempre refazia Backend e Frontend, um depois do outro, e cada build leva de 8 a 17 min na VM. Medido pelos logs do Dokploy: o Dokploy cria um BuildKit novo a cada deploy e o apaga no fim, então todo build baixa de novo a imagem `railpack-builder` (~310 MB, 3 a 4 min), reinstala Python/Node e todos os pacotes (`pip install` de 2 a 5 min, com a rede da VM entre 30 kB/s e 2 MB/s) e exporta a imagem (~1,5 min).
+- **Correção**: o job "Deploy no Dokploy" compara o commit com o último CI verde da `producao` (e não só com o push anterior, para levar junto o que um deploy que falhou deixou para trás) e faz o deploy só de quem mudou: `server/api` -> Backend, `server/dashboard` -> Frontend. Mudança só no agente, em documentação ou no CI não vai ao Dokploy. Execução manual (`gh workflow run CI --ref producao`) ou base desconhecida continua fazendo os dois. O `server/deploy_producao.ps1` espera só os deploys que o push dispara e sai logo se nenhum.
+- **Próximo passo possível**: trocar o build de Railpack para os Dockerfiles do repositório, para usar o cache do Docker da VM (build de 1 a 2 min quando os pacotes não mudam).
+- **Arquivos**: `.github/workflows/ci.yml`, `server/deploy_producao.ps1`, `tools/publicar_producao.ps1`, `CLAUDE.md`, `docs/PUBLICAR_NA_PRODUCAO.md`, `.agents/rules/git-deploy.md`.
+
+---
+
+### [2026-12-16] — Envio de e-mail pelo Resend (SMTP vira reserva)
+
+- **Pedido**: incluir o Resend no envio de e-mails.
+- **Como funciona**: com `RESEND_API_KEY` no ambiente do Backend, todos os e-mails (relatório de backup por máquina e por Cliente, respostas encadeadas com as imagens das câmeras offline, notificações e avisos de vencimento da conta) saem pela API HTTP do Resend, com o mesmo texto, HTML, anexos e cabeçalhos `Message-ID`/`In-Reply-To`/`References`. Repete em erro de rede, 429 e 5xx (3 tentativas); erro de dados (4xx) não repete. Usa `Idempotency-Key` = Message-ID, para não duplicar o e-mail se a resposta se perder. Se o Resend falhar e houver SMTP configurado, o envio cai no SMTP (com o remetente do SMTP). Sem a chave, nada muda: só SMTP.
+- **Remetente**: `RESEND_FROM` (ex. `Trilan Backups <backups@dominio.com.br>`); vazio = o e-mail do SMTP. O domínio precisa estar verificado no Resend.
+- **Painel**: a tela de Configurações avisa quando o envio está pelo Resend e mostra o remetente (`GET /api/v1/settings` ganhou `resend_ativo` e `resend_remetente`; a chave nunca sai do servidor).
+- **Para ligar na produção**: criar `RESEND_API_KEY` (e `RESEND_FROM`) na aba Environment do Backend no Dokploy e fazer o redeploy do Backend.
+- **Arquivos**: `server/api/{config.py, schemas.py, routers/settings_router.py, services/email_service.py}`, `server/api/tests/test_email_resend.py`, `server/dashboard/src/{api/types.ts, pages/Settings.tsx}`, `PROJECT_SPEC.md`.
+
+---
+
+### [2026-12-16] — Super admin escolhe o que o administrador de cada conta pode fazer
+
+- **Pedido**: depois de criada a conta, o super admin seleciona quais operações o ADMIN da conta pode fazer; o super admin, ao entrar em qualquer conta, tem acesso a tudo.
+- **Decisões (perguntadas)**: controle por grupo (10 grupos); contas existentes e novas começam com tudo liberado; o botão da operação bloqueada some do painel (e o servidor responde 403, inclusive pela IA via MCP); o bloqueio é o teto da conta inteira (sem "Máquinas", o visualizador também perde o "Renomear"). Ver, consultar, testar conexão e escolher os próprios e-mails continuam sempre liberados.
+- **Servidor**: coluna `contas.operacoes_bloqueadas` (JSON, guarda o que está bloqueado, então grupo novo nasce liberado), `services/permissoes.py` (grupos), `Contexto.operacoes_bloqueadas`/`pode_operacao` e a dependência `operacao(grupo)` em todas as rotas de escrita do painel (55 rotas). `PUT /admin/contas/{id}` aceita `operacoes_bloqueadas`; `GET /admin/operacoes` lista os grupos; `/auth/me` traz os bloqueios.
+- **Painel**: seção "O que o administrador da conta pode fazer" na página da conta (super admin); `useSomenteLeitura("<grupo>")` esconde os botões em Clientes, Máquinas, equipamentos (cards, galeria, antenas, PABX), backups (inclusive reenviar e-mail), reinício de agentes, usuários, notificações, dashboards, GLPI e comandos de alarme.
+- **Testes**: `test_operacoes_conta.py` (novo; falha se uma rota de escrita nova ficar sem grupo) e o item 8b do `test_isolamento_contas.py` (bloqueio, super admin dentro da conta, desbloqueio), rodado também localmente num PostgreSQL.
+- **Breaking change**: nenhum (tudo liberado por padrão).
+
+---
+
+### [2026-12-16] — Visualizador renomeia máquina e escolhe os próprios e-mails; relatório geral do Cliente/Setor em PDF; notificações num e-mail por dia
+
+- **Pedido**: o visualizador poder mudar o nome da máquina e escolher quais notificações recebe; qualquer usuário gerar o relatório geral do setor na hora em que pedir (sem sobrecarregar o servidor); e-mails de notificação num só e não separados, uma vez por dia, com as notificações do painel atualizadas a cada 15 min.
+- **Visualizador**: nova dependência `get_contexto_visualizador` (ADMIN e VISUALIZADOR passam; LEITURA e conta vencida não), usada só em `PUT /machines/{id}/nome` (só o nome; reaproveita o `update_machine`, então entra na Auditoria e move a pasta de imagens) e `PUT /notificacoes/minhas` (só o `notif_email`/`notif_tipos` do próprio usuário). Painel: botão "Renomear" no cabeçalho da máquina e o quadro "O que eu recebo por e-mail" na página Notificações. O "Editar máquina" e o resto do cadastro continuam fechados ao visualizador.
+- **Relatório geral**: `GET /clients/{id}/relatorio-pdf`, para qualquer papel, botão "Relatório PDF" na página do Cliente/Setor. Página de resumo (máquinas online, câmeras/ONUs/ramais online, situação de cada equipamento) e depois o detalhe de cada gravador, OLT e PABX, com os mesmos blocos do PDF do equipamento. Gerado só quando pedido, com a última leitura guardada (nada é pedido aos agentes) e no máximo 2 ao mesmo tempo (429 além disso).
+- **E-mail diário**: `_enviar_email` (services/notificacoes.py) não envia mais: põe o aviso na fila `notificacoes_email_fila`. A última etapa da verificação, `enviar_resumo_diario`, às 7h de Brasília manda um e-mail por destinatário com os avisos dele (mesmo filtro de tipo e máquina de antes). As regras de quando um aviso "envia e-mail" (ao abrir, um por dia enquanto continuar, ONUs novas...) não mudaram; só passaram a sair juntas. O horário foi escolha nossa (a pedido de "uma vez por dia"): `HORA_RESUMO_UTC`.
+- **Verificação**: `NOTIFICACOES_INTERVAL_SECONDS` 600 -> 900 (15 min). OLT, PABX, antenas e alarmes continuam atualizando na hora em que o agente manda o status.
+- **Arquivos**: `server/api/auth.py`, `mcp_server/ferramentas.py`, `models.py` (`NotificacaoEmailFila`), `schemas.py` (`MachineRenomear`, `MinhasNotificacoes`), `routers/machines.py`, `routers/notificacoes.py`, `routers/customers.py`, `services/notificacoes.py`, `services/relatorio_pdf.py` (`gerar_pdf_setor`), `main.py`; painel: `api/client.ts`, `MachineHeader.tsx`, `RenomearMaquinaModal.tsx`, `CustomerHeader.tsx`, `CustomerDetail/index.tsx`, `NotificacoesPage.tsx`, `MinhasNotificacoesCard.tsx`, `NotificacoesUsuarioCampo.tsx`, `AvisoConta.tsx`. Testes: `test_resumo_diario_notificacoes.py` (novo), `test_visualizador.py`, `test_relatorio_pdf.py`, `test_pool_e_datas.py`, `test_isolamento_contas.py`.
+- **Nova tentativa**: se o SMTP recusar o e-mail diário, ele é tentado de novo 1 hora depois, mais 2 vezes (tabela `notificacoes_email_reenvio`, `reenviar_resumos_pendentes`); na 3ª falha fica só no log.
+- **Breaking change**: os alertas por e-mail deixam de chegar na hora; chegam todos às 7h do dia seguinte.
+
+---
+
+### [2026-12-15] — OLT UNM2000: aceita OLT com prompt diferente de "Admin" (Hot Beach You)
+
+- **Problema**: o "Testar conexão" de uma OLT FiberHome dava "senha enable recusada pela OLT" mesmo com a senha certa (conferida à mão no PuTTY). O agente só reconhecia o prompt `Admin#`; essa OLT mostra `fiberhome#` depois do `enable`, então esperava 20 s e acusava senha errada. A mensagem também escondia o que a OLT respondeu.
+- **Correção**: o prompt do modo privilegiado passa a aceitar qualquer nome de equipamento (`Admin#`, `Admin(config)#`, `fiberhome#`...), só na última linha do que chegou e sem espaço no nome. Quando o enable é de fato recusado, a mensagem agora traz o trecho da resposta da OLT.
+- **Arquivos**: `agent/src/olt/unm_telnet.py` (`_RE_PROMPT`, `entrar`), `agent/tests/test_unm_telnet.py` (3 testes novos).
+- **Versão**: agente 1.2.0 (a versão do `package.json` sobe junto e aparece no painel). Nada mais muda no servidor.
+- **Breaking change**: nenhum.
+
+---
+
+### [2026-12-15] — Botão "PDF" por equipamento (OLT, NVR, Digifort, Defense e PABX)
+
+- **Pedido**: gerar um PDF com as informações de cada equipamento.
+- **Conteúdo**: OLT = ONUs offline (inclui sem energia e falha) e online, com nome, MAC/serial, porta e sinal; NVR, Digifort e Defense = câmeras com canal, nome, IP, online/offline e gravação; PABX = ramais e troncos com status. Cabeçalho com cliente, máquina e a hora da leitura em horário de Brasília; os problemas vêm primeiro.
+- **Dados**: sempre a última leitura guardada, sem pedir leitura nova ao agente. Nas câmeras, o online/offline é o guardado e a hora no cabeçalho é a da última verificação da gravação (`gravacao_lida_em`), porque o online/offline não guarda hora própria.
+- **API**: `GET /api/v1/machines/{id}/equipamentos/{nvr_id}/relatorio-pdf` (rota com `ctx`, isolamento por conta; caso novo em `test_isolamento_contas.py`). Dependência nova: `reportlab==5.1.3` (`requirements.txt`). Sem migração de banco nem mudança no agente.
+- **Arquivos**: `server/api/services/relatorio_pdf.py` (novo), `server/api/routers/equipamentos.py`, `server/api/requirements.txt`, `server/api/tests/{test_relatorio_pdf.py (novo), test_isolamento_contas.py}`, `server/dashboard/src/api/client.ts`, `server/dashboard/src/pages/Machines/MachineDetail/components/EqCard.tsx`, `PROJECT_SPEC.md`.
+- **Breaking change**: nenhum. Fora do botão: HikCentral, Mikrotik, antenas e câmera avulsa não têm PDF.
+
+---
 
 ### [2026-12-14] — Registrar horas nos chamados do GLPI
 

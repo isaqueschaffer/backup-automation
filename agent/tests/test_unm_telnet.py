@@ -1,6 +1,7 @@
 """Interpretacao das respostas do CLI da OLT FiberHome (amostras conferidas numa OLT real) e selecao das OLTs."""
 import sys
 import unittest
+from unittest import mock
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -156,7 +157,8 @@ class TestUnmTelnet(unittest.TestCase):
         self.assertEqual(u.parse_authorization(AUTORIZACAO_FOZ)[(1, 3, 1)]["serial"], "FHTTfe24aaaa")
 
     def test_prompt_de_todos_os_modos(self):
-        for prompt in ("Admin# ", "Admin\\onu# ", "Admin(config)# ", "Admin(config-if-pon-1/1/1)#"):
+        for prompt in ("Admin# ", "Admin\\onu# ", "Admin(config)# ", "Admin(config-if-pon-1/1/1)#",
+                       "fiberhome# ", "fiberhome(config)# "):
             self.assertTrue(u._RE_PROMPT.search("resposta\n" + prompt), prompt)
         self.assertIsNone(u._RE_PROMPT.search("linha com # no meio e mais texto"))
 
@@ -371,6 +373,8 @@ class _SockFalso:
         self.pendente = [roteiro[0].encode()]
         self.resto = [r.encode() for r in roteiro[1:]]
         self.enviados = []
+        self.envios_brutos = []
+        self.parcial = b""
 
     def settimeout(self, _):
         pass
@@ -381,7 +385,13 @@ class _SockFalso:
         raise u.socket.timeout()
 
     def sendall(self, dados):
-        self.enviados.append(dados.decode().strip())
+        # Uma linha so termina no CR: a senha digitada letra a letra vira uma linha so
+        self.envios_brutos.append(dados)
+        self.parcial += dados
+        if b"\r" not in dados:
+            return
+        self.enviados.append(self.parcial.decode().strip())
+        self.parcial = b""
         if self.resto:
             self.pendente.append(self.resto.pop(0))
 
@@ -431,6 +441,64 @@ class TestLoginTelnet(unittest.TestCase):
         s.comando = lambda *a, **k: ""
         s.entrar("admin", "x", "y")
         self.assertEqual(s.sock.enviados[:4], ["admin", "x", "enable", "y"])
+
+    def test_prompt_com_outro_nome_depois_do_enable(self):
+        # OLT com o nome "fiberhome" (e nao "Admin"): o enable e aceito (Hot Beach You, 15/12/2026)
+        s = _sessao(["Login: ", "admin\r\nPassword: ", "\r\nUser> ", "Password: ", "\r\nfiberhome# "])
+        s.comando = lambda *a, **k: ""
+        s.entrar("admin", "x", "y")
+        self.assertEqual(s.sock.enviados[:4], ["admin", "x", "enable", "y"])
+
+    def test_prompt_nao_pega_cerquilha_no_meio_da_resposta(self):
+        self.assertFalse(u._RE_PROMPT.search("ONU # 3 ativa\nalgo ruim #\nmais texto"))
+        self.assertFalse(u._RE_PROMPT.search("Password: "))
+        self.assertFalse(u._RE_PROMPT.search("User> "))
+
+    def test_enable_recusado_mostra_a_resposta_da_olt(self):
+        s = _sessao(["Login: ", "admin\r\nPassword: ", "\r\nUser> ", "Password: ", "\r\nbad password\r\nUser> "])
+        s.comando = lambda *a, **k: ""
+        with self.assertRaises(PermissionError) as c:
+            s.entrar("admin", "x", "y")
+        self.assertIn("senha enable recusada", str(c.exception))
+        self.assertIn("bad password", str(c.exception))
+
+    def test_enable_recusado_tenta_de_novo_digitando(self):
+        # Hot Beach You (17/12/2026): a OLT pede a senha de novo na mesma sessao; digitada, ela aceita
+        u._enable_digitado.clear()
+        recusa = "***** Bad Password... Please retry Attempt 1 in current session. Password: "
+        s = _sessao(["Login: ", "admin\r\nPassword: ", "\r\nUser> ", "Password: ", recusa, "*****\r\n\r\nfiberhome#"])
+        s.ip = "192.168.90.3"
+        s.comando = lambda *a, **k: ""
+        with mock.patch.object(u.time, "sleep"):
+            s.entrar("admin", "x", "senha")
+        self.assertEqual(s.sock.enviados[:5], ["admin", "x", "enable", "senha", "senha"])
+        self.assertIn(b"s", s.sock.envios_brutos)            # a segunda foi letra a letra
+        self.assertEqual(s.sock.envios_brutos[-1], b"\r")     # e so com CR no fim
+        self.assertIn("192.168.90.3", u._enable_digitado)
+        u._enable_digitado.clear()
+
+    def test_enable_recusado_duas_vezes_desiste(self):
+        u._enable_digitado.clear()
+        s = _sessao(["Login: ", "admin\r\nPassword: ", "\r\nUser> ", "Password: ", "Bad Password Password: ",
+                     "Bad Password Password: "])
+        s.ip = "10.0.0.9"
+        s.comando = lambda *a, **k: ""
+        with mock.patch.object(u.time, "sleep"), self.assertRaises(PermissionError) as c:
+            s.entrar("admin", "x", "y")
+        self.assertIn("senha enable recusada", str(c.exception))
+        self.assertEqual(s.sock.enviados.count("y"), 2)       # no maximo 2 tentativas por sessao
+        self.assertNotIn("10.0.0.9", u._enable_digitado)
+
+    def test_olt_lembrada_ja_comeca_digitando(self):
+        u._enable_digitado.clear()
+        u._enable_digitado.add("10.0.0.7")
+        s = _sessao(["Login: ", "admin\r\nPassword: ", "\r\nUser> ", "Password: ", "\r\nfiberhome# "])
+        s.ip = "10.0.0.7"
+        s.comando = lambda *a, **k: ""
+        with mock.patch.object(u.time, "sleep"):
+            s.entrar("admin", "x", "ab")
+        self.assertEqual(s.sock.envios_brutos[-3:], [b"a", b"b", b"\r"])
+        u._enable_digitado.clear()
 
     def test_nova_tentativa_depois_de_demora(self):
         sessoes, esperas = [], []

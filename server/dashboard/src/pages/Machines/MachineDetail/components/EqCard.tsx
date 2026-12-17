@@ -1,8 +1,9 @@
-import { Activity, Archive, Cable, CalendarClock, CloudLightning, Download, Edit2, FolderOpen, Image, MonitorCheck, Pause, Phone, PlugZap, RadioTower, RefreshCw, Siren, Trash2, Video } from "lucide-react";
+import { Activity, Archive, Cable, CalendarClock, CloudLightning, Download, Edit2, FileText, FolderOpen, Image, MonitorCheck, Pause, Phone, PlugZap, RadioTower, RefreshCw, Siren, Trash2, Video } from "lucide-react";
 import MenuAcoes from "../../../../components/MenuAcoes";
 import { useState } from "react";
 import { NVR } from "../../../../api/types";
-import { linkBackupIndividual } from "../../../../api/client";
+import { baixarRelatorioEquipamento, linkBackupIndividual } from "../../../../api/client";
+import { extractBlobError, saveBlob } from "../../../../utils/download";
 import { fmtDate } from "../../../../utils/date";
 import { apiErrorMessage } from "../../../../utils/errors";
 import { AgendaBackup, fmtAgenda, normalizarAgenda } from "../../../../utils/agenda";
@@ -74,13 +75,15 @@ Testado em ${fmtDate(st.testado_em)}`.trim()
   );
 }
 
-export default function EqCard({ eq, machineId, sobDemandaCliente, agendaMaquina, somenteLeitura, podeTestar = !somenteLeitura, onDelete, onViewRecording, onViewCameras, onViewTelemetry, onViewOlt, onTestConexao, onViewAlarmes, onViewAntenas, onViewHikCentral, onViewPabx, onEdit, onToggleActive, onBackupAgora }: {
+export default function EqCard({ eq, machineId, sobDemandaCliente, agendaMaquina, somenteLeitura, podeBackup = !somenteLeitura, podeTestar = !somenteLeitura, onDelete, onViewRecording, onViewCameras, onViewTelemetry, onViewOlt, onTestConexao, onViewAlarmes, onViewAntenas, onViewHikCentral, onViewPabx, onEdit, onToggleActive, onBackupAgora }: {
   eq: NVR;
   machineId?: string;
   sobDemandaCliente?: boolean;
   // Agenda que o equipamento herda quando não tem a própria (a da máquina ou a do Cliente)
   agendaMaquina?: AgendaBackup;
   somenteLeitura?: boolean;
+  // "Fazer backup só deste" (grupo Backups); o resto do menu e o Editar seguem o somenteLeitura (grupo Equipamentos)
+  podeBackup?: boolean;
   podeTestar?: boolean;
   onDelete: () => void;
   onViewRecording: () => void;
@@ -103,6 +106,24 @@ export default function EqCard({ eq, machineId, sobDemandaCliente, agendaMaquina
   const [erroDownload, setErroDownload] = useState("");
   const mId = eq.machine_id || machineId;
   const temBackup = Boolean(eq.backup_guardado || eq.ultimo_backup_em);
+
+  const temPdf = ["OLT", "NVR", "DIGIFORT", "DEFENSE", "PABX"].includes(eq.tipo);
+  const [gerandoPdf, setGerandoPdf] = useState(false);
+
+  // PDF com a última leitura guardada (o servidor não pede leitura nova ao agente)
+  const baixarPdf = async () => {
+    if (!mId) return;
+    setGerandoPdf(true);
+    setErroDownload("");
+    try {
+      const { blob, nome } = await baixarRelatorioEquipamento(mId, eq.id);
+      saveBlob(blob, nome, "application/pdf");
+    } catch (e) {
+      setErroDownload(await extractBlobError(e));
+    } finally {
+      setGerandoPdf(false);
+    }
+  };
 
   const baixarIndividual = async () => {
     if (!mId || !temBackup) return;
@@ -220,6 +241,13 @@ export default function EqCard({ eq, machineId, sobDemandaCliente, agendaMaquina
             <MonitorCheck size={13} /> Situação
           </button>
         )}
+        {temPdf && (
+          <button type="button" className="btn btn-secondary btn-sm" onClick={baixarPdf} disabled={gerandoPdf || !mId}
+            title="PDF com a última leitura guardada deste equipamento"
+            style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <FileText size={13} /> {gerandoPdf ? "Gerando..." : "PDF"}
+          </button>
+        )}
         {fazBackup && (
           <button
             type="button"
@@ -244,25 +272,29 @@ export default function EqCard({ eq, machineId, sobDemandaCliente, agendaMaquina
             <PlugZap size={13} /> Testar
           </button>
         )}
-        {!somenteLeitura && (
+        {(!somenteLeitura || (podeBackup && fazBackup && eq.active !== false && onBackupAgora)) && (
           <>
-            <button className="btn btn-secondary btn-sm" title="Editar equipamento" onClick={onEdit}
-              style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              <Edit2 size={13} /> Editar
-            </button>
+            {!somenteLeitura && (
+              <button className="btn btn-secondary btn-sm" title="Editar equipamento" onClick={onEdit}
+                style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <Edit2 size={13} /> Editar
+              </button>
+            )}
             {/* Pausar e remover no menu: a lixeira não fica colada aos botões do dia a dia */}
             <MenuAcoes compacto rotulo={`Mais ações de ${eq.name}`} acoes={[
-              ...(fazBackup && eq.active !== false && onBackupAgora ? [{
+              ...(podeBackup && fazBackup && eq.active !== false && onBackupAgora ? [{
                 rotulo: "Fazer backup só deste",
                 icone: <CloudLightning size={14} />,
                 onClick: onBackupAgora,
               }] : []),
-              {
-                rotulo: eq.active === false ? "Retomar backup" : "Pausar backup",
-                icone: eq.active === false ? <RefreshCw size={14} /> : <Pause size={14} />,
-                onClick: onToggleActive,
-              },
-              { rotulo: "Remover equipamento", icone: <Trash2 size={14} />, onClick: onDelete, perigo: true },
+              ...(somenteLeitura ? [] : [
+                {
+                  rotulo: eq.active === false ? "Retomar backup" : "Pausar backup",
+                  icone: eq.active === false ? <RefreshCw size={14} /> : <Pause size={14} />,
+                  onClick: onToggleActive,
+                },
+                { rotulo: "Remover equipamento", icone: <Trash2 size={14} />, onClick: onDelete, perigo: true },
+              ]),
             ]} />
           </>
         )}

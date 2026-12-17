@@ -11,9 +11,11 @@ from database import get_db
 from models import Conta, Customer, Plano, Usuario
 from schemas import (
     ContaCreate,
+    ContaCriadaResponse,
     ContaDetalheResponse,
     ContaResponse,
     ContaUpdate,
+    GrupoOperacaoResponse,
     MoverContaRequest,
     PlanoCreate,
     PlanoResponse,
@@ -21,12 +23,15 @@ from schemas import (
     RenovarRequest,
     SuperAdminCreate,
     SuperAdminUpdate,
+    UsuarioCriadoResponse,
     UsuarioResponse,
 )
-from routers.conta import montar_conta_detalhe as _montar_conta_detalhe
-from services import senhas
+from routers.conta import montar_conta_detalhe as _montar_conta_detalhe, resposta_com_senha
+from services.senha_provisoria import enviar_senha_provisoria
+from services.permissoes import GRUPOS_OPERACAO
 from services.contas import (
     ajustar_validade,
+    aplicar_senha_provisoria,
     atualizar_credenciais_usuario,
     contagens_por_conta,
     obter_conta_plataforma_id,
@@ -134,6 +139,13 @@ def atualizar_plano(
 
 # ─── Contas ───────────────────────────────────────────────────────────────────
 
+@router.get("/operacoes", response_model=List[GrupoOperacaoResponse])
+def listar_grupos_operacao(ctx: Contexto = Depends(exigir_super_admin)):
+    """Só administrador da plataforma: os grupos de operação que podem ser liberados ou bloqueados em cada conta
+    (campo `operacoes_bloqueadas` de PUT /admin/contas/{id})."""
+    return [{"chave": k, "rotulo": r, "descricao": d} for k, (r, d) in GRUPOS_OPERACAO.items()]
+
+
 @router.get("/contas", response_model=List[ContaResponse])
 def listar_contas(
     ctx: Contexto = Depends(exigir_super_admin),
@@ -164,7 +176,7 @@ def listar_contas(
     return resultado
 
 
-@router.post("/contas", status_code=status.HTTP_201_CREATED, response_model=ContaDetalheResponse)
+@router.post("/contas", status_code=status.HTTP_201_CREATED, response_model=ContaCriadaResponse)
 def criar_conta(
     body: ContaCreate,
     ctx: Contexto = Depends(exigir_super_admin),
@@ -194,17 +206,23 @@ def criar_conta(
     usuario = Usuario(
         nome=body.admin.nome,
         email=email_admin,
-        senha_hash=senhas.gerar_hash(body.admin.senha),
+        senha_hash="",
         papel="ADMIN",
         conta_id=conta.id,
         ativo=True,
     )
+    senha = aplicar_senha_provisoria(usuario)
     db.add(usuario)
     db.commit()
     db.refresh(conta)
 
     plataforma_id = obter_conta_plataforma_id(db)
-    return _montar_conta_detalhe(conta, db, plataforma_id)
+    detalhe = _montar_conta_detalhe(conta, db, plataforma_id)
+    return ContaCriadaResponse(
+        **detalhe.model_dump(),
+        admin_senha_gerada=senha,
+        admin_email_enviado=enviar_senha_provisoria(db, usuario, senha, "novo"),
+    )
 
 
 @router.get("/contas/{id}", response_model=ContaDetalheResponse)
@@ -252,6 +270,10 @@ def atualizar_conta(
         conta.telefone = body.telefone
     if "observacoes" in body.model_fields_set:
         conta.observacoes = body.observacoes
+    if body.operacoes_bloqueadas:
+        _recusar_conta_plataforma(conta, plataforma_id, "A conta da plataforma tem todas as operações liberadas.")
+    if body.operacoes_bloqueadas is not None:
+        conta.operacoes_bloqueadas = body.operacoes_bloqueadas
 
     db.commit()
     db.refresh(conta)
@@ -363,7 +385,7 @@ def listar_super_admins(
     return db.query(Usuario).filter(Usuario.papel == "SUPER_ADMIN").order_by(Usuario.nome.asc()).all()
 
 
-@router.post("/super-admins", status_code=status.HTTP_201_CREATED, response_model=UsuarioResponse)
+@router.post("/super-admins", status_code=status.HTTP_201_CREATED, response_model=UsuarioCriadoResponse)
 def criar_super_admin(
     body: SuperAdminCreate,
     ctx: Contexto = Depends(exigir_super_admin),
@@ -376,18 +398,19 @@ def criar_super_admin(
     usuario = Usuario(
         nome=body.nome,
         email=email,
-        senha_hash=senhas.gerar_hash(body.senha),
+        senha_hash="",
         papel="SUPER_ADMIN",
         conta_id=None,
         ativo=True,
     )
+    senha = aplicar_senha_provisoria(usuario)
     db.add(usuario)
     db.commit()
     db.refresh(usuario)
-    return usuario
+    return resposta_com_senha(db, usuario, senha, "novo")
 
 
-@router.put("/super-admins/{id}", response_model=UsuarioResponse)
+@router.put("/super-admins/{id}", response_model=UsuarioCriadoResponse)
 def atualizar_super_admin(
     id: UUID,
     body: SuperAdminUpdate,
@@ -408,12 +431,13 @@ def atualizar_super_admin(
             detail="Você não pode desativar o próprio usuário.",
         )
 
-    mudou_seguranca = atualizar_credenciais_usuario(
+    email_antes = usuario.email
+    mudou_seguranca, senha = atualizar_credenciais_usuario(
         db,
         usuario,
         email_informado="email" in body.model_fields_set,
         novo_email=body.email,
-        nova_senha=body.senha,
+        redefinir_senha=body.redefinir_senha,
     )
 
     if body.ativo is not None and body.ativo != usuario.ativo:
@@ -428,4 +452,4 @@ def atualizar_super_admin(
 
     db.commit()
     db.refresh(usuario)
-    return usuario
+    return resposta_com_senha(db, usuario, senha, "email" if usuario.email != email_antes else "redefinida")

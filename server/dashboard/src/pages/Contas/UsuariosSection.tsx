@@ -5,8 +5,9 @@ import {
   createUsuarioConta,
   updateUsuarioConta,
 } from "../../api/contas";
-import { Usuario } from "../../api/types";
+import { Usuario, UsuarioComSenha } from "../../api/types";
 import Modal from "../../components/Modal";
+import SenhaGeradaModal from "../../components/SenhaGeradaModal";
 import { useToast } from "../../components/Toast";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { useAuth } from "../../contexts/AuthContext";
@@ -34,7 +35,6 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
   const [showNovoModal, setShowNovoModal] = useState(false);
   const [novoNome, setNovoNome] = useState("");
   const [novoEmail, setNovoEmail] = useState("");
-  const [novaSenha, setNovaSenha] = useState("");
   const [novoPapel, setNovoPapel] = useState<"ADMIN" | "VISUALIZADOR" | "LEITURA">("ADMIN");
   const [novoRestringir, setNovoRestringir] = useState(false);
   const [novoMaquinas, setNovoMaquinas] = useState<string[]>([]);
@@ -47,12 +47,15 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
   const [editNome, setEditNome] = useState("");
   const [editEmail, setEditEmail] = useState("");
   const [editPapel, setEditPapel] = useState<"ADMIN" | "VISUALIZADOR" | "LEITURA">("ADMIN");
-  const [editSenha, setEditSenha] = useState("");
+  const [editRedefinir, setEditRedefinir] = useState(false);
   const [editRestringir, setEditRestringir] = useState(false);
   const [editMaquinas, setEditMaquinas] = useState<string[]>([]);
   const [editNotif, setEditNotif] = useState(false);
   const [editNotifTipos, setEditNotifTipos] = useState<string[] | null>(null);
   const [editSaving, setEditSaving] = useState(false);
+
+  // Senha provisória gerada pelo servidor (mostrada uma vez); `sair` = era o próprio usuário: sai ao fechar
+  const [senhaGerada, setSenhaGerada] = useState<{ usuario: UsuarioComSenha; sair: boolean } | null>(null);
 
   // Ação Ativar/Desativar
   const [toggleBusyId, setToggleBusyId] = useState<string | null>(null);
@@ -77,7 +80,6 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
   const abrirNovoModal = () => {
     setNovoNome("");
     setNovoEmail("");
-    setNovaSenha("");
     setNovoPapel("ADMIN");
     setNovoRestringir(false);
     setNovoMaquinas([]);
@@ -99,10 +101,6 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
       toast("E-mail é obrigatório.", "error");
       return;
     }
-    if (novaSenha.length < 10) {
-      toast("A senha deve ter no mínimo 10 caracteres.", "error");
-      return;
-    }
     if (novoPapel !== "ADMIN" && novoRestringir && novoMaquinas.length === 0) {
       toast("Marque pelo menos uma máquina, ou escolha \"Todas as máquinas da conta\".", "error");
       return;
@@ -114,11 +112,10 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
 
     setNovoSaving(true);
     try {
-      await createUsuarioConta(
+      const criado = await createUsuarioConta(
         {
           nome: nomeTrim,
           email: emailTrim,
-          senha: novaSenha,
           papel: novoPapel,
           maquinas: novoPapel !== "ADMIN" && novoRestringir ? novoMaquinas : [],
           notif_email: novoNotif,
@@ -126,8 +123,9 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
         },
         contaId
       );
-      toast("Usuário criado com sucesso.", "success");
       setShowNovoModal(false);
+      if (criado.senha_gerada) setSenhaGerada({ usuario: criado, sair: false });
+      else toast("Usuário criado com sucesso.", "success");
       await loadUsuarios();
     } catch (err) {
       toast(apiErrorMessage(err, "Erro ao criar usuário."), "error");
@@ -141,7 +139,7 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
     setEditNome(u.nome);
     setEditEmail(u.email);
     setEditPapel(u.papel === "LEITURA" || u.papel === "VISUALIZADOR" ? u.papel : "ADMIN");
-    setEditSenha("");
+    setEditRedefinir(false);
     setEditRestringir((u.maquinas || []).length > 0);
     setEditMaquinas(u.maquinas || []);
     setEditNotif(!!u.notif_email);
@@ -165,11 +163,7 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
 
     const emailMudou = emailTrim !== editingUsuario.email.trim().toLowerCase();
     const papelMudou = editPapel !== editingUsuario.papel;
-    const temNovaSenha = editSenha.trim().length > 0;
-    if (temNovaSenha && editSenha.length < 10) {
-      toast("A nova senha deve ter no mínimo 10 caracteres.", "error");
-      return;
-    }
+    const temNovaSenha = editRedefinir || emailMudou;
     if (editPapel !== "ADMIN" && editRestringir && editMaquinas.length === 0) {
       toast("Marque pelo menos uma máquina, ou escolha \"Todas as máquinas da conta\".", "error");
       return;
@@ -182,37 +176,32 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
     const editouProprio = editingUsuario.id === me?.usuario.id;
     setEditSaving(true);
     try {
-      await updateUsuarioConta(
+      const atualizado = await updateUsuarioConta(
         editingUsuario.id,
         {
           nome: nomeTrim,
           email: emailMudou ? emailTrim : undefined,
           papel: editPapel,
-          senha: temNovaSenha ? editSenha : undefined,
+          redefinir_senha: editRedefinir || undefined,
           maquinas: editPapel !== "ADMIN" && editRestringir ? editMaquinas : [],
           notif_email: editNotif,
           notif_tipos: editNotif ? editNotifTipos : null,
         },
         contaId
       );
-      if (editouProprio && (emailMudou || temNovaSenha || papelMudou)) {
-        toast(
-          emailMudou && !temNovaSenha
-            ? "Seu e-mail foi alterado e a senha redefinida para senha12345. Entre novamente."
-            : "Suas credenciais ou papel foram alterados. Entre novamente.",
-          "success"
-        );
-        setEditingUsuario(null);
+      setEditingUsuario(null);
+      if (atualizado.senha_gerada) {
+        // Com o próprio usuário, a sessão cai: mostra a senha e sai ao fechar
+        setSenhaGerada({ usuario: atualizado, sair: editouProprio });
+        if (!editouProprio) await loadUsuarios();
+        return;
+      }
+      if (editouProprio && (temNovaSenha || papelMudou)) {
+        toast("Suas credenciais ou papel foram alterados. Entre novamente.", "success");
         logout();
         return;
       }
-      toast(
-        emailMudou && !temNovaSenha
-          ? "Usuário atualizado. A senha foi redefinida para senha12345."
-          : "Usuário atualizado com sucesso.",
-        "success"
-      );
-      setEditingUsuario(null);
+      toast("Usuário atualizado com sucesso.", "success");
       await loadUsuarios();
       if (editouProprio) void recarregarMe();
     } catch (err) {
@@ -346,6 +335,11 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
                     ) : (
                       <span className="badge muted">Inativo</span>
                     )}
+                    {u.ativo && u.senha_provisoria && (
+                      <span className="badge warn" style={{ marginLeft: 6 }} title="Ainda não trocou a senha provisória">
+                        Senha provisória
+                      </span>
+                    )}
                   </td>
                   <td className="text-secondary text-sm">
                     {fmtDate(u.ultimo_login, { empty: "Nunca" })}
@@ -419,21 +413,9 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
                 required
               />
             </div>
-            <div className="form-group">
-              <label className="form-label">Senha *</label>
-              <input
-                className="form-input"
-                type="password"
-                placeholder="Mínimo de 10 caracteres"
-                value={novaSenha}
-                onChange={(e) => setNovaSenha(e.target.value)}
-                required
-                minLength={10}
-              />
-              <div className="text-xs text-muted" style={{ marginTop: 4 }}>
-                Mínimo de 10 caracteres. Passe a senha ao usuário por um canal
-                seguro.
-              </div>
+            <div className="text-xs text-muted" style={{ marginBottom: 12 }}>
+              A senha é gerada automaticamente: ela aparece uma vez ao criar e vai para o e-mail do usuário, que cria
+              uma senha nova no primeiro acesso.
             </div>
             <div className="form-group">
               <label className="form-label">Papel *</label>
@@ -515,7 +497,7 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
               />
               {editEmail.trim().toLowerCase() !== editingUsuario.email.trim().toLowerCase() && (
                 <div className="text-xs" style={{ marginTop: 4, color: "var(--warn)" }}>
-                  Ao trocar o e-mail, a senha padrão passa a ser <strong>senha12345</strong> (ou a nova senha digitada abaixo). O usuário pode alterá-la depois em Minha conta.
+                  Ao trocar o e-mail, o sistema gera uma senha provisória nova e a envia ao novo e-mail.
                 </div>
               )}
             </div>
@@ -539,23 +521,10 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
             )}
             <NotificacoesUsuarioCampo ativo={editNotif} onAtivo={setEditNotif} tipos={editNotifTipos} onTipos={setEditNotifTipos} />
             <div className="form-group">
-              <label className="form-label">Nova senha (opcional)</label>
-              <input
-                className="form-input"
-                type="password"
-                placeholder={
-                  editEmail.trim().toLowerCase() !== editingUsuario.email.trim().toLowerCase()
-                    ? "Vazio = senha padrão (senha12345)"
-                    : "Deixe em branco para não alterar"
-                }
-                value={editSenha}
-                onChange={(e) => setEditSenha(e.target.value)}
-              />
-              <div className="text-xs text-muted" style={{ marginTop: 4 }}>
-                {editEmail.trim().toLowerCase() !== editingUsuario.email.trim().toLowerCase()
-                  ? "Em branco aplica a senha padrão senha12345."
-                  : "Deixe em branco para não alterar."}
-              </div>
+              <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+                <input type="checkbox" checked={editRedefinir} onChange={(e) => setEditRedefinir(e.target.checked)} />
+                <span className="text-sm">Redefinir a senha (gera uma senha provisória e envia por e-mail)</span>
+              </label>
             </div>
             <div
               className="flex gap-3 mt-4"
@@ -583,6 +552,19 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
             </div>
           </form>
         </Modal>
+      )}
+      {senhaGerada && (
+        <SenhaGeradaModal
+          nome={senhaGerada.usuario.nome}
+          email={senhaGerada.usuario.email}
+          senha={senhaGerada.usuario.senha_gerada || ""}
+          emailEnviado={senhaGerada.usuario.email_enviado}
+          onClose={() => {
+            const sair = senhaGerada.sair;
+            setSenhaGerada(null);
+            if (sair) logout();
+          }}
+        />
       )}
     </div>
   );

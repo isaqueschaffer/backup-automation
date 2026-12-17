@@ -6,6 +6,7 @@ import { CustomerRun } from "../../../../api/types";
 import StatusBadge from "../../../../components/StatusBadge";
 import { useToast } from "../../../../components/Toast";
 import { useConfirm } from "../../../../components/ConfirmDialog";
+import { useSomenteLeitura } from "../../../../contexts/AuthContext";
 import { fmtDate } from "../../../../utils/date";
 import { extractBlobError } from "../../../../utils/download";
 import { apiErrorMessage } from "../../../../utils/errors";
@@ -31,6 +32,7 @@ export default function CustomerRuns({
   const confirmar = useConfirm();
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [resendingId, setResendingId] = useState<string | null>(null);
+  const semReenvio = useSomenteLeitura("backups"); // reenviar o e-mail da rodada
   const [verTodas, setVerTodas] = useState(false);
   const [aberta, setAberta] = useState(false);   // seção recolhida por padrão
   const [expandidas, setExpandidas] = useState<Set<string>>(() => new Set());
@@ -216,7 +218,7 @@ export default function CustomerRuns({
                             <Download size={14} style={{ flexShrink: 0 }} />
                           )}
                         </button>
-                        <button
+                        {!semReenvio && <button
                           className="btn-icon"
                           title={open ? "Disponível quando a rodada fechar" : "Reenviar e-mail da rodada"}
                           disabled={open || resendingId === run.id}
@@ -227,7 +229,7 @@ export default function CustomerRuns({
                           ) : (
                             <Send size={14} style={{ flexShrink: 0 }} />
                           )}
-                        </button>
+                        </button>}
                       </div>
                     </div>
                   </div>

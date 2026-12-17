@@ -7,7 +7,7 @@ import CampoBusca from "../../../../components/CampoBusca";
 import { casaBusca } from "../../../../utils/busca";
 import { useToast } from "../../../../components/Toast";
 import { useConfirm } from "../../../../components/ConfirmDialog";
-import { usePodeTestar, useSomenteLeitura } from "../../../../contexts/AuthContext";
+import { usePodeTestar, useSomenteLeitura, useSuperAdmin } from "../../../../contexts/AuthContext";
 import { fmtDate, fmtOfflineHa } from "../../../../utils/date";
 import {
   colunasDeSenha,
@@ -92,11 +92,14 @@ export default function NVRCamerasGalleryModal({ machineId, nvrId, nvrName, eqTi
   const { toast } = useToast();
   const confirmar = useConfirm();
   // Somente leitura e visualizador não alteram a Galeria; quem pode testar (admin e visualizador) captura ao vivo sem salvar
-  const somenteLeitura = useSomenteLeitura();
+  const somenteLeitura = useSomenteLeitura("equipamentos");
   const podeTestar = usePodeTestar();
   const [aoVivo, setAoVivo] = useState<{ canal: number; imagem?: string; erro?: string; hora: string } | null>(null);
   const [testandoAoVivo, setTestandoAoVivo] = useState(false);
   const isVms = eqTipo === "DIGIFORT" || eqTipo === "DEFENSE";
+  // Digifort: a imagem da noite é capturada ao vivo; só o super admin (Trilan) captura (16/12/2026)
+  const superAdmin = useSuperAdmin();
+  const podeNoite = !somenteLeitura && (eqTipo !== "DIGIFORT" || superAdmin);
   const [cameras, setCameras] = useState<NvrCamera[]>([]);
   const [loading, setLoading] = useState(true);
   const [zoomImage, setZoomImage] = useState<{ src: string, title: string } | null>(null);
@@ -698,7 +701,7 @@ ${AVISO_FORA_DA_NOITE}` : ""}`
               <div style={{ display: "flex", gap: 12, flexWrap: "wrap", padding: "14px 16px", borderBottom: "1px solid var(--border)", background: "var(--surface-50)" }}>
                 {grupoLote("ref", <Image size={15} color="#10b981" />, "Referência ideal", faltaRef,
                   "Anexada no e-mail quando a câmera fica offline. Ao vivo; câmera offline usa a gravação mais recente.")}
-                {grupoLote("noite", <Moon size={15} color="var(--primary)" />, "Imagem da noite", faltaNoite,
+                {podeNoite && grupoLote("noite", <Moon size={15} color="var(--primary)" />, "Imagem da noite", faltaNoite,
                   "Madrugada (00h–06h) mais recente com gravação, até 15 dias. Não roda mais durante o backup.")}
               </div>
             )}
@@ -907,7 +910,7 @@ ${AVISO_FORA_DA_NOITE}` : ""}`
                             emptyText={selectedCam.captura_motivo || "Sem imagem da noite"}
                             onZoom={src => setZoomImage({ src, title: `${nomeCam(selectedCam)} - NOITE` })}
                           />
-                          {!somenteLeitura && (
+                          {podeNoite && (
                             <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
                               <button className="btn btn-primary" disabled={travado} onClick={() => capturarUma("noite", selectedCam)}
                                 title={isVms ? "Captura um frame ao vivo da câmera (stream principal)." : "Busca a madrugada (00h–06h) mais recente com gravação, até 15 dias atrás. Funciona com a câmera offline."}

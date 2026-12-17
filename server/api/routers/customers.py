@@ -1,15 +1,16 @@
 """Clientes/Setores (tabela `client_groups`): cadastro, vínculo de máquinas, fila de backup sequencial, rodadas e
 downloads. Ver o glossário em docs/CONVENCOES.md."""
 import logging
+import threading
 from typing import List, Optional
 from uuid import UUID
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session, selectinload
 
-from auth import Contexto, get_contexto
+from auth import Contexto, get_contexto, operacao
 from database import get_db
 from models import Machine, Customer, AgentLog, CustomerBackupRun
 from schemas import (
@@ -47,6 +48,7 @@ from services.backup_runs import (
 )
 from services.crypto_service import encrypt as crypto_encrypt
 from services.agenda import agenda_do_registro, aplicar_agenda, montar_agenda
+from services.contas import rotulos_da_conta
 
 logger = logging.getLogger(__name__)
 
@@ -168,7 +170,7 @@ def list_customers(db: Session = Depends(get_db), ctx: Contexto = Depends(get_co
     return result
 
 
-@router.post("", response_model=CustomerResponse, status_code=status.HTTP_201_CREATED)
+@router.post("", response_model=CustomerResponse, status_code=status.HTTP_201_CREATED, dependencies=[operacao("clientes")])
 def create_customer(body: CustomerCreate, db: Session = Depends(get_db), ctx: Contexto = Depends(get_contexto)):
     """Cria um Cliente/Setor (agenda do backup e e-mails do relatório)."""
     encrypted_pw = crypto_encrypt(body.zip_password) if body.zip_password else None
@@ -198,7 +200,7 @@ def get_customer(customer_id: UUID, db: Session = Depends(get_db), ctx: Contexto
     return _to_response(customer, db, ctx=ctx)
 
 
-@router.put("/{customer_id}", response_model=CustomerResponse)
+@router.put("/{customer_id}", response_model=CustomerResponse, dependencies=[operacao("clientes")])
 def update_customer(customer_id: UUID, body: CustomerUpdate, db: Session = Depends(get_db), ctx: Contexto = Depends(get_contexto)):
     """Altera um Cliente (nome, agenda do backup, e-mails, senha do ZIP)."""
     customer = _get_customer_or_404(customer_id, db, ctx)
@@ -249,7 +251,7 @@ def update_customer(customer_id: UUID, body: CustomerUpdate, db: Session = Depen
     return _to_response(customer, db)
 
 
-@router.delete("/{customer_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{customer_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[operacao("clientes")])
 def delete_customer(customer_id: UUID, db: Session = Depends(get_db), ctx: Contexto = Depends(get_contexto)):
     """Exclui um Cliente (as máquinas ficam sem Cliente). Confirme com o usuário antes."""
     customer = _get_customer_or_404(customer_id, db, ctx)
@@ -288,7 +290,7 @@ def delete_customer(customer_id: UUID, db: Session = Depends(get_db), ctx: Conte
 
 # ─── Vínculo de máquinas e ordem da fila ───────────────────────────────────
 
-@router.post("/{customer_id}/machines/{machine_id}", response_model=CustomerResponse)
+@router.post("/{customer_id}/machines/{machine_id}", response_model=CustomerResponse, dependencies=[operacao("clientes")])
 def link_machine(customer_id: UUID, machine_id: UUID, db: Session = Depends(get_db), ctx: Contexto = Depends(get_contexto)):
     """Vincula a máquina ao cliente (movendo de outro cliente, se for o caso) no fim da fila."""
     customer = _get_customer_or_404(customer_id, db, ctx)
@@ -334,7 +336,7 @@ def link_machine(customer_id: UUID, machine_id: UUID, db: Session = Depends(get_
     return _to_response(customer, db)
 
 
-@router.delete("/{customer_id}/machines/{machine_id}", response_model=CustomerResponse)
+@router.delete("/{customer_id}/machines/{machine_id}", response_model=CustomerResponse, dependencies=[operacao("clientes")])
 def unlink_machine(customer_id: UUID, machine_id: UUID, db: Session = Depends(get_db), ctx: Contexto = Depends(get_contexto)):
     """Desvincula a máquina do cliente (ela mantém o horário atual)."""
     customer = _get_customer_or_404(customer_id, db, ctx)
@@ -372,7 +374,7 @@ def unlink_machine(customer_id: UUID, machine_id: UUID, db: Session = Depends(ge
     return _to_response(customer, db)
 
 
-@router.put("/{customer_id}/queue-order", response_model=CustomerResponse)
+@router.put("/{customer_id}/queue-order", response_model=CustomerResponse, dependencies=[operacao("clientes")])
 def reorder_queue(customer_id: UUID, body: CustomerQueueOrder, db: Session = Depends(get_db), ctx: Contexto = Depends(get_contexto)):
     """Grava a ordem da fila (queue_order 0..n-1) na sequência de `machine_ids`."""
     customer = _get_customer_or_404(customer_id, db, ctx)
@@ -395,7 +397,7 @@ def reorder_queue(customer_id: UUID, body: CustomerQueueOrder, db: Session = Dep
 
 # ─── Fila de backup e download ─────────────────────────────────────────────
 
-@router.post("/{customer_id}/trigger-backup")
+@router.post("/{customer_id}/trigger-backup", dependencies=[operacao("backups")])
 def trigger_customer_backup(customer_id: UUID, db: Session = Depends(get_db), ctx: Contexto = Depends(get_contexto)):
     """Dispara backup em fila para todas as máquinas do cliente (uma de cada vez, por ordem queue_order)."""
     customer = _get_customer_or_404(customer_id, db, ctx)
@@ -435,7 +437,7 @@ def trigger_customer_backup(customer_id: UUID, db: Session = Depends(get_db), ct
     }
 
 
-@router.post("/{customer_id}/cancel-queue")
+@router.post("/{customer_id}/cancel-queue", dependencies=[operacao("backups")])
 def cancel_customer_queue(customer_id: UUID, db: Session = Depends(get_db), ctx: Contexto = Depends(get_contexto)):
     """Cancela e destrava a fila de backup do cliente imediatamente."""
     customer = _get_customer_or_404(customer_id, db, ctx)
@@ -473,6 +475,97 @@ def download_customer_zip(customer_id: UUID, db: Session = Depends(get_db), ctx:
         media_type="application/zip",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+# ─── Relatório geral em PDF ────────────────────────────────────────────────
+# Gerado só quando alguém pede, com a última leitura guardada (não pede nada aos agentes). Limite de gerações ao
+# mesmo tempo para um pico de cliques não ocupar o servidor: passou disso, 429 e o painel pede para tentar de novo.
+RELATORIOS_SIMULTANEOS = 2
+_vagas_relatorio = threading.BoundedSemaphore(RELATORIOS_SIMULTANEOS)
+
+
+@router.get("/{customer_id}/relatorio-pdf", response_class=Response)
+def baixar_relatorio_cliente_pdf(customer_id: UUID, db: Session = Depends(get_db), ctx: Contexto = Depends(get_contexto)):
+    """Relatório geral do Cliente/Setor em PDF, para qualquer usuário que veja o Cliente: resumo (máquinas online,
+    câmeras, ONUs e ramais online e o que está com problema) e depois o detalhe de cada gravador, OLT e PABX, igual
+    ao PDF de cada equipamento. Usa a última leitura guardada. Quem só vê algumas máquinas recebe só as dele."""
+    from routers.equipamentos import get_nvr_cameras  # import local: equipamentos já importa deste pacote
+    from services import relatorio_pdf
+    from services.agenda import maquina_online
+
+    customer = _get_customer_or_404(customer_id, db, ctx)
+    if not _vagas_relatorio.acquire(blocking=False):
+        raise HTTPException(status_code=429, detail="Há outros relatórios sendo gerados agora. Tente de novo em alguns segundos.")
+    try:
+        agora = datetime.utcnow()
+        maquinas = []
+        for m in sorted(maquinas_visiveis(ctx, customer.machines), key=lambda m: (m.name or "").lower()):
+            equipamentos = []
+            for nvr in sorted(m.equipamentos or [], key=lambda n: ((n.tipo or ""), (n.name or "").lower())):
+                if not nvr.active:
+                    continue
+                tipo = (nvr.tipo or "").upper()
+                if tipo == "OLT":
+                    dados = nvr.olt_status or {}
+                elif tipo == "PABX":
+                    dados = nvr.pabx_status or {}
+                elif tipo in relatorio_pdf.TIPOS_COM_PDF:
+                    cameras = get_nvr_cameras(m.id, nvr.id, incluir_imagens=False, db=db, ctx=ctx)
+                    dados = {"cameras": [dict(c) for c in cameras],
+                             "leitura": nvr.gravacao_lida_em.strftime("%Y-%m-%dT%H:%M:%S") if nvr.gravacao_lida_em else None}
+                else:
+                    dados = {}
+                equipamentos.append({"tipo": tipo, "nome": nvr.name, "ip": nvr.ip, "dados": dados})
+            maquinas.append({
+                "nome": m.name, "online": maquina_online(m, agora),
+                "ultimo_contato": m.last_seen.strftime("%Y-%m-%dT%H:%M:%S") if m.last_seen else None,
+                "equipamentos": equipamentos,
+            })
+        rotulo = rotulos_da_conta(customer.conta)["grupo_singular"]
+        conteudo = relatorio_pdf.gerar_pdf_setor(customer.name, rotulo, maquinas, agora)
+    finally:
+        _vagas_relatorio.release()
+    nome = relatorio_pdf.nome_do_arquivo("Relatorio", customer.name)
+    return Response(content=conteudo, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{nome}"'})
+
+
+@router.get("/{customer_id}/relatorio-mensal/meses")
+def listar_meses_relatorio_mensal(customer_id: UUID, db: Session = Depends(get_db), ctx: Contexto = Depends(get_contexto)):
+    """Meses que têm histórico, para escolher o relatório mensal ({mes: "AAAA-MM", rotulo, parcial}); mais recente
+    primeiro. O mês corrente sai como parcial."""
+    from services import relatorio_mensal
+
+    _get_customer_or_404(customer_id, db, ctx)
+    return relatorio_mensal.meses_disponiveis(db, datetime.utcnow())
+
+
+@router.get("/{customer_id}/relatorio-mensal", response_class=Response)
+def baixar_relatorio_mensal(
+    customer_id: UUID,
+    mes: str = Query(..., pattern=r"^\d{4}-\d{2}$", description="AAAA-MM (mês de Brasília)"),
+    db: Session = Depends(get_db),
+    ctx: Contexto = Depends(get_contexto),
+):
+    """Relatório mensal do Cliente/Setor em PDF, gerado na hora a partir do histórico (desde 17/12/2026): por máquina,
+    disponibilidade do agente, ocorrências do mês e o resumo dos equipamentos e da saúde do servidor. Qualquer usuário
+    que veja o Cliente; quem só vê algumas máquinas recebe só as dele. Divide as vagas com o relatório geral."""
+    from services import relatorio_mensal, relatorio_pdf
+
+    customer = _get_customer_or_404(customer_id, db, ctx)
+    if not _vagas_relatorio.acquire(blocking=False):
+        raise HTTPException(status_code=429, detail="Há outros relatórios sendo gerados agora. Tente de novo em alguns segundos.")
+    try:
+        agora = datetime.utcnow()
+        maquinas = sorted(maquinas_visiveis(ctx, customer.machines), key=lambda m: (m.name or "").lower())
+        dados = relatorio_mensal.montar(db, maquinas, mes, agora)
+        rotulo = rotulos_da_conta(customer.conta)["grupo_singular"]
+        conteudo = relatorio_pdf.gerar_pdf_mensal(customer.name, rotulo, dados, agora)
+    finally:
+        _vagas_relatorio.release()
+    base = "".join(c if c.isalnum() else "_" for c in f"Relatorio_mensal_{customer.name}").strip("_")
+    return Response(content=conteudo, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{base}_{dados["mes"]}.pdf"'})
 
 
 # ─── Rodadas de backup do Cliente ──────────────────────────────────────────
@@ -516,7 +609,7 @@ def download_customer_run_zip(customer_id: UUID, run_id: UUID, db: Session = Dep
     return responder_zip_da_rodada(db, _get_run_or_404(customer_id, run_id, db))
 
 
-@router.post("/{customer_id}/runs/{run_id}/resend-email")
+@router.post("/{customer_id}/runs/{run_id}/resend-email", dependencies=[operacao("backups")])
 def resend_customer_run_email(customer_id: UUID, run_id: UUID, request: Request, db: Session = Depends(get_db), ctx: Contexto = Depends(get_contexto)):
     """Reenvia o e-mail de uma rodada já fechada (409 se ainda aberta)."""
     _get_customer_or_404(customer_id, db, ctx)

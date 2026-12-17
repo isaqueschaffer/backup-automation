@@ -84,3 +84,59 @@ def test_visualizador_so_captura_ao_vivo():
             asyncio.run(test_equipamento_rtsp(machine_id="m", equipamento_id="e", canal=1, modo=modo, nome=None,
                                               db=None, ctx=ctx))
         assert e.value.status_code == 403
+
+
+class _PassouDaTrava(Exception):
+    pass
+
+
+class _DbSentinela:
+    def query(self, *a, **k):
+        raise _PassouDaTrava()
+
+
+def test_noite_do_digifort_so_super_admin():
+    """Digifort: a imagem da noite (captura ao vivo gravada como noite) só o super admin captura; o ADMIN da conta
+    continua com a referência do Digifort e com a noite dos outros tipos (16/12/2026)."""
+    from routers import equipamentos as eqr
+    dig = SimpleNamespace(id="e", tipo="DIGIFORT", last_recording_status=[])
+    nvr = SimpleNamespace(id="e", tipo="NVR", ip="10.0.0.1", config_extra={}, username="admin", password=None,
+                          last_recording_status=[])
+    with patch.object(eqr, "_obter_equipamento", return_value=(None, dig)):
+        with pytest.raises(HTTPException) as e:
+            eqr._preparar_teste_rtsp(_DbSentinela(), _ctx("ADMIN"), "m", "e", 1, "noite", None, "m-1")
+        assert e.value.status_code == 403
+        for ctx, modo in ((_ctx("SUPER_ADMIN"), "noite"), (_ctx("ADMIN"), "referencia")):
+            with pytest.raises(_PassouDaTrava):
+                eqr._preparar_teste_rtsp(_DbSentinela(), ctx, "m", "e", 1, modo, None, "m-1")
+    with patch.object(eqr, "_obter_equipamento", return_value=(None, nvr)):
+        task, is_vms, _ = eqr._preparar_teste_rtsp(_DbSentinela(), _ctx("ADMIN"), "m", "e", 1, "noite", None, "m-1")
+        assert task["modo"] == "noite" and not is_vms
+
+
+def test_visualizador_renomeia_e_escolhe_notificacoes_mas_leitura_nao():
+    """get_contexto_visualizador (renomear máquina, as próprias notificações): ADMIN e VISUALIZADOR passam; LEITURA e
+    conta vencida não."""
+    for ctx in (_ctx("VISUALIZADOR"), _ctx("ADMIN")):
+        assert _chamar(auth.get_contexto_visualizador, ctx, "PUT") is ctx
+    for ctx in (_ctx("LEITURA"), _ctx("VISUALIZADOR", bloqueada=True)):
+        with pytest.raises(HTTPException) as e:
+            _chamar(auth.get_contexto_visualizador, ctx, "PUT")
+        assert e.value.status_code == 403
+
+
+def test_rotas_liberadas_ao_visualizador_usam_a_dependencia_certa():
+    """Só essas duas rotas de escrita passam pelo get_contexto_visualizador; o PUT completo da máquina continua fechado."""
+    import inspect
+    from routers.machines import renomear_machine, update_machine
+    from routers.notificacoes import salvar_minhas_notificacoes
+    for rota in (renomear_machine, salvar_minhas_notificacoes):
+        assert inspect.signature(rota).parameters["ctx"].default.dependency is auth.get_contexto_visualizador
+    assert inspect.signature(update_machine).parameters["ctx"].default.dependency is auth.get_contexto
+
+
+def test_nome_da_maquina_nao_aceita_vazio():
+    from schemas import MachineRenomear
+    assert MachineRenomear(name="  Recepção  ").name == "Recepção"
+    with pytest.raises(ValueError):
+        MachineRenomear(name="   ")

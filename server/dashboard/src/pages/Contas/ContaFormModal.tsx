@@ -36,7 +36,6 @@ export default function ContaFormModal({
   const [planoId, setPlanoId] = useState("");
   const [adminNome, setAdminNome] = useState("");
   const [adminEmail, setAdminEmail] = useState("");
-  const [adminSenha, setAdminSenha] = useState("");
 
   // Campo exclusivo do modo "editar"
   const [validade, setValidade] = useState(diaLocalDaValidade(conta?.expira_em));
@@ -73,10 +72,6 @@ export default function ContaFormModal({
         toast("E-mail do administrador é obrigatório.", "error");
         return;
       }
-      if (adminSenha.length < 10) {
-        toast("A senha do administrador deve ter no mínimo 10 caracteres.", "error");
-        return;
-      }
 
       const payload: NovaContaPayload = {
         nome: nomeTrim,
@@ -89,7 +84,6 @@ export default function ContaFormModal({
         admin: {
           nome: adminNomeTrim,
           email: adminEmailTrim,
-          senha: adminSenha,
         },
       };
       onSave(payload);
@@ -340,20 +334,9 @@ export default function ContaFormModal({
                 />
               </div>
 
-              <div className="form-group">
-                <label className="form-label">Senha do administrador *</label>
-                <input
-                  type="password"
-                  className="form-input"
-                  placeholder="Mínimo de 10 caracteres"
-                  value={adminSenha}
-                  onChange={(e) => setAdminSenha(e.target.value)}
-                  required
-                  minLength={10}
-                />
-                <div className="text-xs text-muted" style={{ marginTop: 4 }}>
-                  Mínimo de 10 caracteres. A validade começa hoje e dura o período do plano.
-                </div>
+              <div className="text-xs text-muted" style={{ marginBottom: 12 }}>
+                A senha do administrador é gerada automaticamente: ela aparece uma vez ao criar e vai para o e-mail
+                dele, que cria uma senha nova no primeiro acesso. A validade começa hoje e dura o período do plano.
               </div>
             </div>
           </>

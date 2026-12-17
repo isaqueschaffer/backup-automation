@@ -9,6 +9,8 @@
 #
 # Uso (na raiz do repositorio):
 #   ./server/deploy_producao.ps1                      # push isaque -> producao e espera o deploy automatico
+#     (desde 16/12/2026 o CI so faz o deploy do que mudou: server/api -> Backend, server/dashboard -> Frontend; o
+#     script espera so esses e, se nenhum mudou, sai logo depois do push)
 #   ./server/deploy_producao.ps1 -DeployDireto        # dispara o deploy pela API daqui (Actions fora do ar, CI travado)
 #   ./server/deploy_producao.ps1 -Apenas Backend -DeployDireto -SemPush   # so um dos dois, do que ja esta em producao
 param(
@@ -34,6 +36,7 @@ if (-not $SemPush) {
     }
     # O GitHub escreve no stderr ("Bypassed rule violations" do ruleset de producao) mesmo quando o push da certo; com
     # $ErrorActionPreference = "Stop" o PowerShell 5.1 tratava isso como erro e parava antes do deploy. Vale o codigo de saida.
+    $baseProducao = (git rev-parse isaque_repo/producao).Trim()
     $ErrorActionPreference = "Continue"
     git push isaque_repo isaque:producao 2>&1 | ForEach-Object { "$_" }
     $codigoPush = $LASTEXITCODE
@@ -60,6 +63,18 @@ foreach ($p in (Invoke-RestMethod -Uri "$painel/project.all" -WebSession $sessao
     foreach ($env in $p.environments) { foreach ($a in $env.applications) { $apps[$a.name] = $a.applicationId } }
 }
 $alvos = if ($Apenas -eq "Ambos") { @("Backend", "Frontend") } else { @($Apenas) }
+if (-not $SemPush -and -not $DeployDireto) {
+    # Mesma regra do CI: so espera o deploy do que mudou neste push (o CI pode levar mais, se um deploy anterior falhou)
+    $mudou = @(git diff --name-only $baseProducao isaque)
+    $alvos = @($alvos | Where-Object {
+        ($_ -eq "Backend" -and ($mudou -match '^server/api/')) -or ($_ -eq "Frontend" -and ($mudou -match '^server/dashboard/'))
+    })
+    if ($alvos.Count -eq 0) {
+        Write-Host "Nada em server/api nem server/dashboard: o CI roda os testes e nao faz deploy no Dokploy."
+        return
+    }
+    Write-Host "O CI vai fazer o deploy de: $($alvos -join ', ')"
+}
 
 function Get-UltimoDeploy($id) {
     # O painel do Dokploy as vezes responde 502/timeout com a VM ocupada pelo build: tenta de novo antes de desistir

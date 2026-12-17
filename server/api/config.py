@@ -67,6 +67,15 @@ class Settings(BaseSettings):
     SMTP_EMAIL: Optional[str] = None
     SMTP_PASSWORD: Optional[str] = None
 
+    # Resend (API HTTP). Com a chave, todo e-mail sai pelo Resend e o SMTP acima vira reserva.
+    # RESEND_FROM: remetente, ex. "Trilan Backups <backups@dominio.com.br>" (domínio verificado no Resend);
+    # vazio = usa o e-mail do SMTP.
+    RESEND_API_KEY: Optional[str] = None
+    RESEND_FROM: Optional[str] = None
+
+    # Endereço do painel, usado no e-mail com a senha provisória de um usuário novo
+    PAINEL_URL: str = "https://backups.suportetrilan.com.br"
+
     class Config:
         env_file = ".env"
         extra = "ignore"

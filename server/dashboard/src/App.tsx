@@ -5,6 +5,7 @@ import { ToastProvider } from "./components/Toast";
 import { ConfirmProvider } from "./components/ConfirmDialog";
 import Layout from "./components/Layout";
 import NovaVersao from "./components/NovaVersao";
+import TrocaSenhaObrigatoria from "./components/TrocaSenhaObrigatoria";
 import Login from "./pages/Login";
 import Overview from "./pages/Overview";
 // Telas carregadas sob demanda (React.lazy): o painel abre baixando só o login e a Visão Geral; antes era um
@@ -37,6 +38,11 @@ function ProtectedRoute({ children }: { children: ReactNode }) {
         <span className="spinner" />
       </div>
     );
+  }
+
+  // Senha provisória (1º acesso ou redefinida): nenhuma tela abre antes da troca
+  if (me.trocar_senha) {
+    return <TrocaSenhaObrigatoria />;
   }
 
   return <>{children}</>;

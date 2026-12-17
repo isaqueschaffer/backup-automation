@@ -34,7 +34,10 @@ CONTADOR = {"ONLINE": "online", "FALHA": "falha", "OFFLINE": "offline", "SEM_ENE
 _PADRAO_HOST = re.compile(r"^\s*(?:(?P<nome>[^=]+?)\s*=\s*)?(?P<ip>[A-Za-z0-9][A-Za-z0-9.\-_]*)\s*$")
 _RE_ESTADO = re.compile(r"SLOT\s+(\d+)\s+PON\s+(\d+)\s+ONU\s+(\d+)\s+status\s*:\s*([A-Za-z ]+?)\s*\.?\s*$", re.M)
 _RE_AUTORIZACAO = re.compile(r"^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+([APR])\s+\d+\s+\w+\s+(\S+)", re.M)
-_RE_PROMPT = re.compile(r"Admin[^\s#]*#\s*$")  # Admin#, Admin\onu#, Admin(config)#, Admin(config-if-pon-1/1/1)#
+# Prompt do modo privilegiado, com qualquer nome de equipamento (o padrao da fabrica e "Admin", mas ha OLTs com outro,
+# ex.: "fiberhome#"): Admin#, Admin\onu#, Admin(config)#, Admin(config-if-pon-1/1/1)#, fiberhome#. So vale na ultima
+# linha do que chegou e o nome nao tem espaco, para nao confundir com um "#" no meio da resposta.
+_RE_PROMPT = re.compile(r"(?:^|\n)[A-Za-z][\w.\-]*[^\s#]*#\s*$")
 _RE_ATIVO = re.compile(r"^\s*onu\s+(\d+)\s+is\s+([a-z ]+?)\s*\.\s*$", re.M | re.I)
 _RE_TABELA_PON = re.compile(r"SLOT\s*=\s*(\d+)\s*,\s*PON\s*=\s*(\d+)")
 _RE_VERSAO = re.compile(r"device version is\s*:?\s*(V(\d+)R\d+)", re.I)
@@ -206,6 +209,10 @@ def resumir_onus(onus: list) -> tuple:
 TIMEOUT_LOGIN_S = 20           # cada passo do login (a OLT ocupada demora a mostrar o pedido)
 ESPERA_NOVA_TENTATIVA_S = 5    # login que falhou por demora/falta de vaga: tenta mais uma vez depois disso
 _RE_PEDE_LOGIN = re.compile(r"Login:\s*$")
+_RE_PEDE_SENHA = re.compile(r"Password:\s*$")
+INTERVALO_DIGITACAO_S = 0.05   # entre as letras da senha enable "digitada" (ver SessaoOlt._enviar_enable)
+# OLTs em que a senha enable so foi aceita digitada letra a letra (lembrado ate o agente reiniciar)
+_enable_digitado: set = set()
 _RECUSA = ("incorrect", "failed", "invalid", "wrong", "denied")
 _SEM_VAGA = ("exceed", "too many", "maximum", "limit", "busy", "no more")  # so lidos se o prompt nao veio
 
@@ -259,6 +266,7 @@ def _limpar_telnet(dados: bytes) -> str:
 
 class SessaoOlt:
     def __init__(self, ip, porta=PORTA_PADRAO):
+        self.ip = ip
         self.sock = socket.create_connection((ip, porta), timeout=TIMEOUT_CONEXAO_S)
         self.sock.settimeout(1.0)
         self.versao = {}
@@ -288,6 +296,20 @@ class SessaoOlt:
 
     def enviar(self, texto):
         self.sock.sendall((texto + "\r\n").encode("latin-1", "replace"))
+
+    def _enviar_enable(self, enable, digitado) -> str:
+        """Manda a senha enable e devolve a resposta (ate o prompt ou um novo pedido de senha).
+        `digitado`: letra a letra e so um CR no fim, como uma pessoa no terminal. A OLT FiberHome com o prompt
+        `fiberhome#` (Hot Beach You, firmware novo) recusava a senha enable mandada inteira com CR LF, mas aceitava
+        a mesma senha digitada (17/12/2026, agente 1.2.1)."""
+        if digitado:
+            for letra in enable:
+                self.sock.sendall(letra.encode("latin-1", "replace"))
+                time.sleep(INTERVALO_DIGITACAO_S)
+            self.sock.sendall(b"\r")
+        else:
+            self.enviar(enable)
+        return self._ler_ate(lambda b: bool(_RE_PROMPT.search(b)) or bool(_RE_PEDE_SENHA.search(b)), TIMEOUT_LOGIN_S)
 
     def esperar(self, *trechos, limite_s=8) -> str:
         return self._ler_ate(lambda b: any(t in b for t in trechos), limite_s)
@@ -350,9 +372,9 @@ class SessaoOlt:
         self._passo_login("Password:", TIMEOUT_LOGIN_S, "pedido de senha")
         self.enviar(senha)
         resposta = self._ler_ate(
-            lambda b: "User>" in b or "Admin#" in b or bool(_RE_PEDE_LOGIN.search(b)) or _recusou(b),
+            lambda b: "User>" in b or bool(_RE_PROMPT.search(b)) or bool(_RE_PEDE_LOGIN.search(b)) or _recusou(b),
             TIMEOUT_LOGIN_S)
-        if "User>" not in resposta and "Admin#" not in resposta:
+        if "User>" not in resposta and not _RE_PROMPT.search(resposta):
             if _sem_vaga(resposta):
                 raise OltSemVaga(f"a OLT recusou nova sessao Telnet (limite de sessoes): {_trecho(resposta)}")
             if _RE_PEDE_LOGIN.search(resposta) or _recusou(resposta):
@@ -361,9 +383,19 @@ class SessaoOlt:
         if "User>" in resposta:
             self.enviar("enable")
             self._passo_login("Password:", TIMEOUT_LOGIN_S, "senha enable")
-            self.enviar(enable)
-            if "Admin#" not in self.esperar("Admin#", limite_s=TIMEOUT_LOGIN_S):
-                raise PermissionError("senha enable recusada pela OLT")
+            ip = getattr(self, "ip", None)
+            digitado = ip in _enable_digitado
+            resposta = self._enviar_enable(enable, digitado)
+            if not _RE_PROMPT.search(resposta) and not digitado and _RE_PEDE_SENHA.search(resposta):
+                # A OLT pediu a senha de novo na mesma sessao (limite de 5 erros por sessao; aqui sao no maximo 2):
+                # tenta mais uma vez digitando, e lembra que esta OLT precisa assim.
+                logging.info(f"[OLT] {ip}: senha enable recusada; tentando de novo letra a letra")
+                resposta = self._enviar_enable(enable, True)
+                if _RE_PROMPT.search(resposta):
+                    _enable_digitado.add(ip)
+            if not _RE_PROMPT.search(resposta):
+                # Mostra o que a OLT disse: sem isso, "senha errada" e "prompt que nao reconhecemos" ficam iguais
+                raise PermissionError(f"senha enable recusada pela OLT: {_trecho(resposta)}")
         tem_onu = bool(re.search(r"<DIR>\s+onu\b", self.comando("dir"), re.I))
         no_config = False
         versao = parse_version(self.comando("show version"))

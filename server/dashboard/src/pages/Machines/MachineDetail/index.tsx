@@ -25,6 +25,7 @@ import BackupHistory from "./components/BackupHistory";
 import AgentLogs, { FiltrosLogsState } from "./components/AgentLogs";
 import EquipamentoFormModal from "./components/EquipamentoFormModal";
 import EditMachineModal, { EditMachineForm } from "./components/EditMachineModal";
+import RenomearMaquinaModal from "./components/RenomearMaquinaModal";
 import RotatedKeyModal from "./components/RotatedKeyModal";
 import RecordingModal from "./components/RecordingModal";
 import NVRCamerasGalleryModal from "./components/NVRCamerasGalleryModal";
@@ -44,7 +45,8 @@ import { useGlpiAtivo } from "../../../components/glpi/useGlpiAtivo";
 const LIMITE_MAX_LOGS = 1000;
 
 export default function MachineDetail() {
-  const somenteLeitura = useSomenteLeitura();
+  const somenteLeitura = useSomenteLeitura("equipamentos");
+  const podeBackup = !useSomenteLeitura("backups");
   const podeTestar = usePodeTestar();
   const glpiAtivo = useGlpiAtivo();
   const [abrirChamado, setAbrirChamado] = useState(false);
@@ -54,6 +56,7 @@ export default function MachineDetail() {
   const [busca, setBusca] = useSearchParams();
   const abaHistorico = busca.get("aba") === "historico";
   const { toast } = useToast();
+  const [renomeando, setRenomeando] = useState(false);
   const confirmar = useConfirm();
 
   const [machine, setMachine] = useState<Machine | null>(null);
@@ -468,7 +471,7 @@ export default function MachineDetail() {
     <>
       <MachineHeader
         machine={machine} isAgentOnline={isAgentOnline} nextPingStr={nextPingStr}
-        onBack={() => navigate(machine.customer_id ? `/clientes/${machine.customer_id}` : "/maquinas")} onEdit={openEditMachine} onRotateKey={handleRotateKey}
+        onBack={() => navigate(machine.customer_id ? `/clientes/${machine.customer_id}` : "/maquinas")} onEdit={openEditMachine} onRenomear={() => setRenomeando(true)} onRotateKey={handleRotateKey}
         onTriggerBackup={handleTriggerBackup} onRestartAgent={handleRestartAgent}
         onAbrirChamado={glpiAtivo && machine.customer_id ? () => setAbrirChamado(true) : undefined}
       />
@@ -558,6 +561,7 @@ export default function MachineDetail() {
                           agendaMaquina={machine ? agendaDosCampos(machine) : undefined}
                           onBackupAgora={() => handleBackupEquipamento(eq)}
                           somenteLeitura={somenteLeitura}
+                          podeBackup={podeBackup}
                           podeTestar={podeTestar}
                           onDelete={() => handleDeleteEquipamento(eq.id, eq.name)}
                           onViewRecording={() => setShowRecordingModal(eq.id)}
@@ -613,6 +617,11 @@ export default function MachineDetail() {
           />
         );
       })()}
+
+      {/* ── Modal: Renomear (VISUALIZADOR) ── */}
+      {renomeando && (
+        <RenomearMaquinaModal machine={machine} onClose={() => setRenomeando(false)} onSalvo={m => setMachine(m)} />
+      )}
 
       {/* ── Modal: Editar Máquina ── */}
       {showEditModal && (

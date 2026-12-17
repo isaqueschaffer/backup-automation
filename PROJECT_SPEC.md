@@ -422,6 +422,12 @@ A tabela nasce por `Base.metadata.create_all` (`main.py`), sem migração inline
 
 `id`, `machine_id` (FK `clients` cascade; NULL = categoria `SISTEMA`), `equipamento_id` (sem FK), `equipamento_nome`, `categoria` (`AGENTE`, `SISTEMA`, `DISCO`, `EVENTO_DISCO`, `ENERGIA`, `CAMERA`, `GRAVACAO`, `HD`, `ONU`, `SINAL`, `ANTENA`, `CENTRAL`, `PARTICAO`, `DISPARO`, `LEITURA`), `item`, `item_nome`, `estado`, `detalhe`, `inicio`, `fim` (NULL = em andamento). `AGENTE` é gravado quando o ping volta depois de mais de 180 s; a queda em andamento é calculada na consulta. `SISTEMA` é gravado quando a própria API ficou mais de 5 min sem sinal (`settings.historico_sinal_servidor`) e esse tempo não conta contra a disponibilidade dos agentes. `settings.historico_inicio` = começo da gravação. `EVENTO_DISCO` (estado `GRAVE` ou `AVISO`) e `ENERGIA` (`INESPERADO`) são grupos por hora do log do Windows (`services/eventos_sistema.py`): `item` = chave do grupo (atualizado, nunca duplicado), `detalhe` = `<n>x · mensagem`, `fim` sempre preenchido; ficam fora do dashboard público.
 
+#### `notificacoes_email_fila` (fila do e-mail diário das notificações, desde 16/12/2026)
+
+`id`, `conta_id` (FK `contas` cascade), `tipo` (o da notificação, para filtrar quem recebe), `machine_id` (sem FK), `assunto`, `texto`, `corpo_html`, `criado_em`, `enviado_em` (NULL = ainda não foi). Cada aviso que antes saía num e-mail próprio vira uma linha; às 7h de Brasília `enviar_resumo_diario` junta as linhas criadas antes desse horário e manda um e-mail por destinatário (quem recebe os mesmos avisos vai no mesmo e-mail), marcando `enviado_em` antes do envio. Linhas enviadas há mais de 30 dias são apagadas. Criada pelo `create_all`.
+
+`notificacoes_email_reenvio` (desde 16/12/2026): e-mail diário que o SMTP recusou, já montado (`para`, `assunto`, `texto`, `corpo_html`), com `tentativas_feitas` e `proxima_tentativa_em` (1 h depois da anterior). Sai da tabela ao ser enviado ou na 3ª falha (fica no log). Criada pelo `create_all`.
+
 #### `visao_geral_dashboards` (Visão Geral de cada usuário, desde 02/12/2026)
 
 `id`, `chave` (único, `<usuario ou legado>:<conta>`), `usuario_id` e `conta_id` (FK com cascade, anuláveis), `layout` (JSON, mesmo schema do dashboard do Cliente, com `clientes` por widget, os blocos `visao_*`, um `visao_maquina` por máquina, `maquinas_ocultas` e `arranjo` (`ordem`: manual, gravidade, nome, cliente ou ultimo_backup; `so_problemas`; `agrupar`: nenhum ou abas_cliente), aplicado só na tela, fora da edição, trocando as máquinas de lugar entre os boxes; cada `visao_maquina` tem `config.estilo` (normal, compacto ou linha) e a máquina nova herda tamanho e estilo do último box; bloco `visao_notificacoes` (notificações abertas, desenhado pela tela); a API completa os boxes que faltam ao ler), `version`, `created_at`, `updated_at`. Sem linha = layout padrão. O somente leitura grava a própria.
@@ -466,6 +472,7 @@ A tabela nasce por `Base.metadata.create_all` (`main.py`), sem migração inline
 | ativo | BOOLEAN | bool | NOT NULL | TRUE (False = suspensa pela Trilan) |
 | avisos_enviados | JSON | list | NOT NULL | [] (marcos de e-mail já enviados; zera ao renovar) |
 | observacoes | TEXT | str | NULL | — |
+| operacoes_bloqueadas | JSON | list | NOT NULL | [] (grupos de operação que os usuários da conta NÃO podem fazer, escolhidos pelo super admin; ver "Operações por conta"; desde 16/12/2026) |
 | criado_em | TIMESTAMP WITHOUT TIME ZONE | datetime naive | NOT NULL | utcnow() |
 
 #### `conta_renovacoes`
@@ -494,6 +501,7 @@ A tabela nasce por `Base.metadata.create_all` (`main.py`), sem migração inline
 | papel | VARCHAR(20) | str | NOT NULL | — (CheckConstraint: `papel IN ('SUPER_ADMIN', 'ADMIN', 'VISUALIZADOR', 'LEITURA')`) |
 | ativo | BOOLEAN | bool | NOT NULL | TRUE |
 | token_versao | INTEGER | int | NOT NULL | 1 (incrementa ao trocar senha/e-mail/papel/ativo) |
+| senha_provisoria | BOOLEAN | bool | NOT NULL | FALSE (TRUE = senha gerada pelo sistema; a pessoa troca no primeiro login. Desde 17/12/2026) |
 | ultimo_login | TIMESTAMP WITHOUT TIME ZONE | datetime naive | NULL | — |
 | criado_em | TIMESTAMP WITHOUT TIME ZONE | datetime naive | NOT NULL | utcnow() |
 
@@ -565,7 +573,8 @@ datetime.utcnow()            # naive em UTC — compativel com o banco
 - Gerado via `POST /api/v1/auth/login`: com `{email, password}` para usuário (`usuarios`, senha bcrypt) → JWT `{sub: <uuid do usuário>, tv: <token_versao>}`; com só `{password}` (`ADMIN_PASSWORD` ou `settings.admin_password_hash`) → administrador da plataforma legado, JWT `{sub: "admin"}` (usado pelo `agent/publish_version.ps1`; não remover)
 - Expira em `ACCESS_TOKEN_EXPIRE_HOURS` (padrao 8h), algoritmo `HS256`
 - Cada requisição recarrega o usuário (`get_contexto`, `auth.py`): inativo ou `tv` diferente de `token_versao` → 401 (trocar senha, papel ou desativar derruba os tokens já emitidos)
-- Papéis: `SUPER_ADMIN` (plataforma, sem conta própria; escolhe a conta pelo header `X-Conta-ID`, sem ele fica na conta da plataforma — não existe visão "todas as contas" desde 29/10/2026), `ADMIN`, `VISUALIZADOR` (vê e roda testes, não altera) e `LEITURA` (de uma conta; `X-Conta-ID` é ignorado). Isolamento por conta: REGRA-010
+- **Senha provisória (desde 17/12/2026)**: ninguém digita a senha de outra pessoa. Criar usuário (Minha Conta, super admin, primeiro admin de conta nova) gera uma senha aleatória (`senhas.gerar_senha_provisoria`, 3 blocos de 4 letras/números sem 0/O/1/l/I), mostrada uma vez na tela de quem cadastrou e enviada por e-mail à pessoa (`services/senha_provisoria.py`, pelo Resend/SMTP; a senha nunca vai a log). Vale também ao redefinir a senha (`redefinir_senha: true`) e ao trocar o e-mail de alguém (o antigo `senha12345` acabou). Com `usuarios.senha_provisoria = TRUE`, o login devolve `trocar_senha: true`, o painel abre a tela de troca obrigatória e o servidor responde 403 "Troque a senha provisória antes de continuar." em toda rota do painel, menos `/auth/me`, `/auth/renovar` e `/auth/trocar-senha` (`_exigir_senha_definitiva` em `auth.py`). A nova senha precisa ser diferente da atual
+- Papéis: `SUPER_ADMIN` (plataforma, sem conta própria; escolhe a conta pelo header `X-Conta-ID`, sem ele fica na conta da plataforma — não existe visão "todas as contas" desde 29/10/2026), `ADMIN`, `VISUALIZADOR` (vê e roda testes; só renomeia máquinas e escolhe os próprios e-mails de notificação) e `LEITURA` (de uma conta; `X-Conta-ID` é ignorado). Isolamento por conta: REGRA-010
 
 **Agente Windows:** API Key + Client ID
 - Headers: `X-Client-ID: <uuid>` + `X-API-Key: sk_trilan_<token>`
@@ -662,7 +671,8 @@ Comparacao de versoes usa `tuple(int(x) for x in v.split("."))`.
 - Buscar Cliente/Setor e Máquina por `obter_cliente(db, ctx, id)` e `obter_maquina(db, ctx, id)`; listas com `filtrar_por_conta(consulta, Model.conta_id, ctx)` (`services/escopo.py`). Equipamento, backup, rodada e dashboard chegam pela máquina ou pelo Cliente já validados.
 - Recurso de outra conta = **404** com a mesma mensagem de "não encontrado" (nunca 403, para não revelar que existe).
 - Todo `Customer(...)` e `Machine(...)` novo recebe `conta_id` (`conta_para_criacao(db, ctx)`, ou a conta do Cliente da máquina). Máquina e Cliente vinculados são sempre da mesma conta (409 se não forem).
-- O bloqueio de escrita (conta vencida/suspensa ou usuário LEITURA/VISUALIZADOR → 403 em POST/PUT/PATCH/DELETE) já acontece dentro do `get_contexto`: não repetir nas rotas. Rota de **teste** que o VISUALIZADOR pode usar (não altera cadastro) usa `get_contexto_teste` no lugar.
+- O bloqueio de escrita (conta vencida/suspensa ou usuário LEITURA/VISUALIZADOR → 403 em POST/PUT/PATCH/DELETE) já acontece dentro do `get_contexto`: não repetir nas rotas. Rota de **teste** que o VISUALIZADOR pode usar (não altera cadastro) usa `get_contexto_teste` no lugar. As únicas alterações liberadas ao VISUALIZADOR (renomear a máquina, as próprias notificações por e-mail, desde 16/12/2026) usam `get_contexto_visualizador` e só mexem nesse campo.
+- **Operações por conta (desde 16/12/2026)**: o super admin bloqueia, por grupo, o que os usuários de uma conta podem fazer (`contas.operacoes_bloqueadas`; grupos em `services/permissoes.GRUPOS_OPERACAO`: clientes, maquinas, equipamentos, backups, agentes, usuarios, notificacoes, dashboards, glpi, alarmes). O bloqueio é o teto da conta inteira (ADMIN, VISUALIZADOR e LEITURA) e nunca vale para o super admin, que pode tudo ao entrar na conta. Toda rota de escrita do painel leva `dependencies=[operacao("<grupo>")]` (`operacao(grupo, base)` quando a rota usa outra dependência de contexto); o `tests/test_operacoes_conta.py` falha se uma rota de escrita nova ficar sem grupo (exceções: testes, `/notificacoes/minhas`, Visão Geral, prévia do dashboard). `/auth/me` traz `operacoes_bloqueadas` e o painel esconde os botões (`useSomenteLeitura("<grupo>")`).
 - Rotas do agente continuam com `get_current_machine` (REGRA-003); a conta bloqueada é tratada por `maquina_bloqueada(machine)` (`services/contas.py`).
 
 **NAO FAZER:** `db.query(Customer|Machine|Backup|NVR)` sem filtro de conta em rota do painel; usar `verify_admin_token` em rota nova de dados de conta (ele aceita só o super admin e existe por compatibilidade).
@@ -678,13 +688,13 @@ Comparacao de versoes usa `tuple(int(x) for x in v.split("."))`.
 ```
 POST /api/v1/auth/login { "email": "...", "password": "..." }   # usuário de conta ou super admin nomeado
 POST /api/v1/auth/login { "password": "..." }                   # administrador da plataforma (senha única)
-    -> 200 { "access_token": "...", "token_type": "bearer" }
+    -> 200 { "access_token": "...", "token_type": "bearer", "trocar_senha": false }
     -> 401 "E-mail ou senha incorretos" | 429 depois de 10 erros por IP em 5 min
 
 Requisicoes protegidas:
     Authorization: Bearer <access_token>
     X-Conta-ID: <uuid>      # opcional, só o super admin: conta em uso
-GET /api/v1/auth/me -> { usuario, conta (status, validade, dias_restantes), somente_leitura, rotulos }
+GET /api/v1/auth/me -> { usuario, conta (status, validade, dias_restantes), somente_leitura, rotulos, trocar_senha }
 ```
 
 Senhas de usuários: bcrypt (`services/senhas.py`, `bcrypt==4.2.1` direto, sem `passlib`), de 10 a 72 bytes. Conta vencida pode entrar (fica somente leitura). Validade da conta e avisos: ADR-009.
@@ -753,17 +763,19 @@ Todas as rotas de dados abaixo (máquinas, equipamentos, Clientes/Setores, dashb
 |---|---|---|
 | POST | `/api/v1/auth/login` | Login — retorna JWT (`{email, password}` ou só `{password}` para o administrador da plataforma) |
 | GET | `/api/v1/auth/me` | Usuário, conta (status, validade), `somente_leitura` e rótulos ("Cliente" ou "Setor") |
-| POST | `/api/v1/auth/trocar-senha` | Troca a própria senha (devolve token novo; vale com a conta bloqueada) |
+| POST | `/api/v1/auth/trocar-senha` | Troca a própria senha (devolve token novo; vale com a conta bloqueada e com a senha provisória; 400 se a nova for igual à atual; desliga `senha_provisoria`) |
 | GET | `/api/v1/conta` | Minha conta: plano, validade e histórico de renovações |
-| GET/POST/PUT | `/api/v1/conta/usuarios` · `/{id}` | Usuários da conta (só ADMIN da conta ou super admin com `X-Conta-ID`; 409 ao tirar o último ADMIN ativo ou e-mail duplicado; trocar o e-mail redefine a senha padrão para `senha12345` se não houver nova senha) |
+| GET/POST/PUT | `/api/v1/conta/usuarios` · `/{id}` | Usuários da conta (só ADMIN da conta ou super admin com `X-Conta-ID`; 409 ao tirar o último ADMIN ativo ou e-mail duplicado). O POST não recebe senha: gera uma provisória e devolve `senha_gerada` e `email_enviado`; o PUT aceita `redefinir_senha: true`, e trocar o e-mail também gera senha provisória (devolve os mesmos campos) |
 | GET/POST/PUT | `/api/v1/admin/planos` · `/{id}` | **(plataforma)** Planos (nome + dias); sem DELETE, desativar com `ativo=false` |
 | GET/POST | `/api/v1/admin/contas` | **(plataforma)** Listar contas (com status e totais) / criar conta com o primeiro ADMIN (validade = hoje + dias do plano) |
-| GET/PUT | `/api/v1/admin/contas/{id}` | **(plataforma)** Detalhe com histórico / editar dados e ajustar `expira_em` à mão |
+| GET/PUT | `/api/v1/admin/contas/{id}` | **(plataforma)** Detalhe com histórico / editar dados e ajustar `expira_em` à mão; `operacoes_bloqueadas` (lista de grupos, `[]` = tudo liberado) define o que o ADMIN e os demais usuários da conta podem fazer (409 se bloquear algo na conta da plataforma) |
+| GET | `/api/v1/admin/operacoes` | **(plataforma)** Grupos de operação liberáveis por conta (`chave`, `rotulo`, `descricao`) |
 | POST | `/api/v1/admin/contas/{id}/renovar` · `/suspender` · `/reativar` | **(plataforma)** Renovar (maior entre agora e a validade atual + dias do plano) / suspender / reativar; 409 na conta da plataforma |
 | POST | `/api/v1/admin/clientes/{id}/mover-conta` | **(plataforma)** Move o Cliente/Setor e as máquinas dele para outra conta (409 com fila ativa) |
-| GET/POST/PUT | `/api/v1/admin/super-admins` · `/{id}` | **(plataforma)** Administradores da plataforma com e-mail e senha (trocar o e-mail redefine a senha padrão para `senha12345` se não houver nova senha) |
+| GET/POST/PUT | `/api/v1/admin/super-admins` · `/{id}` | **(plataforma)** Administradores da plataforma com e-mail e senha (mesmas regras de senha provisória de `/conta/usuarios`) |
 | GET/POST | `/api/v1/machines` | Listar (filtros `customer_id`, `unassigned`) / criar máquina (`customer_id` opcional) |
 | GET/PUT/DELETE | `/api/v1/machines/{id}` | Detalhar/atualizar/deletar máquina |
+| PUT | `/api/v1/machines/{id}/nome` | Só renomeia a máquina (`{"name"}`); ADMIN e VISUALIZADOR (`get_contexto_visualizador`), LEITURA não; vai para a Auditoria |
 | POST | `/api/v1/machines/{id}/rotate-key` | Rotacionar API key |
 | POST | `/api/v1/machines/{id}/trigger-backup` | Solicitar backup manual (todos os equipamentos, qualquer que seja a agenda) |
 | POST | `/api/v1/machines/{id}/restart-agent` | Solicitar reinicio do agente |
@@ -776,7 +788,7 @@ Todas as rotas de dados abaixo (máquinas, equipamentos, Clientes/Setores, dashb
 | GET | `/api/v1/machines/{id}/equipamentos/{eq_id}/backup/link` | Link assinado (15 min) para download individual de qualquer equipamento com backup (usa o guardado se existir ou extrai do último ZIP da máquina; 404 sem backup ou máquina de outra conta) |
 | GET | `/api/v1/backup-individual/{eq_id}?e=&t=` | ZIP individual extraído do último backup da máquina; sem login, vale a assinatura HMAC separada (expira em `e`; inválida/expirada = 403) |
 | POST | `/api/v1/machines/{id}/equipamentos/{eq_id}/trigger-backup` | Backup só deste equipamento, fora da agenda (400 para câmera/antena/inativo; agente < 1.1.75 faz a máquina inteira) |
-| POST | `/api/v1/machines/{id}/equipamentos/{eq_id}/test-rtsp` | Tarefa RTSP via agente (409 se já houver uma pendente) |
+| POST | `/api/v1/machines/{id}/equipamentos/{eq_id}/test-rtsp` | Tarefa RTSP via agente (409 se já houver uma pendente). `modo=noite` em equipamento DIGIFORT: só super admin (403 para os demais; desde 16/12/2026) |
 | POST | `/api/v1/machines/{id}/equipamentos/{eq_id}/testar-conexao` | "Testar conexão": volta na hora com `{task_id, etapas, concluido, ok, mensagem, segundos}`; máquina offline = `concluido` com erro e `task_id` nulo; teste em andamento do mesmo equipamento é reaproveitado |
 | GET | `/api/v1/machines/{id}/equipamentos/{eq_id}/testar-conexao/{task_id}` | Andamento do teste (o painel consulta a cada 1 s); 404 se expirou (10 min) ou a API reiniciou. Prazos: 45 s para o agente buscar o pedido, 25 s para a primeira resposta, 5 min no total |
 | POST | `/api/v1/machines/{id}/equipamentos/{eq_id}/ler-cameras` | Lê agora câmeras e gravações de NVR/DIGIFORT/DEFENSE, sem backup (admin e visualizador): `{task_id, fase, lista_recebida, concluido, ok, mensagem, segundos}`; leitura em andamento é reaproveitada. Um teste de conexão aprovado nesses tipos já cria a leitura |
@@ -788,6 +800,7 @@ Todas as rotas de dados abaixo (máquinas, equipamentos, Clientes/Setores, dashb
 | GET | `/api/v1/machines/{id}/equipamentos/{nvr_id}/olt-status` | Último status das OLTs/ONUs de uma UNM2000 (`olt_status`; vazio `{"atualizado_em": null, "olts": []}` se ainda não chegou) |
 | GET | `/api/v1/machines/{id}/equipamentos/{nvr_id}/hikcentral` | Última leitura do HikCentral com os problemas classificados: `{"ler_api", "atualizado_em", "status"}` (`status` null se ainda não chegou) |
 | GET | `/api/v1/machines/{id}/equipamentos/{nvr_id}/pabx-status` | Último estado de um PABX mais `monitorar` e `sem_aviso` (listas vazias se ainda não chegou); 400 se não for PABX |
+| GET | `/api/v1/machines/{id}/equipamentos/{nvr_id}/relatorio-pdf` | PDF (`application/pdf`) com a última leitura guardada, sem pedir leitura ao agente: ONUs online/offline (OLT), câmeras com IP e status (NVR, DIGIFORT, DEFENSE) ou ramais e troncos (PABX); 400 para outros tipos; botão "PDF" do card do equipamento |
 | PUT | `/api/v1/machines/{id}/equipamentos/{nvr_id}/pabx-avisos` | Define a lista completa de ramais e troncos que não notificam: `{"sem_aviso": ["ramal:1009", "tronco:LINHA"]}` |
 | POST | `/api/v1/machines/{id}/equipamentos/{nvr_id}/cameras/perfect-image` | Salvar imagem de referência |
 | POST | `/api/v1/machines/{id}/equipamentos/{nvr_id}/cameras/import` | Importar câmeras para a galeria (lista `cameras` lida do CSV/XLSX pelo painel) ou, com `sync_from_machine=true`, copiar as câmeras avulsas (tipo `CAMERA`) da máquina |
@@ -802,6 +815,9 @@ Todas as rotas de dados abaixo (máquinas, equipamentos, Clientes/Setores, dashb
 | GET | `/api/v1/clients/{id}/runs/{run_id}/download` | ZIP unificado da rodada (uma pasta por máquina) |
 | POST | `/api/v1/clients/{id}/runs/{run_id}/resend-email` | Reenviar e-mail da rodada (409 se aberta) |
 | GET | `/api/v1/clients/{id}/download-latest` | ZIP unificado do último backup do Cliente |
+| GET | `/api/v1/clients/{id}/relatorio-pdf` | Relatório geral do Cliente/Setor em PDF, para qualquer papel: resumo (máquinas online, câmeras, ONUs e ramais online, situação de cada equipamento) e depois o detalhe de cada NVR/DIGIFORT/DEFENSE, OLT e PABX ativo, como o PDF do equipamento. Gerado só quando pedido, com a última leitura guardada (não pede nada ao agente); no máximo 2 ao mesmo tempo (429 além disso). Usuário restrito a algumas máquinas recebe só as dele |
+| GET | `/api/v1/clients/{id}/relatorio-mensal/meses` | Meses que o relatório mensal cobre (do começo do histórico até o mês atual, mais recente primeiro; `parcial` no mês em curso) |
+| GET | `/api/v1/clients/{id}/relatorio-mensal?mes=AAAA-MM` | Relatório mensal do Cliente/Setor em PDF, para qualquer papel, montado do histórico (`services/relatorio_mensal.py`): disponibilidade de cada máquina, ocorrências do mês e equipamentos com problema (piores itens), mais CPU/RAM/disco do servidor; mês no horário de Brasília. Sem `mes` = último mês fechado; mês futuro ou inválido = 400. Divide com o relatório geral o limite de 2 ao mesmo tempo (429). Botão "Relatório mensal" na tela do Cliente |
 | GET | `/api/v1/glpi/status` | Integração com o GLPI configurada? `{configurado, url}` (glpi.py; esta e as três abaixo são só da equipe da plataforma: super admin ou usuário da conta da plataforma, senão 403) |
 | GET | `/api/v1/glpi/entidades?busca=` | Entidades do GLPI `[{id, nome, nome_completo}]` para vincular a um Cliente (503 sem configuração, 502 se o GLPI falhar) |
 | PUT | `/api/v1/clients/{id}/glpi-entidade` | Liga o Cliente a uma entidade do GLPI `{entidade_id}` (null desfaz); grava o id e o nome completo |
@@ -843,7 +859,8 @@ Todas as rotas de dados abaixo (máquinas, equipamentos, Clientes/Setores, dashb
 | GET | `/api/v1/stats` | Estatisticas da Visão Geral: dia de Brasília (OK, parciais, erros), máquinas online e `sem_backup` (sem backup desde o último horário agendado, 2 h de folga; `services/agenda.py`) |
 | GET | `/api/v1/consultas/pabx` | PABX monitorados do escopo (`cliente`, `machine_id`, `equipamento_id`, `situacao` PROBLEMAS/TODOS/OFFLINE/ONLINE para ramais e troncos, `busca`, `limite`). Com `atualizar=true` (padrão) pede ao agente a leitura na hora (pedido do "Testar conexão" com `leitura_status`, sem novo login) e espera até 45 s; leitura com menos de 20 s vale como de agora. Devolve `lido_agora`, `dados_de`, `aviso`, Asterisk, resumo, problemas, ramais/troncos (com `offline_ha_min` e `avisa`), registros, filas e saúde (`services/consultas_pabx.py`). Feita para o MCP (`consultar_pabx`) |
 | GET | `/api/v1/consultas/onus` | ONUs das OLTs do escopo (`cliente`, `machine_id`, `equipamento_id`, `situacao` TODAS/PROBLEMAS/ONLINE/OFFLINE/SEM_ENERGIA/FALHA/SINAL_RUIM, `busca`, `limite`). Lista recebida há menos de 45 s, sem erro, vale como leitura de agora (`lido_agora=true`, `lido_ha_s`), sem novo pedido ao agente. Com `atualizar=true` (padrão) cria o pedido do "Testar conexão" para cada OLT de máquina online e espera até 45 s a leitura nova (`services/consultas_onus.py`); sem leitura a tempo (offline, perfil LEITURA, OLT sem resposta) devolve a lista guardada com `aviso` e `dados_de`. Feita para o MCP (`consultar_onus`) |
-| GET | `/api/v1/notificacoes` | Notificações da conta (licença UNM2000 vencendo, backup com falha, agente offline, disco do servidor `DISCO_SERVIDOR`: um alerta por disco físico com SMART em atenção/crítico, `referencia` = nº de série, e-mail ao abrir e um por dia, não muda com máquina sem ping ou leitura com mais de 90 min; e um alerta com `referencia` = `eventos-windows` quando o Windows registrou erro grave de disco/NTFS nas últimas 24 h; PABX: `PABX` com `referencia` `FALHA`, `ASTERISK`, `DISCO`, `RELOGIO`, `TRONCO:<peer>` ou `REGISTRO:<servidor>`, e `PABX_RAMAL` com `referencia` = ramal, offline há mais de 10 min e já visto online desde o início do monitoramento (`ultimo_online`), vários num e-mail só; leitura com mais de 20 min não abre nem fecha); `apenas_abertas=false` traz também as resolvidas; isolada por conta (REGRA-010) |
+| GET | `/api/v1/notificacoes` | Notificações da conta (licença UNM2000 vencendo, backup com falha, agente offline, disco do servidor `DISCO_SERVIDOR`: um alerta por disco físico com SMART em atenção/crítico, `referencia` = nº de série, e-mail ao abrir e um por dia, não muda com máquina sem ping ou leitura com mais de 90 min; e um alerta com `referencia` = `eventos-windows` quando o Windows registrou erro grave de disco/NTFS nas últimas 24 h; PABX: `PABX` com `referencia` `FALHA`, `ASTERISK`, `DISCO`, `RELOGIO`, `TRONCO:<peer>` ou `REGISTRO:<servidor>`, e `PABX_RAMAL` com `referencia` = ramal, offline há mais de 10 min e já visto online desde o início do monitoramento (`ultimo_online`), vários num e-mail só; leitura com mais de 20 min não abre nem fecha); `apenas_abertas=false` traz também as resolvidas; isolada por conta (REGRA-010). **Desde 16/12/2026** as notificações são recalculadas a cada 15 min (e na hora, quando o agente manda o status de OLT, PABX, antenas ou alarmes) e os e-mails não saem mais um a um: cada aviso que "envia e-mail" vai para a fila `notificacoes_email_fila` e, uma vez por dia às 7h de Brasília (10h UTC), cada destinatário recebe **um e-mail só** com os avisos dele (filtro de tipo e máquina de `destinatarios_notificacao`); o que entra depois das 7h vai no dia seguinte (`services/notificacoes.enviar_resumo_diario`). Se o SMTP recusar, o e-mail é tentado de novo 1 hora depois, até 3 tentativas no total (`notificacoes_email_reenvio`) |
+| GET/PUT | `/api/v1/notificacoes/minhas` | O que o PRÓPRIO usuário recebe por e-mail (`notif_email`, `notif_tipos`; null = todos). PUT: ADMIN e VISUALIZADOR (`get_contexto_visualizador`); lista vazia de tipos = 422; admin da plataforma (sem conta) = 400 |
 | GET | `/api/v1/notificacoes/config` | Preferência (ativo/inativo) da conta para cada tipo (ausente = ativo) |
 | PUT | `/api/v1/notificacoes/config/{tipo}` | Liga/desliga um tipo para a conta (ADMIN da conta ou super admin) |
 | GET | `/api/v1/notificacoes/personalizadas` | Definições de notificação personalizada da conta (qualquer papel vê) |
@@ -1066,6 +1083,9 @@ Historico: o merge de 06/10 (`538600f`) levou datas com fuso (ADR-006), compose 
 | `SMTP_PORT` | `587` | Porta SMTP |
 | `SMTP_EMAIL` | None | E-mail remetente |
 | `SMTP_PASSWORD` | None | Senha do e-mail |
+| `RESEND_API_KEY` | None (desligado) | Chave da API do Resend. Definida, todo e-mail (relatórios, alertas, avisos de conta) sai pelo Resend (`POST https://api.resend.com/emails`) e o SMTP vira reserva, usado só se o Resend falhar. A tela de Configurações mostra quando está ativo; a chave nunca é devolvida pela API |
+| `RESEND_FROM` | None | Remetente do Resend, ex. `Trilan Backups <backups@dominio.com.br>` (domínio verificado no Resend). Vazio = usa o e-mail remetente do SMTP |
+| `PAINEL_URL` | `https://backups.suportetrilan.com.br` | Endereço do painel citado no e-mail da senha provisória |
 | `PUBLISH_TOKEN` | `""` (desativado) | Token só para registrar versões do agente (`POST /api/v1/admin/agent-version`), enviado em `X-Publish-Token`; não dá acesso ao painel (REGRA-003) |
 | `GLPI_URL`, `GLPI_CLIENT_ID`, `GLPI_CLIENT_SECRET`, `GLPI_USUARIO`, `GLPI_SENHA` | `""` (desligada) | Integração com o GLPI (API v2, OAuth2 grant `password`): raiz do GLPI, cliente OAuth e o usuário GLPI com que o sistema consulta. Faltando qualquer uma, as rotas do GLPI respondem 503 |
 | `MAX_UPLOAD_MB` | `1024` | Tamanho máximo do ZIP enviado pelo agente (413 acima) |

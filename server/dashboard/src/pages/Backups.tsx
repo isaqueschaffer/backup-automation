@@ -7,6 +7,7 @@ import Modal from "../components/Modal";
 import FiltrosRecolhiveis from "../components/FiltrosRecolhiveis";
 import StatusBadge from "../components/StatusBadge";
 import { useToast } from "../components/Toast";
+import { useSomenteLeitura } from "../contexts/AuthContext";
 import { fmtDate, localDateStr } from "../utils/date";
 import { extractBlobError, saveBlob } from "../utils/download";
 import { isStatusProblem, statusTone } from "../utils/statusTone";
@@ -148,6 +149,7 @@ export default function Backups() {
 
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [resendingEmailId, setResendingEmailId] = useState<string | null>(null);
+  const semReenvio = useSomenteLeitura("backups"); // reenviar o e-mail do relatório
 
   // silencioso: atualização automática, sem spinner nem toast de erro
   const load = useCallback(async (silencioso = false) => {
@@ -360,7 +362,7 @@ export default function Backups() {
                           <span title="E-mail enviado" style={{ color: "var(--ok)", display: "inline-flex" }}>
                             <Check size={16} style={{ flexShrink: 0 }} />
                           </span>
-                        ) : (
+                        ) : semReenvio ? null : (
                           <button
                             className="btn-icon"
                             title="Reenviar e-mail de relatório"

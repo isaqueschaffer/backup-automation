@@ -7,7 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 
-from auth import Contexto, get_contexto
+from auth import Contexto, get_contexto, operacao
 from config import settings
 from database import get_db
 from models import Customer, CustomerDashboard
@@ -123,7 +123,7 @@ def get_customer_dashboard(
     return _resposta_admin(dashboard)
 
 
-@router.put("/api/v1/clients/{customer_id}/dashboard", response_model=LayoutSalvoResposta)
+@router.put("/api/v1/clients/{customer_id}/dashboard", response_model=LayoutSalvoResposta, dependencies=[operacao("dashboards")])
 def save_customer_dashboard_layout(
     customer_id: UUID,
     body: SalvarLayoutEntrada,
@@ -152,7 +152,7 @@ def save_customer_dashboard_layout(
     return LayoutSalvoResposta(layout=layout_do_banco(dashboard), version=dashboard.version)
 
 
-@router.post("/api/v1/clients/{customer_id}/dashboard/restore-default", response_model=LayoutSalvoResposta)
+@router.post("/api/v1/clients/{customer_id}/dashboard/restore-default", response_model=LayoutSalvoResposta, dependencies=[operacao("dashboards")])
 def restore_customer_dashboard_default(
     customer_id: UUID,
     response: Response,
@@ -215,7 +215,7 @@ def get_customer_dashboard_opcoes(
     return listar_opcoes(db, customer)
 
 
-@router.post("/api/v1/clients/{customer_id}/dashboard/share", response_model=LinkGeradoResposta)
+@router.post("/api/v1/clients/{customer_id}/dashboard/share", response_model=LinkGeradoResposta, dependencies=[operacao("dashboards")])
 def generate_customer_dashboard_share_link(
     customer_id: UUID,
     body: GerarLinkEntrada,
@@ -253,7 +253,7 @@ def generate_customer_dashboard_share_link(
     )
 
 
-@router.put("/api/v1/clients/{customer_id}/dashboard/share", response_model=CompartilhamentoResposta)
+@router.put("/api/v1/clients/{customer_id}/dashboard/share", response_model=CompartilhamentoResposta, dependencies=[operacao("dashboards")])
 def update_customer_dashboard_share_link(
     customer_id: UUID,
     body: AtualizarLinkEntrada,
@@ -285,7 +285,7 @@ def update_customer_dashboard_share_link(
     return _compartilhamento(dashboard)
 
 
-@router.delete("/api/v1/clients/{customer_id}/dashboard/share", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/api/v1/clients/{customer_id}/dashboard/share", status_code=status.HTTP_204_NO_CONTENT, dependencies=[operacao("dashboards")])
 def revoke_customer_dashboard_share_link(
     customer_id: UUID,
     response: Response,

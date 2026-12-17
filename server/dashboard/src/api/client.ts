@@ -55,7 +55,7 @@ api.interceptors.response.use(
 
 // ── Auth ──────────────────────────────────────────────────────
 // Com e-mail: usuário de uma conta. Sem e-mail: administrador da plataforma (senha única).
-export const login = (email: string | null, password: string) =>
+export const login = (email: string | null, password: string): Promise<{ access_token: string; trocar_senha?: boolean }> =>
   api.post("/auth/login", email ? { email, password } : { password }).then((r) => r.data);
 // Troca o token ainda válido por um novo (a tela aberta não cai no login). Login só com senha não renova (400).
 export const renovarSessao = (): Promise<{ access_token: string }> =>
@@ -75,6 +75,9 @@ export const createMachine = (data: Record<string, unknown>): Promise<Machine> =
   api.post("/machines", data).then((r) => r.data);
 export const updateMachine = (id: string, data: Record<string, unknown>): Promise<Machine> =>
   api.put(`/machines/${id}`, data).then((r) => r.data);
+// Só o nome: a rota que o VISUALIZADOR também pode usar
+export const renomearMachine = (id: string, name: string): Promise<Machine> =>
+  api.put(`/machines/${id}/nome`, { name }).then((r) => r.data);
 export const deleteMachine = (id: string) => api.delete(`/machines/${id}`);
 export const rotateMachineKey = (id: string): Promise<Machine> =>
   api.post(`/machines/${id}/rotate-key`).then((r) => r.data);
@@ -279,6 +282,32 @@ export const detachMachine = (customerId: string, machineId: string): Promise<Cu
 export const reorderCustomerQueue = (customerId: string, machineIds: string[]): Promise<Customer> =>
   api.put(`/clients/${customerId}/queue-order`, { machine_ids: machineIds }).then((r) => r.data);
 
+// PDF do equipamento com a última leitura guardada (OLT, NVR/Digifort/Defense, PABX). Erros vêm dentro do blob:
+// use extractBlobError.
+export const baixarRelatorioEquipamento = async (machineId: string, equipamentoId: string): Promise<{ blob: Blob; nome: string }> => {
+  const res = await api.get(`/machines/${machineId}/equipamentos/${equipamentoId}/relatorio-pdf`, { responseType: "blob" });
+  const nome = /filename="?([^";]+)"?/.exec(String(res.headers["content-disposition"] || ""))?.[1] || "equipamento.pdf";
+  return { blob: res.data as Blob, nome };
+};
+
+// Relatório geral do Cliente/Setor (resumo + cada gravador, OLT e PABX), gerado na hora com a última leitura guardada.
+// 429 = muitos relatórios sendo gerados ao mesmo tempo. Erros vêm dentro do blob: use extractBlobError.
+// Relatório mensal (histórico): meses com dados e o PDF de um mês (AAAA-MM), gerado na hora pelo servidor
+export type MesRelatorio = { mes: string; rotulo: string; parcial: boolean };
+export const fetchMesesRelatorioMensal = (customerId: string): Promise<MesRelatorio[]> =>
+  api.get(`/clients/${customerId}/relatorio-mensal/meses`).then(r => r.data);
+export const baixarRelatorioMensal = async (customerId: string, mes: string): Promise<{ blob: Blob; nome: string }> => {
+  const res = await api.get(`/clients/${customerId}/relatorio-mensal`, { params: { mes }, responseType: "blob" });
+  const nome = /filename="?([^";]+)"?/.exec(String(res.headers["content-disposition"] || ""))?.[1] || `relatorio_${mes}.pdf`;
+  return { blob: res.data as Blob, nome };
+};
+
+export const baixarRelatorioCliente = async (customerId: string): Promise<{ blob: Blob; nome: string }> => {
+  const res = await api.get(`/clients/${customerId}/relatorio-pdf`, { responseType: "blob" });
+  const nome = /filename="?([^";]+)"?/.exec(String(res.headers["content-disposition"] || ""))?.[1] || "relatorio.pdf";
+  return { blob: res.data as Blob, nome };
+};
+
 export const downloadCustomerZip = async (id: string, customerName: string): Promise<void> => {
   const res = await api.get(`/clients/${id}/download-latest`, { responseType: "blob" });
   const blob = new Blob([res.data], { type: "application/zip" });
@@ -295,6 +324,13 @@ export const downloadCustomerZip = async (id: string, customerName: string): Pro
 // ─── Notificações ───────────────────────────────────────────────────────────
 export const fetchNotificacoes = (apenasAbertas = true, apenasPopup = false): Promise<Notificacao[]> =>
   api.get("/notificacoes", { params: { apenas_abertas: apenasAbertas, apenas_popup: apenasPopup } }).then((r) => r.data);
+
+// O que o PRÓPRIO usuário recebe por e-mail (ADMIN e VISUALIZADOR alteram; os avisos chegam num e-mail por dia)
+export type MinhasNotificacoes = { notif_email: boolean; notif_tipos: string[] | null };
+export const fetchMinhasNotificacoes = (): Promise<MinhasNotificacoes> =>
+  api.get("/notificacoes/minhas").then((r) => r.data);
+export const salvarMinhasNotificacoes = (data: MinhasNotificacoes): Promise<MinhasNotificacoes> =>
+  api.put("/notificacoes/minhas", data).then((r) => r.data);
 
 export const fetchConfigNotificacoes = (): Promise<ConfiguracaoNotificacao[]> =>
   api.get("/notificacoes/config").then((r) => r.data);
