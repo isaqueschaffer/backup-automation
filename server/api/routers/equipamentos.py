@@ -17,16 +17,18 @@ from auth import Contexto, get_contexto, get_contexto_teste, operacao
 from database import SessionLocal, get_db
 from models import AgentLog, Machine, NVR, NVRCamera, NVRPlanilha
 from routers._comum import senha_decifrada
-from routers.agent import equipamento_para_agente, mascarar_credenciais, pending_alarme_tasks, pending_rtsp_tasks
+from routers.agent import (
+    equipamento_para_agente, mascarar_credenciais, pending_alarme_tasks, pending_onu_tasks, pending_rtsp_tasks,
+)
 from routers.machines import check_machine_online
 from services import leitura_cameras, teste_conexao
 from schemas import (
     NVRCreate, NVRUpdate, NVRResponse, TIPOS_EQUIPAMENTO, NVRCameraResponse,
     NVRCameraSetPerfect, NVRCameraBulkImport, NVRCameraConfigItem, RTSPTestResponse,
     NVRPlanilhaEntrada, NVRPlanilhaResposta, ConexaoTesteResponse, ComandoAlarmeRequest, ComandoAlarmeResultado,
-    LeituraCamerasResponse, PosicaoDisco, PabxAvisos,
+    LeituraCamerasResponse, PosicaoDisco, PabxAvisos, ProvisionarOnuRequest, ProvisionarOnuResultado,
 )
-from services import aviso_ping, discos_gravador, historico, relatorio_pdf
+from services import aviso_ping, discos_gravador, historico, provisionamento_onu, relatorio_pdf
 from services.agent_logs import registrar_alteracao
 from services.agenda import TIPOS_SEM_BACKUP, agenda_de_dict, agenda_do_equipamento, descrever_agenda, faz_backup
 from services.antenas import normalizar_config as normalizar_config_antena
@@ -910,6 +912,85 @@ def _preparar_comando_alarme(db: Session, ctx: Contexto, machine_id: UUID, id: U
         "central_id": body.central_id, "acao": body.acao,
     }
     return task, nvr.name, nome_central, acao_texto
+
+
+# ─── Provisionamento de ONU (OLT FiberHome) ─────────────────────────────────
+
+ESPERA_PROVISIONAMENTO_S = 105.0  # ping (até 15 s) + login Telnet (com 1 nova tentativa) + comandos e o save
+_MSG_ONU_EM_ANDAMENTO = "Já existe um provisionamento de ONU em andamento nesta máquina. Aguarde."
+
+
+def _registrar_pedido_onu(machine_id: UUID, nvr_nome: str, mensagem: str, nivel: str, usuario: Optional[str]) -> None:
+    with SessionLocal() as sessao:
+        sessao.add(AgentLog(machine_id=machine_id, event_type="onu_provisionamento", message=mensagem, nivel=nivel,
+                            equipamento=nvr_nome, usuario=usuario))
+        sessao.commit()
+
+
+def _preparar_provisionamento(db: Session, ctx: Contexto, machine_id: UUID, id: UUID, body: ProvisionarOnuRequest,
+                              machine_id_str: str):
+    """Parte síncrona (em thread): conta (REGRA-010), validações e a tarefa do agente. Devolve (task, nome, dados)."""
+    machine, nvr = _obter_equipamento(db, ctx, machine_id, id, detail="OLT não encontrada")
+    task, dados = provisionamento_onu.montar_tarefa(nvr, body)
+    if not check_machine_online(machine):
+        raise HTTPException(status_code=409, detail="O agente desta máquina está offline: o provisionamento não pode "
+                                                    "ser entregue.")
+    if machine_id_str in pending_onu_tasks:
+        raise HTTPException(status_code=409, detail=_MSG_ONU_EM_ANDAMENTO)
+    return task, nvr.name, dados
+
+
+@router.post("/{id}/onus/provisionar", response_model=ProvisionarOnuResultado, dependencies=[operacao("onus")])
+async def provisionar_onu(
+    machine_id: UUID,
+    id: UUID,
+    body: ProvisionarOnuRequest,
+    db: Session = Depends(get_db),
+    ctx: Contexto = Depends(get_contexto),
+):
+    """Autoriza uma ONU nova numa OLT FiberHome (AN5516/AN5116 ou AN6000) e configura a internet dela: só autorizar,
+    WAN PPPoE, WAN DHCP ou bridge (VLAN numa porta LAN), salvando na flash no fim. Executa NA HORA na OLT, pelo agente
+    da máquina (Telnet), e devolve cada comando com a resposta da OLT (senha PPPoE mascarada); para no primeiro erro
+    (o que já foi aplicado fica). Antes, recusa serial já autorizado ou número ocupado na última leitura e, sem `onu`,
+    usa o menor número livre. Use consultar_onus para achar a OLT (equipamento_id, olt_ip) e conferir depois."""
+    machine_id_str = str(machine_id)
+    task, nvr_nome, dados = await asyncio.to_thread(
+        _preparar_provisionamento, db, ctx, machine_id, id, body, machine_id_str)
+
+    if machine_id_str in pending_onu_tasks:  # conferido de novo sem `await` até a inclusão
+        raise HTTPException(status_code=409, detail=_MSG_ONU_EM_ANDAMENTO)
+    resumo = provisionamento_onu.resumo(dados)
+    entry = {"task": task, "event": asyncio.Event(), "result": None, "sent": False,
+             "usuario": ctx.feito_por, "resumo": resumo}
+    pending_onu_tasks[machine_id_str] = entry
+    aviso_ping.acordar(machine_id_str)
+    try:
+        await asyncio.to_thread(db.close)
+        await asyncio.to_thread(_registrar_pedido_onu, machine_id, nvr_nome,
+                                f"{ctx.feito_por} pediu o provisionamento da {resumo} na OLT {task['olt_ip']}.",
+                                "INFO", ctx.feito_por)
+        try:
+            await asyncio.wait_for(entry["event"].wait(), timeout=ESPERA_PROVISIONAMENTO_S)
+            resultado = entry["result"] or ProvisionarOnuResultado(sucesso=False, mensagem="O agente respondeu sem resultado.")
+        except asyncio.TimeoutError:
+            resultado = ProvisionarOnuResultado(
+                sucesso=False,
+                mensagem=("O agente não respondeu a tempo: o resultado é desconhecido. Confira com consultar_onus "
+                          "antes de repetir."))
+            await asyncio.to_thread(_registrar_pedido_onu, machine_id, nvr_nome,
+                                    f"Provisionamento da {resumo}: {resultado.mensagem}", "ERROR", ctx.feito_por)
+    finally:
+        if pending_onu_tasks.get(machine_id_str) is entry:
+            pending_onu_tasks.pop(machine_id_str, None)
+
+    segredos = task.get("mascarar") or []
+    saida = [{**passo, "comando": provisionamento_onu.mascarar(str(passo.get("comando", "")), segredos),
+              "resposta": provisionamento_onu.mascarar(str(passo.get("resposta", "")), segredos)}
+             for passo in resultado.saida if isinstance(passo, dict)]
+    return resultado.model_copy(update={
+        "saida": saida, "indice": task["indice"], "modo": dados["modo"],
+        "mensagem": provisionamento_onu.mascarar(resultado.mensagem or "", segredos) or None,
+    })
 
 
 # ─── Relatório em PDF ──────────────────────────────────────────────────────

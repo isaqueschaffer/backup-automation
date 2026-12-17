@@ -35,6 +35,7 @@ const TIPO_LABELS: Record<string, string> = {
   agent_log: "Agente",
   agent_log_detalhe: "Log",
   alarme_comando: "Alarme",
+  onu_provisionamento: "ONU",
   alteracao_usuario: "Alteração",
 };
 

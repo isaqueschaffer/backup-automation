@@ -31,6 +31,7 @@ from schemas import (
     PingResponse,
     PingRequest,
     PresencaCamerasReport,
+    ProvisionarOnuResultado,
     StatusAlarmeReport,
     StatusHikCentralReport,
     StatusAntenaReport,
@@ -230,6 +231,12 @@ pending_rtsp_tasks: Dict[str, Any] = {}
 # Comando de armar/desarmar central de alarme (DEFENSE), mesmo esquema e mesma limitação do pending_rtsp_tasks.
 pending_alarme_tasks: Dict[str, Any] = {}
 
+# Autorizar/configurar ONU numa OLT FiberHome (MCP/painel), mesmo esquema; a entrada guarda também quem pediu e o resumo
+# (o resultado vai à Auditoria mesmo se a rota já desistiu de esperar).
+pending_onu_tasks: Dict[str, Any] = {}
+# Recursos que o agente declarou no último ping ({machine_id: frozenset}): decide se ele recebe o onu_task
+recursos_do_agente: Dict[str, frozenset] = {}
+
 
 def _read_request_flags(machine_id: UUID) -> tuple[bool, bool]:
     """Lê restart/backup solicitados usando uma sessão curta (não segura conexão no long-poll)."""
@@ -336,6 +343,7 @@ async def ping_agent(
     suporta_leitura_cameras = bool(body and "leitura_cameras" in (body.recursos or []))
     suporta_status_cameras = bool(body and "status_cameras" in (body.recursos or []))
     ping_longo = bool(body and "ping_longo" in (body.recursos or []))
+    recursos_do_agente[str(machine_id)] = frozenset((body.recursos or []) if body else [])
     em_backup = bool(telemetria_ping.get("backup_em_andamento"))
     ha_min = telemetria_ping.get("backup_ha_min")
     if em_backup and isinstance(ha_min, (int, float)) and not isinstance(ha_min, bool) and ha_min >= BACKUP_TRAVADO_MIN:
@@ -413,6 +421,16 @@ async def _pedido_pendente(machine_id, machine_id_str: str, em_backup: bool, sup
         comando["result"] = ComandoAlarmeResultado(
             sucesso=False, mensagem="O agente desta máquina é anterior à 1.1.50 e não executa comandos de alarme.")
         comando["event"].set()
+
+    # Provisionar ONU: leva a senha Telnet da OLT e a senha PPPoE; só vai a quem declara "provisionar_onu" (>= 1.2.2)
+    pedido_onu = pending_onu_tasks.get(machine_id_str)
+    if pedido_onu is not None and not pedido_onu.get("sent", False):
+        pedido_onu["sent"] = True
+        if "provisionar_onu" in recursos_do_agente.get(machine_id_str, frozenset()):
+            return PingResponse(status="ok", restart=False, backup=False, onu_task=pedido_onu["task"])
+        pedido_onu["result"] = ProvisionarOnuResultado(
+            sucesso=False, mensagem="O agente desta máquina é anterior à 1.2.2 e não provisiona ONU: atualize o agente.")
+        pedido_onu["event"].set()
 
     # Status das câmeras na hora (consultas das IAs): todos os pedidos da máquina no mesmo ping
     if suporta_status_cameras:
@@ -642,6 +660,33 @@ async def receive_alarme_comando_resultado(
     if comando is not None:
         comando["result"] = result
         comando["event"].set()
+    return {"status": "ok"}
+
+
+def _registrar_resultado_onu(machine_id, pedido: dict, result: ProvisionarOnuResultado) -> None:
+    """Grava o resultado do provisionamento nos logs da máquina, com quem pediu (aparece na Auditoria)."""
+    from services.provisionamento_onu import mascarar
+    situacao = "concluído" if result.sucesso else "falhou"
+    msg = mascarar(f"Provisionamento da {pedido.get('resumo')} {situacao}"
+                   + (f": {result.mensagem}" if result.mensagem else "."), pedido["task"].get("mascarar") or [])
+    with SessionLocal() as sessao:
+        sessao.add(AgentLog(machine_id=machine_id, event_type="onu_provisionamento", message=msg[:2000],
+                            nivel="INFO" if result.sucesso else "ERROR", equipamento=pedido["task"].get("equipamento"),
+                            usuario=pedido.get("usuario")))
+        sessao.commit()
+
+
+@router.post("/olt/onu/provisionamento-resultado")
+async def receive_provisionamento_onu_resultado(
+    result: ProvisionarOnuResultado,
+    machine: Machine = Depends(get_current_machine),
+):
+    """Agente devolve o resultado do provisionamento de ONU que recebeu no ping (comandos e respostas da OLT)."""
+    pedido = pending_onu_tasks.get(str(machine.id))
+    if pedido is not None and pedido.get("sent") and pedido.get("result") is None:
+        pedido["result"] = result
+        pedido["event"].set()
+        await asyncio.to_thread(_registrar_resultado_onu, machine.id, pedido, result)
     return {"status": "ok"}
 
 
