@@ -9,13 +9,23 @@ nova entrada que cite a antiga.
 
 ---
 
-### [2026-12-18] — Reinício da UNM2000 religado só para agentes >= 1.2.7
+### [2026-12-18] — Dokploy da Trilan: build por Dockerfile; deploy sem queda tentado e desfeito
 
-- `REINICIAR_UNM2000 = True` de novo, mas `ajustar_reinicio` (chamada nas rotas de provisionar e renomear com a versão
-  da máquina) tira o pedido de agentes anteriores à 1.2.7, que não esperam os serviços pararem/subirem.
-- Teste na Surfland (1.2.7) acompanhado pelo usuário.
-- **Arquivos:** `server/api/services/provisionamento_onu.py`, `server/api/routers/equipamentos.py`,
-  `server/api/tests/test_provisionamento_onu.py`.
+- **Feito no Dokploy** (`dokploy.suportetrilan.com.br`, não pelo repositório): Backend e Frontend passaram de
+  Railpack para **Dockerfile** (`Dockerfile` no caminho de cada app). O Frontend recebeu `VITE_API_URL` em
+  Build-time Arguments. Primeiro deploy: Backend em 7 min (sem cache) e Frontend em 27 s; o seguinte (PR #31), Backend
+  em 57 s. Para voltar: Build Type = Railpack 0.15.4.
+- **Deploy sem queda — tentado e DESFEITO (incidente das 13:23 às 13:51 UTC):** foi configurado healthcheck do Swarm
+  (Backend: `python -c` chamando `/api/v1/agent/config` em `127.0.0.1:8000`, timeout 5 s, `StartPeriod` 300 s) com troca
+  `start-first`. No deploy de teste, o container novo passou a demorar mais de 5 s para responder ao healthcheck nos
+  primeiros minutos; o Swarm o marcava `unhealthy`, matava e recriava, e a API alternou 401/502/timeout por quase
+  30 min (o deploy do PR #32 entrou no meio). O teste de renomeação na Surfland ficou inconclusivo por isso. Correção:
+  `healthCheckSwarm` e `updateConfigSwarm` apagados nos dois apps e novo deploy do Backend às 13:49 (1 min de 502;
+  estável desde 13:51). **Antes de tentar de novo:** descobrir por que o container novo fica lento logo depois de subir
+  (suspeita: a regravação das imagens das câmeras, agora em segundo plano, disputando com os pedidos) e usar um
+  healthcheck com timeout folgado e que só fique saudável depois dessa etapa.
+- Documentação atualizada: `CLAUDE.md` (Produção no Dokploy), `PROJECT_SPEC.md` (tabela de serviços) e comentários do
+  `.github/workflows/ci.yml`.
 
 ### [2026-12-18] — API atende logo depois do deploy (imagens das câmeras gravadas em segundo plano)
 
