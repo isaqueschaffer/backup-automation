@@ -18,7 +18,7 @@ Nome da ONU (agente >= 1.2.4): a OLT não guarda nome; o que aparece no painel v
 RENOMEAR (montar_tarefa_renomear) só grava o nome de uma ONU que já existe. O nome não vai à CLI. A tela da UNM2000
 só mostra o nome depois de reiniciar o serviço dela; a pedido do usuário (17/12/2026) toda tarefa com nome leva
 `reiniciar_unm2000` e o agente >= 1.2.5 reinicia a UNM2000 depois de gravar (a gerência fica fora alguns minutos).
-Desligado desde 18/12/2026 (REINICIAR_UNM2000, abaixo): a 1.2.6 deixou serviços parados na Surfland."""
+Desde 18/12/2026 só para agentes >= 1.2.7 (ajustar_reinicio): a 1.2.6 deixou serviços parados na Surfland."""
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -261,10 +261,25 @@ def montar_tarefa(equipamento, p: ProvisionarOnuRequest) -> Tuple[dict, dict]:
     return tarefa, dados
 
 
-# Reinício da UNM2000 depois de gravar o nome: DESLIGADO em 18/12/2026. Na Surfland (agente 1.2.6) o `net stop` não
-# esperou o UnmNode/UnmPasNode pararem, a partida falhou e 4 serviços ficaram parados (iniciados à mão). Religar só
-# com o agente que espera cada serviço parar/subir (>= 1.2.7) conferido numa máquina.
-REINICIAR_UNM2000 = False
+# Reinício da UNM2000 depois de gravar o nome. Desligado em 18/12/2026 (a 1.2.6 não esperou o UnmNode/UnmPasNode
+# pararem e deixou 4 serviços parados na Surfland) e religado no mesmo dia SÓ para agentes >= 1.2.7, que esperam
+# cada serviço parar e subir (ajustar_reinicio, chamada pelas rotas com a versão da máquina).
+REINICIAR_UNM2000 = True
+VERSAO_MIN_REINICIO = (1, 2, 7)
+
+
+def _versao(texto) -> Tuple[int, ...]:
+    try:
+        return tuple(int(p) for p in str(texto or "").strip().split(".")[:3])
+    except ValueError:
+        return ()
+
+
+def ajustar_reinicio(tarefa: dict, versao_agente) -> dict:
+    """Tira o pedido de reinício da UNM2000 se o agente for anterior à VERSAO_MIN_REINICIO."""
+    if tarefa.get("reiniciar_unm2000") and _versao(versao_agente) < VERSAO_MIN_REINICIO:
+        tarefa["reiniciar_unm2000"] = False
+    return tarefa
 
 
 def montar_tarefa_renomear(equipamento, p: RenomearOnuRequest) -> Tuple[dict, str]:
