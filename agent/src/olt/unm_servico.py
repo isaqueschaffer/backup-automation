@@ -10,7 +10,9 @@ dos backups das OLTs, e Tomcat, a web) ficam de fora. Na Surfland (1.2.5, 17/12/
 UnmBusIceGrid, icegridnode.UnmBusIceGrid.UnmRpcNode1/PasRpcNode1, UNMCMService, UNMCMAgent e UnmServiceMonitor. A tarefa
 pode trazer a lista exata (`servicos_unm2000`, >= 1.2.6), que vale no lugar da busca. Por seguranca, com mais de MAX_SERVICOS candidatos nada e
 reiniciado (so listado). O reinicio roda em segundo plano: para cada servico em execucao, `net stop /y` (para tambem
-os dependentes) e depois `net start` na ordem inversa; o resultado vai ao log do agente."""
+os dependentes) esperando o estado STOPPED, e depois `net start` na ordem inversa esperando RUNNING, com ate 3 partidas
+por servico (>= 1.2.7; a 1.2.6 nao esperava e deixou 4 servicos parados na Surfland em 18/12/2026). O resultado vai ao
+log do agente. O servidor so pede o reinicio com REINICIAR_UNM2000 ligado (provisionamento_onu.py)."""
 import logging
 import re
 import subprocess
@@ -54,26 +56,74 @@ def _net(acao: str, nome: str, limite_s: int) -> Tuple[bool, str]:
         return False, str(e)
 
 
-def _reiniciar(nomes: List[str], executar=_net) -> None:
-    inicio = time.monotonic()
+def _estado_real(nome: str) -> Optional[str]:
+    """Estado do servico no Windows ('running', 'stopped', 'stop_pending', 'start_pending'...) ou None."""
+    try:
+        import psutil
+        return psutil.win_service_get(nome).status()
+    except Exception:
+        return None
+
+
+def _aguardar(estado: Callable, nome: str, alvos: Tuple[str, ...], limite_s: int, dormir=time.sleep,
+              relogio=time.monotonic) -> Optional[str]:
+    """Espera o servico chegar a um dos `alvos` (ou o limite). Devolve o ultimo estado lido (None = nao sabe)."""
+    fim = relogio() + limite_s
+    atual = estado(nome)
+    while atual is not None and atual not in alvos and relogio() < fim:
+        dormir(3)
+        atual = estado(nome)
+    return atual
+
+
+TENTATIVAS_SUBIR = 3
+
+
+def _reiniciar(nomes: List[str], executar=_net, estado: Optional[Callable] = None, dormir=time.sleep,
+               relogio=time.monotonic) -> List[str]:
+    """Para os servicos e os sobe de novo, ESPERANDO cada um chegar a STOPPED/RUNNING (o `net stop` desiste em ~30 s
+    e o UnmNode leva mais: Surfland, 18/12/2026). Na volta, ate TENTATIVAS_SUBIR partidas por servico. Devolve os que
+    nao subiram."""
+    if estado is None:
+        estado = _estado_real if executar is _net else (lambda _n: None)
+    inicio = relogio()
     for nome in nomes:
         ok, saida = executar("stop", nome, ESPERA_PARAR_S)
-        logging.info(f"[UNM2000] Parando o servico '{nome}': {'ok' if ok else 'falhou'} {saida}")
+        final = _aguardar(estado, nome, ("stopped",), ESPERA_PARAR_S, dormir, relogio)
+        logging.info(f"[UNM2000] Parando o servico '{nome}': {'ok' if ok else 'falhou'} {saida}"
+                     + (f" (estado: {final})" if final else ""))
     falhas = []
     for nome in reversed(nomes):
-        ok, saida = executar("start", nome, ESPERA_SUBIR_S)
-        if not ok and "already been started" not in saida and "foi iniciado" not in saida:
+        subiu, saida = False, ""
+        for tentativa in range(1, TENTATIVAS_SUBIR + 1):
+            antes = _aguardar(estado, nome, ("stopped", "running"), ESPERA_PARAR_S, dormir, relogio)
+            if antes == "running":
+                subiu, saida = True, "ja estava em execucao"
+                break
+            ok, saida = executar("start", nome, ESPERA_SUBIR_S)
+            depois = _aguardar(estado, nome, ("running", "stopped"), ESPERA_SUBIR_S, dormir, relogio)
+            if depois is None:
+                subiu = ok or "already been started" in saida or "foi iniciado" in saida
+            else:
+                subiu = depois == "running"
+            logging.info(f"[UNM2000] Iniciando o servico '{nome}' (tentativa {tentativa}): "
+                         f"{'ok' if subiu else 'falhou'} {saida}" + (f" (estado: {depois})" if depois else ""))
+            if subiu:
+                break
+            dormir(10)
+        if not subiu:
             falhas.append(nome)
-        logging.info(f"[UNM2000] Iniciando o servico '{nome}': {'ok' if ok else 'falhou'} {saida}")
-    duracao = int(time.monotonic() - inicio)
+    duracao = int(relogio() - inicio)
     if falhas:
-        logging.error(f"[UNM2000] Reinicio terminou em {duracao} s, mas nao subiram: {', '.join(falhas)}.")
+        logging.error(f"[UNM2000] Reinicio terminou em {duracao} s, mas nao subiram: {', '.join(falhas)}. "
+                      "Inicie-os no services.msc.")
     else:
         logging.info(f"[UNM2000] Reinicio da UNM2000 concluido em {duracao} s.")
+    return falhas
 
 
 def reiniciar_unm2000(listar: Optional[Callable] = None, executar=None, em_segundo_plano: bool = True,
-                     nomes: Optional[List[str]] = None) -> Tuple[bool, str]:
+                     nomes: Optional[List[str]] = None, estado: Optional[Callable] = None) -> Tuple[bool, str]:
     """Dispara o reinicio dos servicos da UNM2000 em execucao. `nomes`: lista exata vinda do servidor (so os servicos
     com esses nomes, sem o filtro de "unm"). Devolve (disparou, mensagem). Nunca levanta erro."""
     try:
@@ -93,7 +143,7 @@ def reiniciar_unm2000(listar: Optional[Callable] = None, executar=None, em_segun
     if len(achados) > MAX_SERVICOS:
         return False, (f"{len(achados)} servicos com 'unm' (mais que {MAX_SERVICOS}): nada reiniciado por seguranca. "
                        f"Servicos: {nomes_achados}")
-    alvo = (lambda: _reiniciar(rodando, executar or _net))
+    alvo = (lambda: _reiniciar(rodando, executar or _net, estado))
     if em_segundo_plano:
         threading.Thread(target=alvo, name="reinicio-unm2000", daemon=True).start()
     else:

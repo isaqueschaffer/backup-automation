@@ -17,7 +17,8 @@ Nome da ONU (agente >= 1.2.4): a OLT não guarda nome; o que aparece no painel v
 (`t_ontdevice.cobjectname`, lido pelo agente). Com `nome`, o agente grava esse campo depois da autorização; a tarefa
 RENOMEAR (montar_tarefa_renomear) só grava o nome de uma ONU que já existe. O nome não vai à CLI. A tela da UNM2000
 só mostra o nome depois de reiniciar o serviço dela; a pedido do usuário (17/12/2026) toda tarefa com nome leva
-`reiniciar_unm2000` e o agente >= 1.2.5 reinicia a UNM2000 depois de gravar (a gerência fica fora alguns minutos)."""
+`reiniciar_unm2000` e o agente >= 1.2.5 reinicia a UNM2000 depois de gravar (a gerência fica fora alguns minutos).
+Desligado desde 18/12/2026 (REINICIAR_UNM2000, abaixo): a 1.2.6 deixou serviços parados na Surfland."""
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -256,8 +257,14 @@ def montar_tarefa(equipamento, p: ProvisionarOnuRequest) -> Tuple[dict, dict]:
     }
     if dados["nome"]:
         tarefa.update(serial=dados["serial"], nome=dados["nome"], banco_nomes=(cfg.get("nomes_db_nome") or None),
-                      reiniciar_unm2000=True)
+                      reiniciar_unm2000=REINICIAR_UNM2000)
     return tarefa, dados
+
+
+# Reinício da UNM2000 depois de gravar o nome: DESLIGADO em 18/12/2026. Na Surfland (agente 1.2.6) o `net stop` não
+# esperou o UnmNode/UnmPasNode pararem, a partida falhou e 4 serviços ficaram parados (iniciados à mão). Religar só
+# com o agente que espera cada serviço parar/subir (>= 1.2.7) conferido numa máquina.
+REINICIAR_UNM2000 = False
 
 
 def montar_tarefa_renomear(equipamento, p: RenomearOnuRequest) -> Tuple[dict, str]:
@@ -280,7 +287,7 @@ def montar_tarefa_renomear(equipamento, p: RenomearOnuRequest) -> Tuple[dict, st
         "acao": "RENOMEAR", "equipamento_id": str(equipamento.id), "equipamento": equipamento.name,
         "olt": host["nome"], "olt_ip": host["ip"], "indice": str(achada.get("indice") or ""), "modo": "RENOMEAR",
         "serial": serial, "nome": nome, "banco_nomes": cfg.get("nomes_db_nome") or None, "mascarar": [],
-        "reiniciar_unm2000": True,
+        "reiniciar_unm2000": REINICIAR_UNM2000,
     }
     anterior = achada.get("nome")
     return tarefa, (f"ONU {serial} em {tarefa['indice']}: nome \"{nome}\""

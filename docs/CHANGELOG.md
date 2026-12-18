@@ -9,6 +9,19 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-18] — Reinício da UNM2000 desligado no servidor; agente espera cada serviço parar e subir (1.2.7)
+
+- **Incidente:** na Surfland a 1.2.6 reiniciou a UNM2000 depois de uma renomeação. O `net stop` desistiu antes de o
+  UnmNode e o UnmPasNode pararem ("could not be stopped"), a partida veio cedo ("starting or stopping") e ficaram
+  parados UnmNode, UnmPasNode, UNMCMAgent e UnmServiceMonitor (iniciados à mão). A OLT não foi afetada.
+- **Servidor:** `REINICIAR_UNM2000 = False` em `services/provisionamento_onu.py`: nenhuma tarefa pede o reinício até o
+  1.2.7 ser conferido numa máquina.
+- **Agente 1.2.7:** depois de cada `net stop`, espera o estado STOPPED (até 180 s); na volta, espera o serviço estar
+  parado, dá a partida, espera RUNNING e tenta até 3 vezes; o que não subir vai ao log em ERROR.
+- **Arquivos:** `server/api/services/provisionamento_onu.py`, `server/api/tests/test_provisionamento_onu.py`,
+  `agent/src/olt/unm_servico.py`, `agent/tests/test_unm_servico.py`.
+- **Versão:** 1.2.7.
+
 ### [2026-12-17] — Reinício da UNM2000: só os serviços do servidor dela (agente 1.2.6)
 
 - **Problema:** na Surfland a 1.2.5 achou 8 serviços com "unm" (mais que o limite de 6) e, pela trava, não reiniciou
