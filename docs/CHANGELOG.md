@@ -9,6 +9,15 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-18] — API atende logo depois do deploy (imagens das câmeras gravadas em segundo plano)
+
+- **Problema:** no primeiro deploy com Dockerfile (12:59 UTC) a API ficou uns 6 min respondendo 502: a partida
+  (`_iniciar_tarefas_de_fundo`) esperava `sincronizar_imagens_existentes` regravar em pasta as imagens de referência de
+  todas as câmeras antes de aceitar pedidos. Os agentes que pingaram nesse tempo receberam erro (o reinício da 1.2.7
+  não chegou à Surfland por isso). Com o Railpack era igual, escondido na demora do build.
+- **Correção** (`server/api/main.py`): a gravação vira a tarefa `_imagens_depois_historico`; a API atende na hora, e o
+  histórico e a retenção continuam começando só depois das imagens. Teste: `tests/test_partida_rapida.py`.
+
 ### [2026-12-18] — Deploy mais rápido: Dockerfiles prontos para o Dokploy e CI sem falha falsa
 
 - **Problema:** em 17/12/2026 os deploys na `producao` levaram de 12 a 35 min, e 5 de 11 falharam. O Railpack monta tudo
