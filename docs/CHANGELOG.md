@@ -9,6 +9,41 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-18] — Galeria e Gravações numa janela só; câmera do dashboard abre direto
+
+**Pedido:** juntar os botões "Galeria" e "Gravações" do equipamento num só, com as fotos da câmera e, ao lado, a
+gravação dela; e, no widget de câmeras do dashboard, o clique numa câmera abrir essa janela já na câmera escolhida.
+
+**O que mudou:**
+- Painel: o cartão do NVR/Digifort/Defense tem só o botão **Galeria e Gravações**. A janela é a antiga Galeria (lista
+  de câmeras à esquerda) e, no detalhe da câmera, ao lado das fotos, o bloco **Gravação** (rede, gravação, dias
+  gravados, pasta do Digifort e mapa de 15 dias; abaixo das fotos em tela estreita). A pesquisa da lista também acha
+  "sem gravacao"/"com gravacao". A janela separada de Gravações (`RecordingModal.tsx`) foi apagada
+  (`components/GravacaoCamera.tsx` faz o bloco, com a mesma regra de situação).
+- API: `GET .../equipamentos/{id}/cameras` traz `gravacao` em cada câmera, já pareada pelo servidor (no Digifort/Defense
+  o canal da Galeria não é o do relatório do agente, ver `parear_cameras`).
+- Dashboard: no widget de câmeras, o nome do equipamento e cada câmera listada viram link para
+  `/maquinas/<máquina>?galeria=<equipamento>&canal=<canal>&camera=<nome>`; a máquina abre a janela na câmera (pelo canal
+  do relatório, pelo canal da Galeria no NVR e, por fim, pelo nome), rola a lista até ela e limpa a URL. Câmera avulsa
+  (tipo CAMERA) abre o gravador que a reporta. No **link público** nada é clicável: o servidor só manda `maquina_id`/
+  `galeria_id` fora do link público (`ctx.publico`).
+- Testes: `test_dashboard_status_equipamentos.py` (ids e canal só no painel logado; câmera avulsa aponta para o
+  gravador) e `test_galeria_pasta_gravacao.py` (`_campos_gravacao`). Sem mudança no agente nem no banco.
+
+---
+
+### [2026-12-18] — E-mail do relatório sem formatação no Outlook
+
+**Problema:** o relatório de verificação de câmeras e backup chegava com tudo num parágrafo só no Outlook desktop e
+certo no Gmail. O HTML do corpo era o texto cru dentro de um `<div>` que dependia de `white-space:pre-wrap` para
+manter quebras de linha e recuos; o Outlook desktop (motor do Word) ignora esse estilo.
+
+**Correção:** `_set_body` (`server/api/services/email_service.py`) passa a gerar as quebras como `<br>` e os recuos e
+espaços repetidos como `&nbsp;`, com a fonte monoespaçada também em `<font>`, sem `white-space`. O texto puro não
+mudou. Teste novo em `server/api/tests/test_email_resend.py`. Não mexe em agente nem em banco; só o servidor.
+
+---
+
 ### [2026-12-17] — Limpeza: funções sem uso e scripts antigos de `tools/`
 
 **Problema:** sobraram funções que nada chama mais (substituídas por versões novas) e scripts avulsos de antes do

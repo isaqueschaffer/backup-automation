@@ -1054,6 +1054,19 @@ def _preencher_captura(obj: dict, st: Optional[dict]) -> None:
         obj["captura_status"] = "OK"
 
 
+_CAMPOS_GRAVACAO = ("mapa", "total_dias", "dias_gravados", "dias_nao_verificados")
+
+
+def _campos_gravacao(st: Optional[dict]) -> Optional[dict]:
+    """Gravação da câmera no relatório do agente, para o bloco de gravação da Galeria e Gravações."""
+    if not st:
+        return None
+    gravacao = {"canal": _canal_int(st.get("canal")), **{k: st.get(k) for k in _CAMPOS_GRAVACAO}}
+    if "pasta_gravacao" in st:  # Digifort com pasta configurada: None = nenhuma pasta com o nome da câmera
+        gravacao["pasta_gravacao"] = st.get("pasta_gravacao")
+    return gravacao
+
+
 @router.get("/{id}/cameras", response_model=List[NVRCameraResponse])
 def get_nvr_cameras(
     machine_id: UUID,
@@ -1124,6 +1137,7 @@ def get_nvr_cameras(
                 "captura_horario": None,
                 "offline_segundos": seg,
                 "offline_aprox": aprox,
+                "gravacao": _campos_gravacao(st),
             }
             _preencher_captura(obj, st)
             merged_cameras.append(obj)
@@ -1168,6 +1182,7 @@ def get_nvr_cameras(
             "captura_horario": None,
             "offline_segundos": seg,
             "offline_aprox": aprox,
+            "gravacao": _campos_gravacao(c_report),
         }
         _preencher_captura(obj, c_report)
         merged_cameras.append(obj)
