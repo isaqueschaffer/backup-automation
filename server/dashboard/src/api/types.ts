@@ -332,6 +332,7 @@ export interface NvrCamera {
   ip_compartilhado?: boolean;
   has_password?: boolean;
   status_comunicacao?: string;
+  status_gravacao?: string | null;
   captura_status?: string;
   captura_motivo?: string;
   captura_horario?: string | null;
@@ -347,6 +348,16 @@ export interface NvrCamera {
   tem_imagem_dia?: boolean;
   day_image_date?: string | null;
   analise_imagem?: AnaliseImagemCamera | null;
+  // Gravação da câmera no relatório do agente (Galeria e Gravações); null = o agente ainda não informou a câmera
+  gravacao?: {
+    canal?: number | null;
+    mapa?: string | null;
+    total_dias?: number | null;
+    dias_gravados?: number | null;
+    dias_nao_verificados?: string[] | null;
+    // Digifort com pasta configurada: só vem quando o agente informou (null = nenhuma pasta com o nome da câmera)
+    pasta_gravacao?: string | null;
+  } | null;
 }
 
 export type StatusAnaliseImagem = "OK" | "ATENCAO" | "PROBLEMA" | "SEM_REFERENCIA";

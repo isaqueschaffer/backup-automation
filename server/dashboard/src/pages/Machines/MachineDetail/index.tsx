@@ -27,7 +27,6 @@ import EquipamentoFormModal from "./components/EquipamentoFormModal";
 import EditMachineModal, { EditMachineForm } from "./components/EditMachineModal";
 import RenomearMaquinaModal from "./components/RenomearMaquinaModal";
 import RotatedKeyModal from "./components/RotatedKeyModal";
-import RecordingModal from "./components/RecordingModal";
 import NVRCamerasGalleryModal from "./components/NVRCamerasGalleryModal";
 import NVRTelemetryModal from "./components/NVRTelemetryModal";
 import OltStatusModal from "./components/OltStatusModal";
@@ -90,8 +89,8 @@ export default function MachineDetail() {
 
   const [showEqModal, setShowEqModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
-  const [showRecordingModal, setShowRecordingModal] = useState<string | null>(null); // id do equipamento
-  const [showNVRCamerasModal, setShowNVRCamerasModal] = useState<{ show: boolean, nvrId: string, nvrName: string, eqTipo: TipoEquipamento, analiseAtiva?: boolean }>({ show: false, nvrId: "", nvrName: "", eqTipo: "NVR" });
+  // Galeria e Gravações (fotos e gravação das câmeras); canal/câmera iniciais vêm do link do dashboard
+  const [showNVRCamerasModal, setShowNVRCamerasModal] = useState<{ show: boolean, nvrId: string, nvrName: string, eqTipo: TipoEquipamento, analiseAtiva?: boolean, canalInicial?: number | null, cameraInicial?: string | null }>({ show: false, nvrId: "", nvrName: "", eqTipo: "NVR" });
   const [showTelemetryModal, setShowTelemetryModal] = useState<{ show: boolean, nvrId: string, nvrName: string, telemetry: NVRTelemetry | null | undefined }>({ show: false, nvrId: "", nvrName: "", telemetry: null });
   const [showOltModal, setShowOltModal] = useState<{ nvrId: string, nvrName: string } | null>(null);
   const [showAlarmesModal, setShowAlarmesModal] = useState<{ nvrId: string, nvrName: string } | null>(null);
@@ -228,6 +227,26 @@ export default function MachineDetail() {
     }, 1000);
     return () => { cancelled = true; clearInterval(t); };
   }, [fastPoll, id]);
+
+  // Link do widget de câmeras do dashboard (?galeria=<equipamento>&canal=<n>&camera=<nome>): abre a Galeria e
+  // Gravações já na câmera e tira os parâmetros da URL (recarregar a página não reabre a janela)
+  const galeriaDaUrl = busca.get("galeria");
+  useEffect(() => {
+    if (!galeriaDaUrl || loading) return;
+    const eq = equipamentos.find(e => e.id === galeriaDaUrl);
+    if (eq) {
+      const canal = Number(busca.get("canal"));
+      setShowNVRCamerasModal({
+        show: true, nvrId: eq.id, nvrName: eq.name, eqTipo: eq.tipo, analiseAtiva: !!eq.analise_imagem_ativa,
+        canalInicial: busca.get("canal") && Number.isFinite(canal) ? canal : null, cameraInicial: busca.get("camera"),
+      });
+    } else {
+      toast("Equipamento da câmera não encontrado nesta máquina.", "error");
+    }
+    const resto = new URLSearchParams(busca);
+    ["galeria", "canal", "camera"].forEach(k => resto.delete(k));
+    setBusca(resto, { replace: true });
+  }, [galeriaDaUrl, loading, equipamentos, busca, setBusca, toast]);
 
   // Câmeras avulsas (tipo CAMERA) não aparecem mais na tela: o teste de imagem é feito na Galeria
   const otherEquipamentos = equipamentos.filter(e => e.tipo !== "CAMERA");
@@ -564,7 +583,6 @@ export default function MachineDetail() {
                           podeBackup={podeBackup}
                           podeTestar={podeTestar}
                           onDelete={() => handleDeleteEquipamento(eq.id, eq.name)}
-                          onViewRecording={() => setShowRecordingModal(eq.id)}
                           onViewCameras={() => setShowNVRCamerasModal({ show: true, nvrId: eq.id, nvrName: eq.name, eqTipo: eq.tipo, analiseAtiva: !!eq.analise_imagem_ativa })}
                           onViewTelemetry={() => setShowTelemetryModal({ show: true, nvrId: eq.id, nvrName: eq.name, telemetry: eq.last_telemetry_status })}
                           onViewOlt={() => setShowOltModal({ nvrId: eq.id, nvrName: eq.name })}
@@ -644,19 +662,6 @@ export default function MachineDetail() {
         <RotatedKeyModal apiKey={rotatedKey} onCopy={copyText} onClose={() => setRotatedKey(null)} />
       )}
 
-      {/* ── Modal: Status de Gravação ── */}
-      {showRecordingModal && equipamentos.find(e => e.id === showRecordingModal) && (
-        <RecordingModal
-          key={showRecordingModal}
-          machineId={id!}
-          eq={equipamentos.find(e => e.id === showRecordingModal)!}
-          lastBackupAt={machine.last_backup_at}
-          podeLer={podeTestar}
-          onDados={() => load(true)}
-          onClose={() => setShowRecordingModal(null)}
-        />
-      )}
-
       {/* ── NVR Cameras Gallery Modal ── */}
       {showNVRCamerasModal.show && (
         <NVRCamerasGalleryModal
@@ -665,6 +670,12 @@ export default function MachineDetail() {
           nvrName={showNVRCamerasModal.nvrName}
           eqTipo={showNVRCamerasModal.eqTipo}
           analiseAtiva={showNVRCamerasModal.analiseAtiva}
+          canalInicial={showNVRCamerasModal.canalInicial}
+          cameraInicial={showNVRCamerasModal.cameraInicial}
+          dataGravacao={(() => {
+            const eq = equipamentos.find(e => e.id === showNVRCamerasModal.nvrId);
+            return eq?.gravacao_lida_em || eq?.ultimo_backup_em || machine.last_backup_at || null;
+          })()}
           onDados={() => load(true)}
           onClose={() => setShowNVRCamerasModal({ show: false, nvrId: "", nvrName: "", eqTipo: "NVR" })}
         />

@@ -22,6 +22,7 @@ import {
   DigifortNameOption,
 } from "../hooks/useCameraImport";
 import CameraImagePanel from "./CameraImagePanel";
+import GravacaoCamera, { situacaoGravacao } from "./GravacaoCamera";
 import PlanilhaVmsModal from "./PlanilhaVmsModal";
 import BarraLeituraCameras from "./BarraLeituraCameras";
 import { useLeituraCameras } from "../useLeituraCameras";
@@ -117,8 +118,25 @@ function Chip({ ok, label, title }: { ok: boolean; label: string; title: string 
   );
 }
 
-export default function NVRCamerasGalleryModal({ machineId, nvrId, nvrName, eqTipo = "NVR", analiseAtiva = false, onDados, onClose }: {
+/** Câmera que abre selecionada (link do dashboard): pelo canal do relatório do agente (no Digifort/Defense o canal da
+ *  Galeria é outro), pelo canal da Galeria (NVR) e, sem canal que case, pelo nome. */
+function cameraDoLink(cams: NvrCamera[], canal: number | null | undefined, nome: string | null | undefined, isVms: boolean) {
+  if (canal != null) {
+    const pelaGravacao = cams.find(c => c.gravacao?.canal === canal);
+    if (pelaGravacao) return pelaGravacao;
+    const peloCanal = !isVms ? cams.find(c => c.canal === canal) : undefined;
+    if (peloCanal) return peloCanal;
+  }
+  const alvo = (nome || "").trim().toLowerCase();
+  return alvo ? cams.find(c => (c.nome || "").trim().toLowerCase() === alvo) : undefined;
+}
+
+export default function NVRCamerasGalleryModal({ machineId, nvrId, nvrName, eqTipo = "NVR", analiseAtiva = false, canalInicial, cameraInicial, dataGravacao = null, onDados, onClose }: {
   machineId: string, nvrId: string, nvrName: string, eqTipo?: TipoEquipamento, analiseAtiva?: boolean,
+  /** Abre já nesta câmera (link do widget de câmeras do dashboard) */
+  canalInicial?: number | null, cameraInicial?: string | null,
+  /** Data da última leitura de gravação do equipamento (último dia do mapa de 15 dias) */
+  dataGravacao?: string | null,
   onDados?: () => void,
   onClose: () => void,
 }) {
@@ -137,6 +155,7 @@ export default function NVRCamerasGalleryModal({ machineId, nvrId, nvrName, eqTi
   const [loading, setLoading] = useState(true);
   const [zoomImage, setZoomImage] = useState<{ src: string, title: string } | null>(null);
   const [selectedCanal, setSelectedCanal] = useState<number | null>(null);
+  const [rolarPara, setRolarPara] = useState<number | null>(null);
   const [filtro, setFiltro] = useState<Filtro>("todas");
   const [busca, setBusca] = useState("");
   // Celular: lista e detalhe não cabem lado a lado; mostra a lista e, ao tocar numa câmera, o detalhe (com "Voltar")
@@ -203,7 +222,12 @@ export default function NVRCamerasGalleryModal({ machineId, nvrId, nvrName, eqTi
         const res = await api.get(`/machines/${machineId}/equipamentos/${nvrId}/cameras`);
         if (cancelled) return;
         setCameras(res.data);
-        if (res.data?.length) setSelectedCanal(res.data[0].canal);
+        const inicial = cameraDoLink(res.data || [], canalInicial, cameraInicial, eqTipo === "DIGIFORT" || eqTipo === "DEFENSE");
+        if (inicial) {
+          setSelectedCanal(inicial.canal);
+          setDetalheCelular(true);
+          setRolarPara(inicial.canal);
+        } else if (res.data?.length) setSelectedCanal(res.data[0].canal);
       } catch (e) {
         if (cancelled) return;
         console.error("Error fetching cameras:", e);
@@ -212,7 +236,16 @@ export default function NVRCamerasGalleryModal({ machineId, nvrId, nvrName, eqTi
       if (!cancelled) setLoading(false);
     })();
     return () => { cancelled = true; };
+    // A câmera inicial só vale ao abrir: não recarrega se o link mudar com a janela aberta
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [machineId, nvrId, toast]);
+
+  // Câmera aberta pelo link: rola a lista até ela (em NVR de 64 canais ela pode estar fora da vista)
+  useEffect(() => {
+    if (rolarPara === null || loading) return;
+    document.querySelector(`[data-canal-galeria="${rolarPara}"]`)?.scrollIntoView({ block: "center" });
+    setRolarPara(null);
+  }, [rolarPara, loading]);
 
   const atualizarCam = (canal: number, dados: Partial<NvrCamera>) =>
     setCameras(prev => prev.map(c => c.canal === canal ? { ...c, ...dados } : c));
@@ -689,6 +722,7 @@ ${AVISO_FORA_DA_NOITE}` : ""}`
     nomeCam(c), `canal ${c.canal}`, c.canal_rtsp ? `canal ${c.canal_rtsp}` : null, c.ip, c.modelo, c.pasta_gravacao,
     c.status_comunicacao, c.status_comunicacao === "OFFLINE" ? "offline" : c.status_comunicacao === "ONLINE" ? "online" : null,
     c.ip_compartilhado ? "ip compartilhado" : null, temImagem(c, "ref") ? "com referencia" : "sem referencia",
+    situacaoGravacao(c).gravacao?.replace(/_/g, " "), c.gravacao?.pasta_gravacao,
     temImagem(c, "noite") ? "com noite" : "sem noite", c.captura_status === "FALHA" ? "falha captura" : null,
   ]));
   const travado = ocupado !== null || (lote !== null && !lote.fim);
@@ -786,7 +820,7 @@ ${AVISO_FORA_DA_NOITE}` : ""}`
 
   return (
     <>
-      <Modal title={`Câmeras do ${isVms ? "equipamento" : "NVR"}: ${nvrName}`} onClose={onClose} width="1200px">
+      <Modal title={`Galeria e Gravações: ${nvrName}`} onClose={onClose} width="1200px">
         {loading ? (
           <div style={{ padding: 40, textAlign: "center" }}>Carregando galeria...</div>
         ) : cameras.length === 0 ? (
@@ -868,6 +902,7 @@ ${AVISO_FORA_DA_NOITE}` : ""}`
                       const capturando = ocupado?.canal === cam.canal;
                       return (
                         <div key={cam.canal} {...propsClicavel(() => { setSelectedCanal(cam.canal); setDetalheCelular(true); })}
+                          data-canal-galeria={cam.canal}
                           aria-current={isSelected ? "true" : undefined}
                           style={{
                             padding: "10px 14px", cursor: "pointer", display: "flex", gap: 10,
@@ -1014,7 +1049,9 @@ ${AVISO_FORA_DA_NOITE}` : ""}`
                         </div>
                       )}
 
-                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))", gap: 24 }}>
+                      {/* Fotos e, ao lado (abaixo, em tela estreita), a gravação da câmera */}
+                      <div style={{ display: "flex", gap: 24, flexWrap: "wrap", alignItems: "flex-start" }}>
+                      <div style={{ flex: "3 1 440px", minWidth: 0, display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))", gap: 24 }}>
                         <div>
                           <CameraImagePanel
                             dotColor="#10b981"
@@ -1072,6 +1109,11 @@ ${AVISO_FORA_DA_NOITE}` : ""}`
                             </div>
                           )}
                         </div>
+                      </div>
+                      <div style={{ flex: "1 1 240px", minWidth: 0 }}>
+                        <GravacaoCamera cam={selectedCam} dataDoMapa={dataGravacao}
+                          verificando={leitura.emAndamento && !selectedCam.gravacao?.mapa} />
+                      </div>
                       </div>
 
                       {(verificacao || selectedCam.tem_referencia_noite || selectedCam.tem_imagem_dia || selectedCam.analise_imagem) && (

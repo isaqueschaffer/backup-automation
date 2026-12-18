@@ -249,8 +249,12 @@ export interface DadosCameras {
     online: number;
     offline: number;
     sem_gravacao: number;
+    // Só no painel logado: abrem a Galeria e Gravações (no link público não vêm, e nada é clicável)
+    maquina_id?: string;
+    galeria_id?: string;
     cameras: {
       nome: string;
+      canal?: number | null;
       comunicacao: string;
       gravacao: string | null;
       offline_segundos?: number | null;
