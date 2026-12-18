@@ -73,7 +73,41 @@ const foraDaJanelaNoite = (d = new Date()) => {
   return min >= 4 * 60 && min < 19 * 60 + 30;
 };
 
-const temImagem = (c: NvrCamera, tipo: Tipo) => !!(tipo === "ref" ? c.perfect_image_base64 : c.night_image_base64);
+const temImagem = (c: NvrCamera, tipo: Tipo) => !!(tipo === "ref"
+  ? c.tem_imagem_referencia || c.perfect_image_base64
+  : c.tem_imagem_noite || c.night_image_base64);
+
+// A lista vem sem as fotos (num equipamento grande, dezenas de MB atrasavam a abertura da Galeria);
+// a foto de cada câmera é buscada quando ela é selecionada e fica guardada enquanto o modal está aberto.
+const PARAMS_LISTA = { incluir_imagens: false, aviso_foto: false };
+
+// Servidor sem aviso_foto (versão anterior): no lugar da foto vem um aviso em texto; vira "tem foto"
+const ehAviso = (v?: string | null) => !!v && v.startsWith("[");
+function semAvisoDeFoto(lista: NvrCamera[]): NvrCamera[] {
+  return lista.map(c => (!ehAviso(c.perfect_image_base64) && !ehAviso(c.night_image_base64)) ? c : {
+    ...c,
+    tem_imagem_referencia: c.tem_imagem_referencia || ehAviso(c.perfect_image_base64),
+    tem_imagem_noite: c.tem_imagem_noite || ehAviso(c.night_image_base64),
+    perfect_image_base64: ehAviso(c.perfect_image_base64) ? null : c.perfect_image_base64,
+    night_image_base64: ehAviso(c.night_image_base64) ? null : c.night_image_base64,
+  });
+}
+
+// Ao recarregar a lista, mantém as fotos já baixadas se ainda forem as mesmas (mesmo horário de captura)
+function manterFotos(lista: NvrCamera[], antigas: NvrCamera[]): NvrCamera[] {
+  const porCanal = new Map(antigas.map(c => [c.canal, c]));
+  return semAvisoDeFoto(lista).map(c => {
+    const a = porCanal.get(c.canal);
+    if (!a) return c;
+    return {
+      ...c,
+      perfect_image_base64: c.tem_imagem_referencia && a.perfect_image_hora === c.perfect_image_hora
+        ? a.perfect_image_base64 ?? null : null,
+      night_image_base64: c.tem_imagem_noite && a.night_image_date === c.night_image_date
+        ? a.night_image_base64 ?? null : null,
+    };
+  });
+}
 
 // Verificação diária das imagens: status de um período (dia/noite)
 const COR_ANALISE: Record<string, { bg: string; fg: string; rotulo: string }> = {
@@ -200,9 +234,9 @@ export default function NVRCamerasGalleryModal({ machineId, nvrId, nvrName, eqTi
     (async () => {
       setLoading(true);
       try {
-        const res = await api.get(`/machines/${machineId}/equipamentos/${nvrId}/cameras`);
+        const res = await api.get(`/machines/${machineId}/equipamentos/${nvrId}/cameras`, { params: PARAMS_LISTA });
         if (cancelled) return;
-        setCameras(res.data);
+        setCameras(semAvisoDeFoto(res.data));
         if (res.data?.length) setSelectedCanal(res.data[0].canal);
       } catch (e) {
         if (cancelled) return;
@@ -219,9 +253,9 @@ export default function NVRCamerasGalleryModal({ machineId, nvrId, nvrName, eqTi
 
   const recarregarCameras = async (selecionarCanal?: number) => {
     try {
-      const res = await api.get(`/machines/${machineId}/equipamentos/${nvrId}/cameras`);
+      const res = await api.get<NvrCamera[]>(`/machines/${machineId}/equipamentos/${nvrId}/cameras`, { params: PARAMS_LISTA });
       if (!aliveRef.current) return;
-      setCameras(res.data);
+      setCameras(prev => manterFotos(res.data, prev));
       if (selecionarCanal !== undefined) setSelectedCanal(selecionarCanal);
       else if (res.data?.length) setSelectedCanal(atual => atual ?? res.data[0].canal);
     } catch (e) {
@@ -490,7 +524,7 @@ export default function NVRCamerasGalleryModal({ machineId, nvrId, nvrName, eqTi
       });
       if (aliveRef.current) {
         atualizarCam(cam.canal, {
-          perfect_image_base64: salvo.perfect_image_base64, id: salvo.id, perfect_image_hora: salvo.perfect_image_hora,
+          perfect_image_base64: salvo.perfect_image_base64, tem_imagem_referencia: true, id: salvo.id, perfect_image_hora: salvo.perfect_image_hora,
           tem_imagem_dia: false, day_image_date: null, analise_imagem: salvo.analise_imagem,
         });
         if (avisarGravacao && data.origem === "gravacao") {
@@ -512,7 +546,7 @@ export default function NVRCamerasGalleryModal({ machineId, nvrId, nvrName, eqTi
       if (data.success && data.image_base64) {
         const horario = data.horario ?? null;
         if (aliveRef.current) atualizarCam(cam.canal, {
-          night_image_base64: data.image_base64, night_image_date: horario,
+          night_image_base64: data.image_base64, tem_imagem_noite: true, night_image_date: horario,
           captura_status: "OK", captura_motivo: undefined, captura_horario: horario,
         });
         return null;
@@ -565,7 +599,7 @@ export default function NVRCamerasGalleryModal({ machineId, nvrId, nvrName, eqTi
         { canal: cam.canal, nome: cam.nome || "", image_base64, origem: "arquivo" });
       if (aliveRef.current) {
         atualizarCam(cam.canal, {
-          perfect_image_base64: data.perfect_image_base64, id: data.id, perfect_image_hora: data.perfect_image_hora,
+          perfect_image_base64: data.perfect_image_base64, tem_imagem_referencia: true, id: data.id, perfect_image_hora: data.perfect_image_hora,
           tem_imagem_dia: false, day_image_date: null, analise_imagem: data.analise_imagem,
         });
         toast("Imagem de referência enviada.", "success");
@@ -636,6 +670,37 @@ ${AVISO_FORA_DA_NOITE}` : ""}`
       if (aliveRef.current) setSalvandoVerificacao(false);
     }
   };
+
+  // Fotos (referência e noite) da câmera selecionada: a lista vem sem elas; busca só as que faltam.
+  // Não cancela ao trocar de câmera: a foto que chegar fica guardada para quando ela for selecionada de novo.
+  const [fotoErro, setFotoErro] = useState<number | null>(null);
+  const pedindoFoto = useRef(new Set<number>());
+  const camFoto = cameras.find(c => c.canal === selectedCanal);
+  const semFotoRef = !!camFoto?.tem_imagem_referencia && !camFoto.perfect_image_base64;
+  const semFotoNoite = !!camFoto?.tem_imagem_noite && !camFoto.night_image_base64;
+  useEffect(() => {
+    if (!camFoto || (!semFotoRef && !semFotoNoite)) return;
+    const canal = camFoto.canal;
+    if (pedindoFoto.current.has(canal)) return;
+    pedindoFoto.current.add(canal);
+    setFotoErro(e => (e === canal ? null : e));
+    const tipo = semFotoRef && semFotoNoite ? "as_duas" : semFotoRef ? "referencia" : "noite";
+    api.get(`/machines/${machineId}/equipamentos/${nvrId}/cameras/${canal}/imagem`, { params: { tipo } })
+      .then(({ data }) => {
+        if (!aliveRef.current) return;
+        // Uma captura feita enquanto a foto baixava vale mais que a foto baixada
+        setCameras(prev => prev.map(c => c.canal !== canal ? c : {
+          ...c,
+          perfect_image_base64: c.perfect_image_base64 || data.perfect_image_base64 || null,
+          night_image_base64: c.night_image_base64 || data.night_image_base64 || null,
+        }));
+      })
+      .catch(() => { if (aliveRef.current) setFotoErro(canal); })
+      .finally(() => { pedindoFoto.current.delete(canal); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [camFoto?.canal, semFotoRef, semFotoNoite, machineId, nvrId]);
+  const textoSemFoto = (falta: boolean, canal: number, padrao: string) =>
+    falta ? (fotoErro === canal ? "Não foi possível carregar a imagem." : "Carregando imagem...") : padrao;
 
   // Imagens da verificação (referência noturna e imagem do dia) da câmera selecionada: só quando existem
   const camVerif = cameras.find(c => c.canal === selectedCanal);
@@ -1021,7 +1086,7 @@ ${AVISO_FORA_DA_NOITE}` : ""}`
                             label="REFERÊNCIA IDEAL"
                             base64={selectedCam.perfect_image_base64}
                             alt="Referência"
-                            emptyText="Sem imagem de referência"
+                            emptyText={textoSemFoto(semFotoRef, selectedCam.canal, "Sem imagem de referência")}
                             onZoom={src => setZoomImage({ src, title: `${nomeCam(selectedCam)} - REFERÊNCIA IDEAL` })}
                           />
                           {!somenteLeitura && (
@@ -1048,7 +1113,7 @@ ${AVISO_FORA_DA_NOITE}` : ""}`
                             label={selectedCam.night_image_date ? `NOITE — ${fmtDate(selectedCam.night_image_date)}` : "IMAGEM DA NOITE"}
                             base64={selectedCam.night_image_base64}
                             alt="Noite"
-                            emptyText={selectedCam.captura_motivo || "Sem imagem da noite"}
+                            emptyText={textoSemFoto(semFotoNoite, selectedCam.canal, selectedCam.captura_motivo || "Sem imagem da noite")}
                             onZoom={src => setZoomImage({ src, title: `${nomeCam(selectedCam)} - NOITE` })}
                           />
                           {podeNoite && (
@@ -1061,7 +1126,7 @@ ${AVISO_FORA_DA_NOITE}` : ""}`
                                   ? (isVms ? "Capturando..." : "Buscando na gravação...")
                                   : (isVms ? "Capturar ao vivo" : "Capturar da gravação")}
                               </button>
-                              {!somenteLeitura && selectedCam.night_image_base64 && (
+                              {!somenteLeitura && temImagem(selectedCam, "noite") && (
                                 <button className="btn btn-secondary" disabled={travado || refNoiteOcupada}
                                   onClick={() => definirReferenciaNoite(selectedCam, false)}
                                   title="Usa esta imagem da noite como referência noturna: toda noite a imagem nova é comparada com ela. Escolha uma noite com a câmera limpa."
@@ -1097,7 +1162,7 @@ ${AVISO_FORA_DA_NOITE}` : ""}`
                                 label={selectedCam.day_image_date ? `DIA — ${fmtDate(selectedCam.day_image_date)}` : "IMAGEM DO DIA"}
                                 base64={imgsVerif?.canal === selectedCam.canal ? imgsVerif.dia : null}
                                 alt="Dia"
-                                emptyText={selectedCam.tem_imagem_dia ? "Carregando..." : (selectedCam.perfect_image_base64 ? "Capturada pelo agente na próxima verificação" : "Defina a referência ideal")}
+                                emptyText={selectedCam.tem_imagem_dia ? "Carregando..." : (temImagem(selectedCam, "ref") ? "Capturada pelo agente na próxima verificação" : "Defina a referência ideal")}
                                 onZoom={src => setZoomImage({ src, title: `${nomeCam(selectedCam)} - DIA` })}
                               />
                             </div>

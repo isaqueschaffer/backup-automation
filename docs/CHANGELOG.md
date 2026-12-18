@@ -9,6 +9,12 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-18] — Galeria de câmeras abre na hora: lista sem as fotos, foto da câmera selecionada sob demanda
+
+- **Problema:** a Galeria demorava para abrir porque `GET .../equipamentos/{id}/cameras` devolvia a referência e a imagem da noite de TODAS as câmeras em base64 (dezenas de MB num equipamento grande), embora a tela mostre a foto de uma câmera por vez.
+- **Correção:** a rota ganhou `aviso_foto` (padrão `true`, o MCP continua igual) e os campos `tem_imagem_referencia`/`tem_imagem_noite`. A Galeria lista com `incluir_imagens=false&aviso_foto=false` (só os dados, poucos KB) e, ao selecionar uma câmera, busca só as fotos que faltam em `.../cameras/{canal}/imagem` ("Carregando imagem..." no painel). As fotos baixadas ficam guardadas enquanto o modal está aberto (voltar a uma câmera é instantâneo) e sobrevivem ao recarregar a lista se forem da mesma captura; uma captura feita durante o download vale mais que a foto baixada. Com o servidor antigo (aviso em texto no lugar da foto), o painel trata o aviso como "tem foto". O `PlanilhaCamerasCampo` (cadastro do equipamento) também passou a pedir a lista sem fotos (só usa contagem e pastas). O status "OK" da captura da noite passou a olhar `tem_imagem_noite`, para não sumir quando a foto não vem na lista.
+- **Arquivos:** `server/api/routers/equipamentos.py`, `server/api/schemas.py`, `server/dashboard/src/api/types.ts`, `pages/Machines/MachineDetail/components/NVRCamerasGalleryModal.tsx` e `PlanilhaCamerasCampo.tsx`, teste novo `server/api/tests/test_galeria_lista_sem_fotos.py`, `PROJECT_SPEC.md`.
+
 ### [2026-12-17] — Chamados do GLPI que não abriam (imagens embutidas) e merge da producao (PRs #25 a #27)
 
 - **Problema:** os chamados #1069, #1070 e #1071 (Recanto Real) foram abertos com 12 imagens de referência dentro do

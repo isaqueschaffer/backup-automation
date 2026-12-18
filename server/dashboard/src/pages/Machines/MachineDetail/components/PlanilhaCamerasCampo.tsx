@@ -33,7 +33,9 @@ export default function PlanilhaCamerasCampo({ machineId, nvrId, eqForm, setEqFo
     let cancelado = false;
     (async () => {
       const [cams, plan] = await Promise.allSettled([
-        api.get<NvrCamera[]>(`/machines/${machineId}/equipamentos/${nvrId}/cameras`),
+        // Só a contagem e as pastas: sem as fotos (dezenas de MB num equipamento grande)
+        api.get<NvrCamera[]>(`/machines/${machineId}/equipamentos/${nvrId}/cameras`,
+          { params: { incluir_imagens: false, aviso_foto: false } }),
         api.get<PlanilhaVms>(`/machines/${machineId}/equipamentos/${nvrId}/planilha`),
       ]);
       if (cancelado) return;

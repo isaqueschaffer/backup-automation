@@ -156,6 +156,9 @@ class NVRCameraResponse(BaseModel):
     has_password: bool = False
     perfect_image_base64: Optional[str] = None
     night_image_base64: Optional[str] = None
+    # A Galeria lista sem as fotos (incluir_imagens=false) e busca a de cada câmera ao selecioná-la
+    tem_imagem_referencia: bool = False
+    tem_imagem_noite: bool = False
     night_image_date: Optional[datetime] = None
     updated_at: Optional[datetime] = None
     status_comunicacao: Optional[str] = None
