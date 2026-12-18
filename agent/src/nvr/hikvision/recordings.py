@@ -1,23 +1,26 @@
+"""Busca de gravações em NVR/DVR Hikvision pelo ISAPI (`/ISAPI/ContentMgmt/search`)."""
 import uuid
-import requests
-from requests.auth import HTTPDigestAuth
-from datetime import timedelta
 import xml.etree.ElementTree as ET
-from src.utils.xml_parser import detectar_namespace
+from datetime import timedelta
+
+import requests
 import urllib3
+from requests.auth import HTTPDigestAuth
+
+from src.utils.xml_parser import detectar_namespace
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 TIMEOUT = 20
 
-def tem_gravacao_no_dia(nvr_ip, usuario, senha, canal_id, data):
+def _buscar(nvr_ip, usuario, senha, canal_id, inicio, fim, max_results=1):
+    """Retorna (trechos, num_matches) ou None se a busca falhou.
+    num_matches e o numOfMatches informado pelo NVR (None se ausente/invalido)."""
     try:
         canal_numero = int(canal_id)
     except ValueError:
         return None
 
     track_id = (canal_numero * 100) + 1
-    inicio_dia = data.replace(hour=0, minute=0, second=0, microsecond=0)
-    fim_dia = inicio_dia + timedelta(days=1) - timedelta(seconds=1)
     search_id = "{" + str(uuid.uuid4()) + "}"
     url_search = f"http://{nvr_ip}/ISAPI/ContentMgmt/search"
 
@@ -27,11 +30,11 @@ def tem_gravacao_no_dia(nvr_ip, usuario, senha, canal_id, data):
     <trackIDList><trackID>{track_id}</trackID></trackIDList>
     <timeSpanList>
         <timeSpan>
-            <startTime>{inicio_dia.strftime("%Y-%m-%dT%H:%M:%SZ")}</startTime>
-            <endTime>{fim_dia.strftime("%Y-%m-%dT%H:%M:%SZ")}</endTime>
+            <startTime>{inicio.strftime("%Y-%m-%dT%H:%M:%SZ")}</startTime>
+            <endTime>{fim.strftime("%Y-%m-%dT%H:%M:%SZ")}</endTime>
         </timeSpan>
     </timeSpanList>
-    <maxResults>1</maxResults>
+    <maxResults>{max_results}</maxResults>
     <searchResultPostion>0</searchResultPostion>
     <metadataList><metadataDescriptor>//recordType.meta.std-cgi.com</metadataDescriptor></metadataList>
 </CMSearchDescription>"""
@@ -57,17 +60,54 @@ def tem_gravacao_no_dia(nvr_ip, usuario, senha, canal_id, data):
         return None
 
     ns = detectar_namespace(root)
-    ns_map = {"hik": ns} if ns else {}
+    ns_map = {"hik": ns} if ns else None
+    p = "hik:" if ns else ""
 
-    path_num = ".//hik:numOfMatches" if ns else ".//numOfMatches"
-    num_matches_el = root.find(path_num, ns_map) if ns_map else root.find(path_num)
-    
+    trechos = []
+    for item in root.findall(f".//{p}searchMatchItem", ns_map):
+        time_span = item.find(f"{p}timeSpan", ns_map)
+        if time_span is None:
+            continue
+        start_el = time_span.find(f"{p}startTime", ns_map)
+        end_el = time_span.find(f"{p}endTime", ns_map)
+        if start_el is not None and start_el.text and end_el is not None and end_el.text:
+            trechos.append((start_el.text.strip(), end_el.text.strip()))
+
+    num_matches = None
+    num_matches_el = root.find(f".//{p}numOfMatches", ns_map)
     if num_matches_el is not None and num_matches_el.text:
         try:
-            return int(num_matches_el.text.strip()) > 0
+            num_matches = int(num_matches_el.text.strip())
         except ValueError:
             pass
 
-    path_item = ".//hik:searchMatchItem" if ns else ".//searchMatchItem"
-    itens = root.findall(path_item, ns_map) if ns_map else root.findall(path_item)
-    return len(itens) > 0
+    return trechos, num_matches
+
+
+def buscar_trechos(nvr_ip, usuario, senha, canal_id, inicio, fim, max_results=1):
+    """Lista de (inicio, fim) dos trechos; [] se confirmadamente sem gravacao;
+    None se a busca foi inconclusiva (erro, ou numOfMatches>0 sem itens parseaveis)."""
+    r = _buscar(nvr_ip, usuario, senha, canal_id, inicio, fim, max_results)
+    if r is None:
+        return None
+    trechos, num_matches = r
+    if not trechos and num_matches and num_matches > 0:
+        return None
+    return trechos
+
+
+def tem_gravacao_no_dia(nvr_ip, usuario, senha, canal_id, data):
+    """True/False se ha gravacao do canal no dia de `data` (00:00:00 a 23:59:59); None se a busca falhou."""
+    inicio_dia = data.replace(hour=0, minute=0, second=0, microsecond=0)
+    fim_dia = inicio_dia + timedelta(days=1) - timedelta(seconds=1)
+    return tem_gravacao_entre(nvr_ip, usuario, senha, canal_id, inicio_dia, fim_dia)
+
+
+def tem_gravacao_entre(nvr_ip, usuario, senha, canal_id, inicio, fim):
+    """True/False se ha gravacao do canal entre `inicio` e `fim` (datetimes naive);
+    None se a consulta falhou ou foi inconclusiva."""
+    r = _buscar(nvr_ip, usuario, senha, canal_id, inicio, fim, max_results=1)
+    if r is None:
+        return None
+    trechos, num_matches = r
+    return len(trechos) > 0 or bool(num_matches and num_matches > 0)

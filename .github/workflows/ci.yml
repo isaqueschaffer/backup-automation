@@ -1,0 +1,260 @@
+# CI (DOC-02, auditoria de 25/11/2026): testes do agente e da API, checagem de tipos + build do painel e as
+# verificações da auditoria de merge do CLAUDE.md. Roda em push e PR. Desde 09/12/2026 os 4 jobs são obrigatórios
+# para um PR entrar em `producao` (ruleset producao-pr-com-ci) e, num push em `producao` (ou execução manual nele),
+# o job "Deploy no Dokploy" roda depois dos 4 verdes. Não renomear os jobs sem atualizar o ruleset (os nomes são os
+# checks exigidos). O deploy fica aqui (e não num workflow_run) porque assim vale o arquivo do próprio `producao`,
+# protegido pelo ruleset, e não o do ramo padrão do repositório.
+name: CI
+
+on:
+  push:
+    branches: [isaque, producao, integracao-equipamentos, helena]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # Em `producao` nunca cancela: cancelar no meio deixaria o deploy pela metade
+  cancel-in-progress: ${{ github.ref != 'refs/heads/producao' }}
+
+permissions:
+  contents: read
+
+jobs:
+  regras:
+    name: Regras da auditoria de merge
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Intervalo de commits do push/PR
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE="${{ github.event.pull_request.base.sha }}"
+          else
+            BASE="${{ github.event.before }}"
+          fi
+          # Ramo novo (before = 000...) ou execução manual: compara só com o commit anterior
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BASE" 2>/dev/null; then
+            BASE="HEAD~1"
+          fi
+          echo "BASE=$BASE" >> "$GITHUB_ENV"
+      - name: Verificar linhas adicionadas
+        shell: bash
+        run: python tools/verificar_regras.py "$BASE" HEAD
+      # Varredura de segredos (item 5.17 do relatório de conformidade de 14/12/2026): o repositório é público.
+      # Binário de release com versão fixa e SHA-256 conferido (o mesmo do gitleaks_8.30.1_checksums.txt do
+      # release; sem action de terceiros). Só o intervalo do push/PR; regras em .gitleaks.toml. Para subir a
+      # versão: trocar GITLEAKS_VERSAO e GITLEAKS_SHA256 (linux_x64 do checksums.txt do release novo).
+      - name: Varredura de segredos (gitleaks)
+        shell: bash
+        env:
+          GITLEAKS_VERSAO: "8.30.1"
+          GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+        run: |
+          set -euo pipefail
+          arq="gitleaks_${GITLEAKS_VERSAO}_linux_x64.tar.gz"
+          dir="$(mktemp -d)"
+          curl -fsSL -o "$dir/$arq" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSAO}/$arq"
+          echo "${GITLEAKS_SHA256}  $dir/$arq" | sha256sum -c -
+          tar -xzf "$dir/$arq" -C "$dir" gitleaks
+          "$dir/gitleaks" git --config .gitleaks.toml --log-opts="${BASE}..HEAD" --redact --no-banner --verbose .
+
+  api:
+    name: API (pytest)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server/api
+    # PostgreSQL só para o teste de isolamento entre contas (item 7.4 do relatório de conformidade de 14/12/2026);
+    # o resto da suíte roda em SQLite em memória.
+    services:
+      postgres:
+        image: postgres:16.4-alpine
+        env:
+          POSTGRES_USER: trilan
+          POSTGRES_PASSWORD: trilan_ci
+          POSTGRES_DB: trilan_teste
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U trilan -d trilan_teste"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"   # a mesma da produção (server/api/Dockerfile)
+          cache: pip
+          cache-dependency-path: server/api/requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      # O teste de isolamento fica de fora aqui (pede PostgreSQL e abre o app com o banco dele): roda no passo seguinte
+      - run: python -m pytest tests -q -p no:cacheprovider -rs --ignore=tests/test_isolamento_contas.py
+      - name: Isolamento entre contas (PostgreSQL)
+        env:
+          TRILAN_TESTE_ISOLAMENTO: "1"
+          DATABASE_URL: postgresql://trilan:trilan_ci@localhost:5432/trilan_teste
+          ADMIN_PASSWORD: senha_de_teste_ci
+        run: |
+          set -o pipefail
+          # Chaves geradas na hora (uma chave literal aqui seria apontada pelo gitleaks)
+          export SECRET_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          export FERNET_KEY="$(python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')"
+          python -m pytest tests/test_isolamento_contas.py -q -p no:cacheprovider -rs | tee isolamento.txt
+          # Pulado = prova nada: o passo tem de falhar se o teste não rodou e passou
+          grep -Eq '(^|[^0-9])1 passed' isolamento.txt && ! grep -Eqi 'skipped' isolamento.txt \
+            || { echo "::error::O teste de isolamento entre contas não rodou (pulado ou ausente)"; exit 1; }
+
+  agente:
+    name: Agente (unittest, Windows)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"   # a mesma do build.ps1
+          cache: pip
+          cache-dependency-path: agent/requirements.txt
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -s tests
+
+  painel:
+    name: Painel (tipos + build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server/dashboard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: server/dashboard/package-lock.json
+      - run: npm ci
+      - run: npm run build   # tsc --noEmit && vite build
+
+  # Desde 18/12/2026 o Dokploy monta Backend e Frontend pelos Dockerfiles (antes Railpack, sem cache: 12 a 35 min por
+  # deploy). Este job confere que as duas imagens montam e que a API importa dentro da imagem, para um Dockerfile
+  # quebrado nunca chegar ao Dokploy. Não é check obrigatório do ruleset, mas o deploy depende dele.
+  imagens:
+    name: Imagens Docker (build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Backend
+        run: |
+          docker build -t api-teste server/api
+          docker run --rm -e DATABASE_URL=sqlite:///./t.db api-teste python -c "import fastapi, uvicorn, sqlalchemy; print('dependencias ok')"
+      - name: Frontend
+        run: docker build -t painel-teste server/dashboard
+
+  # Deploy da producao (desde 09/12/2026): Backend e depois Frontend pela API do Dokploy, um de cada vez (dois builds
+  # juntos ja travaram a VM), esperando cada um. Segredo DOKPLOY_API_KEY no ambiente `producao` do repositorio (so o
+  # ramo producao o enxerga); variaveis DOKPLOY_BACKEND_ID e DOKPLOY_FRONTEND_ID (applicationId de cada um).
+  deploy:
+    name: Deploy no Dokploy
+    needs: [regras, api, agente, painel, imagens]
+    if: github.ref == 'refs/heads/producao' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment: producao
+    timeout-minutes: 75
+    concurrency:
+      group: deploy-producao
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read   # para achar o último CI verde da producao
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # Só o que mudou (desde 16/12/2026; com o Railpack cada build levava 8-17 min, recriando o BuildKit a
+      # cada deploy, sem cache). Compara com o último commit da producao cujo CI terminou verde, e não só com o push
+      # anterior: se um deploy falhou, o próximo leva junto o que ficou para trás. server/api -> Backend,
+      # server/dashboard -> Frontend; nenhum dos dois (agente, docs, CI) -> nada vai ao Dokploy. Execução manual
+      # (workflow_dispatch) ou base desconhecida -> os dois, como antes.
+      - name: O que mudou desde o último deploy
+        id: alvos
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENTO: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          base=""
+          if [ "$EVENTO" != "workflow_dispatch" ]; then
+            base=$(gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?branch=producao&status=success&per_page=20" \
+              --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")] | .[0].head_sha // ""' || true)
+          fi
+          if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null || ! git merge-base --is-ancestor "$base" HEAD; then
+            echo "Base do último deploy verde desconhecida (ou execução manual): Backend e Frontend."
+            alvos="Backend Frontend"
+          else
+            echo "Último deploy verde: $base"
+            mudou=$(git diff --name-only "$base" HEAD)
+            alvos=""
+            grep -q '^server/api/' <<< "$mudou" && alvos="Backend"
+            grep -q '^server/dashboard/' <<< "$mudou" && alvos="$alvos Frontend"
+            alvos=$(echo $alvos)
+            echo "Arquivos alterados: $(wc -l <<< "$mudou")"
+          fi
+          echo "Vai ao Dokploy: ${alvos:-nada}"
+          echo "alvos=$alvos" >> "$GITHUB_OUTPUT"
+      - name: Backend e Frontend, um de cada vez
+        shell: bash
+        env:
+          CHAVE: ${{ secrets.DOKPLOY_API_KEY }}
+          BACKEND: ${{ vars.DOKPLOY_BACKEND_ID }}
+          FRONTEND: ${{ vars.DOKPLOY_FRONTEND_ID }}
+          ALVOS: ${{ steps.alvos.outputs.alvos }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          API=https://dokploy.suportetrilan.com.br/api
+          [ -n "$CHAVE" ] && [ -n "$BACKEND" ] && [ -n "$FRONTEND" ] || { echo "::error::Faltam DOKPLOY_API_KEY ou os ids dos Applications"; exit 1; }
+          ultimo() {  # "createdAt status" do ultimo deploy; tenta de novo com o painel ocupado pelo build
+            for t in 1 2 3 4 5 6; do
+              if r=$(curl -fsS -m 60 -H "x-api-key: $CHAVE" "$API/application.one?applicationId=$1"); then
+                echo "$r" | jq -r '[.deployments[]?] | sort_by(.createdAt) | last | "\(.createdAt) \(.status)"'
+                return 0
+              fi
+              sleep 20
+            done
+            return 1
+          }
+          alvos="$ALVOS"
+          echo "Commit: $COMMIT"
+          [ -n "$alvos" ] || { echo "Nada em server/api nem server/dashboard: sem deploy no Dokploy."; exit 0; }
+          for nome in $alvos; do
+            id=$BACKEND; [ "$nome" = "Frontend" ] && id=$FRONTEND
+            antes=$(ultimo "$id" | cut -d' ' -f1) || { echo "::error::Dokploy não respondeu antes do deploy de $nome"; exit 1; }
+            curl -fsS -m 60 -X POST -H "x-api-key: $CHAVE" -H "Content-Type: application/json" \
+              -d "{\"applicationId\":\"$id\"}" "$API/application.deploy" > /dev/null
+            echo "Deploy de $nome disparado."
+            fim=$(( $(date +%s) + 30*60 ))
+            # Só "done" ou "error" encerram a espera. Resposta vazia (painel fora, 530 do Cloudflare, chave
+            # recusada) ou outro estado (running, queued, idle) = continua esperando até o limite: antes isso
+            # virava "terminou como ''" e o CI falhava com o deploy ainda rodando (17/12/2026).
+            while :; do
+              sleep 30
+              quando=""; status=""
+              read -r quando status <<< "$(ultimo "$id" || true)" || true
+              if [ -n "$quando" ] && [ "$quando" != "$antes" ] && { [ "$status" = "done" ] || [ "$status" = "error" ]; }; then break; fi
+              [ -n "$status" ] || echo "  (sem resposta do Dokploy; esperando)"
+              [ "$(date +%s)" -lt "$fim" ] || { echo "::error::$nome passou de 30 min (último estado: '${status:-sem resposta}')"; exit 1; }
+            done
+            echo "  $nome -> $status"
+            [ "$status" = "done" ] || { echo "::error::Deploy de $nome terminou como '$status' (log na VM: /etc/dokploy/logs/<appName>/)"; exit 1; }
+          done
+          echo "Producao atualizada com $COMMIT."

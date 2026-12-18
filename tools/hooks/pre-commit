@@ -1,0 +1,28 @@
+#!/bin/sh
+# Hook de pré-commit opcional: varre com o gitleaks o que está em stage antes de cada commit (o repositório é
+# espelhado em um público; item 5.17 do relatório de conformidade de 14/12/2026). O CI repete a varredura nos
+# commits enviados, então isto só avisa mais cedo. Sem o binário do gitleaks, avisa e deixa o commit passar.
+# Ativar (uma vez por clone): git config core.hooksPath tools/hooks
+# (em Linux/macOS o arquivo precisa de permissão de execução: chmod +x tools/hooks/pre-commit)
+# Binário: https://github.com/gitleaks/gitleaks/releases (a versão do CI está em .github/workflows/ci.yml);
+# deixe no PATH ou aponte com GITLEAKS_BIN=/caminho/gitleaks.
+
+raiz="$(git rev-parse --show-toplevel)" || exit 0
+gl="${GITLEAKS_BIN:-}"
+if [ -z "$gl" ]; then
+  if command -v gitleaks >/dev/null 2>&1; then gl="gitleaks"
+  elif command -v gitleaks.exe >/dev/null 2>&1; then gl="gitleaks.exe"
+  fi
+fi
+if [ -z "$gl" ]; then
+  echo "pre-commit: gitleaks não encontrado; commit liberado sem a varredura de segredos (o CI vai varrer)." >&2
+  echo "pre-commit: instale em https://github.com/gitleaks/gitleaks/releases ou defina GITLEAKS_BIN." >&2
+  exit 0
+fi
+
+if ! "$gl" git --pre-commit --staged --config "$raiz/.gitleaks.toml" --redact --no-banner --verbose "$raiz"; then
+  echo "pre-commit: o gitleaks achou possível segredo no que está em stage (saída acima, valor mascarado)." >&2
+  echo "pre-commit: remova o segredo, ou, se for falso positivo real, ajuste o .gitleaks.toml. Não use --no-verify." >&2
+  exit 1
+fi
+exit 0
