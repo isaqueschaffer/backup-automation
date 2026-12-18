@@ -298,6 +298,19 @@ def test_erro_400_do_glpi_traz_o_motivo(glpi_configurado):
     assert "Ticket is closed" in str(e.value)
 
 
+def test_atribuir_aceita_201_sem_corpo(glpi_configurado):
+    """O GLPI responde a atribuição (TeamMember) com 201 e corpo vazio: não pode virar erro 500 no painel."""
+    glpi._token.update(valor="tok", vence_em=10**12)
+
+    def sem_json():
+        raise ValueError("Expecting value: line 1 column 1 (char 0)")
+
+    vazia = SimpleNamespace(status_code=201, json=sem_json)
+    with patch.object(glpi.requests, "request", return_value=vazia) as req:
+        assert glpi.atribuir(34, "Group", 7) is None
+    assert req.call_args.args[1].endswith("/Assistance/Ticket/34/TeamMember")
+
+
 def _horas(**kw):
     dados = {"descricao": "Troca do HD", "minutos": 60, "tecnico_id": 89}
     dados.update(kw)

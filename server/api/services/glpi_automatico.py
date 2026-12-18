@@ -173,6 +173,8 @@ def _atribuir_ao_controller(chamado_id: int) -> None:
         glpi.atribuir(chamado_id, membro["tipo"], membro["id"])
     except glpi.GlpiErro as e:
         logger.warning("GLPI automático: não atribuiu o chamado %s a '%s': %s", chamado_id, ATRIBUIR_A, e)
+    except Exception:  # o chamado já foi aberto: falha na atribuição nunca vira erro para quem abriu
+        logger.exception("GLPI automático: erro inesperado ao atribuir o chamado %s a '%s'", chamado_id, ATRIBUIR_A)
 
 
 _categoria: dict = {"id": None, "em": 0.0}

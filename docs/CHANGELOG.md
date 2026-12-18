@@ -44,6 +44,159 @@ mudou. Teste novo em `server/api/tests/test_email_resend.py`. Não mexe em agent
 
 ---
 
+### [2026-12-18] — ONUs não autorizadas no `consultar_onus` (agente 1.2.8)
+
+- **Pedido:** o MCP não mostrava as ONUs ligadas na PON esperando autorização; para provisionar era preciso saber o
+  serial e a posição.
+- **Agente 1.2.8:** a leitura Telnet da família clássica (AN5516/AN5116) roda também `show discovery slot all pon all`
+  (só leitura; formato conferido na Surfland) e manda `nao_autorizadas` por OLT: slot, pon, tipo e serial (as senhas
+  da tabela não são guardadas). `null` quando a OLT não tem o comando (família `config`, AN6000: ainda não lida).
+- **Servidor:** `consultar_onus` devolve `nao_autorizadas` em cada OLT e o total em `totais.nao_autorizadas`; as
+  instruções do MCP citam a lista antes do `provisionar_onu`.
+- **Arquivos:** `agent/src/olt/unm_telnet.py`, `agent/tests/test_unm_telnet.py`, `server/api/services/consultas_onus.py`,
+  `server/api/mcp_server/servidor.py`, `server/api/tests/test_consultas_onus.py`.
+- **Versão:** 1.2.8.
+
+### [2026-12-18] — Dokploy da Trilan: build por Dockerfile; deploy sem queda tentado e desfeito
+
+- **Feito no Dokploy** (`dokploy.suportetrilan.com.br`, não pelo repositório): Backend e Frontend passaram de
+  Railpack para **Dockerfile** (`Dockerfile` no caminho de cada app). O Frontend recebeu `VITE_API_URL` em
+  Build-time Arguments. Primeiro deploy: Backend em 7 min (sem cache) e Frontend em 27 s; o seguinte (PR #31), Backend
+  em 57 s. Para voltar: Build Type = Railpack 0.15.4.
+- **Deploy sem queda — tentado e DESFEITO (incidente das 13:23 às 13:51 UTC):** foi configurado healthcheck do Swarm
+  (Backend: `python -c` chamando `/api/v1/agent/config` em `127.0.0.1:8000`, timeout 5 s, `StartPeriod` 300 s) com troca
+  `start-first`. No deploy de teste, o container novo passou a demorar mais de 5 s para responder ao healthcheck nos
+  primeiros minutos; o Swarm o marcava `unhealthy`, matava e recriava, e a API alternou 401/502/timeout por quase
+  30 min (o deploy do PR #32 entrou no meio). O teste de renomeação na Surfland ficou inconclusivo por isso. Correção:
+  `healthCheckSwarm` e `updateConfigSwarm` apagados nos dois apps e novo deploy do Backend às 13:49 (1 min de 502;
+  estável desde 13:51). **Antes de tentar de novo:** descobrir por que o container novo fica lento logo depois de subir
+  (suspeita: a regravação das imagens das câmeras, agora em segundo plano, disputando com os pedidos) e usar um
+  healthcheck com timeout folgado e que só fique saudável depois dessa etapa.
+- Documentação atualizada: `CLAUDE.md` (Produção no Dokploy), `PROJECT_SPEC.md` (tabela de serviços) e comentários do
+  `.github/workflows/ci.yml`.
+
+### [2026-12-18] — API atende logo depois do deploy (imagens das câmeras gravadas em segundo plano)
+
+- **Problema:** no primeiro deploy com Dockerfile (12:59 UTC) a API ficou uns 6 min respondendo 502: a partida
+  (`_iniciar_tarefas_de_fundo`) esperava `sincronizar_imagens_existentes` regravar em pasta as imagens de referência de
+  todas as câmeras antes de aceitar pedidos. Os agentes que pingaram nesse tempo receberam erro (o reinício da 1.2.7
+  não chegou à Surfland por isso). Com o Railpack era igual, escondido na demora do build.
+- **Correção** (`server/api/main.py`): a gravação vira a tarefa `_imagens_depois_historico`; a API atende na hora, e o
+  histórico e a retenção continuam começando só depois das imagens. Teste: `tests/test_partida_rapida.py`.
+
+### [2026-12-18] — Deploy mais rápido: Dockerfiles prontos para o Dokploy e CI sem falha falsa
+
+- **Problema:** em 17/12/2026 os deploys na `producao` levaram de 12 a 35 min, e 5 de 11 falharam. O Railpack monta tudo
+  do zero na VM a cada deploy (Python, `pip install`, `npm install`), e o CI marcava falha ("terminou como ''") quando a
+  consulta ao Dokploy voltava vazia (530 do Cloudflare) ou passava de 30 min com o deploy ainda rodando.
+- **Dockerfiles** (`server/api/Dockerfile`, `server/api/.dockerignore`, `server/dashboard/Dockerfile`): ordem pensada
+  para o cache do Docker da VM (dependências numa camada própria, que só muda com o `requirements.txt` ou o
+  `package-lock.json`). Backend em Python 3.11 (o mesmo do Railpack e do CI), sem `gcc`/`libpq-dev` (as dependências
+  vêm como wheels), `uvicorn main:app` na porta `${PORT:-8000}`, um processo. Frontend com `npm ci` e nginx
+  (`nginx-spa.conf`); `VITE_API_URL` vira argumento de build.
+- **Troca no Dokploy (feita à parte, com autorização):** tipo de build de Railpack para Dockerfile nos dois
+  Applications (Backend: `Dockerfile` em `/server/api`; Frontend: em `/server/dashboard`, com `VITE_API_URL` em
+  Build-time Arguments) e conferência da porta do domínio. Até a troca, a produção continua no Railpack.
+- **CI** (`.github/workflows/ci.yml`): job novo "Imagens Docker (build)" monta as duas imagens (o deploy depende dele;
+  não é check obrigatório do ruleset). A espera do deploy só termina com `done` ou `error`; resposta vazia ou outro
+  estado continua esperando até o limite.
+
+### [2026-12-18] — Reinício da UNM2000 desligado no servidor; agente espera cada serviço parar e subir (1.2.7)
+
+- **Incidente:** na Surfland a 1.2.6 reiniciou a UNM2000 depois de uma renomeação. O `net stop` desistiu antes de o
+  UnmNode e o UnmPasNode pararem ("could not be stopped"), a partida veio cedo ("starting or stopping") e ficaram
+  parados UnmNode, UnmPasNode, UNMCMAgent e UnmServiceMonitor (iniciados à mão). A OLT não foi afetada.
+- **Servidor:** `REINICIAR_UNM2000 = False` em `services/provisionamento_onu.py`: nenhuma tarefa pede o reinício até o
+  1.2.7 ser conferido numa máquina.
+- **Agente 1.2.7:** depois de cada `net stop`, espera o estado STOPPED (até 180 s); na volta, espera o serviço estar
+  parado, dá a partida, espera RUNNING e tenta até 3 vezes; o que não subir vai ao log em ERROR.
+- **Arquivos:** `server/api/services/provisionamento_onu.py`, `server/api/tests/test_provisionamento_onu.py`,
+  `agent/src/olt/unm_servico.py`, `agent/tests/test_unm_servico.py`.
+- **Versão:** 1.2.7.
+
+### [2026-12-17] — Reinício da UNM2000: só os serviços do servidor dela (agente 1.2.6)
+
+- **Problema:** na Surfland a 1.2.5 achou 8 serviços com "unm" (mais que o limite de 6) e, pela trava, não reiniciou
+  nada: além dos 6 do servidor da UNM2000 (`icegridregistry.UnmBusIceGrid`, `icegridnode.UnmBusIceGrid.UnmRpcNode1` e
+  `.PasRpcNode1`, `UNMCMService`, `UNMCMAgent`, `UnmServiceMonitor`) vieram `FileZilla Server` (FTP dos backups das
+  OLTs) e `Tomcat9` (web), que moram na pasta da UNM2000.
+- **Correção:** FileZilla e Tomcat ficam de fora da busca; o `icegridregistry` para por último e sobe primeiro (os nós
+  dependem dele); a tarefa pode trazer a lista exata `servicos_unm2000`, que vale no lugar da busca (ajuste futuro sem
+  agente novo).
+- **Arquivos:** `agent/src/olt/unm_servico.py`, `agent/src/olt/provisionar_onu.py`, `agent/tests/test_unm_servico.py`.
+- **Versão:** 1.2.6.
+
+### [2026-12-17] — Reinício da UNM2000 depois de gravar o nome da ONU (agente 1.2.5)
+
+- **Problema:** o nome gravado no banco (1/5/21 da Surfland, "BLOCO 07 - AP 7201") aparece no painel, mas não na tela
+  da UNM2000: o servidor dela carrega os objetos na memória ao subir.
+- **Decisão do usuário:** reiniciar o serviço da UNM2000 sempre depois de gravar um nome (a gerência das ONUs fica
+  fora alguns minutos a cada nome).
+- **Correção:** toda tarefa com nome (`provisionar_onu` com `nome` e `renomear_onu`) leva `reiniciar_unm2000`; o agente
+  1.2.5, depois de gravar o nome, acha os serviços do Windows com "unm" no nome, na exibição ou no caminho do executável
+  (sem MySQL/MariaDB nem o próprio agente), e em segundo plano faz `net stop /y` em cada um em execução e `net start` na
+  ordem inversa (`agent/src/olt/unm_servico.py`). Com mais de 6 candidatos não reinicia nada e só lista (o nome dos
+  serviços da UNM2000 não era conhecido). A mensagem do resultado diz quais serviços foram reiniciados.
+- **Arquivos:** `agent/src/olt/unm_servico.py` (novo), `agent/src/olt/provisionar_onu.py`,
+  `server/api/services/provisionamento_onu.py`, `server/api/routers/equipamentos.py`, testes.
+- **Versão:** 1.2.5.
+
+### [2026-12-17] — `nome_aplicado` do nome da ONU (correção da entrada anterior)
+
+- **Problema:** o agente 1.2.4 grava o nome da ONU, mas o envio do resultado (`send_resultado_provisionamento_onu`)
+  não levava `nome_aplicado`. Com isso o `renomear_onu` devolvia `nome_aplicado: null` (visto na ONU 1/5/21 da
+  Surfland, renomeada com sucesso para "BLOCO 07 - AP 7201"), e o `provisionar_onu` com `nome` acrescentaria o aviso
+  de "agente anterior à 1.2.4" mesmo com o nome gravado.
+- **Correção:** o agente passa a mandar `nome_aplicado` (entra na próxima versão do agente). O servidor, para os
+  agentes 1.2.4 já instalados: no RENOMEAR, `nome_aplicado` = `sucesso`; no provisionamento com nome, se o agente
+  declara `renomear_onu`, vale a mensagem dele ("O nome NAO foi gravado" = falso) e o aviso de agente antigo só sai
+  para quem não declara o recurso.
+- **Arquivos:** `agent/src/application/api_client.py`, `server/api/routers/equipamentos.py`, testes.
+
+### [2026-12-17] — Nome da ONU na UNM2000: `nome` no provisionar_onu e ferramenta `renomear_onu` (agente 1.2.4)
+
+- **Problema:** a ONU provisionada pelo MCP (Surfland, 1/5/21, FHTT969ebfe8) aparecia sem nome no painel. A OLT não
+  guarda nome: o painel mostra o `t_ontdevice.cobjectname` do MySQL da UNM2000, que o agente só lia (usuário
+  `zabbix_reader`, só SELECT). A ONU recém-autorizada fica com o nome automático `PON[5]-AN5506-04-FA[21]`, criado
+  ~1 s depois da autorização. O root desse MySQL só aceita conexão por 127.0.0.1.
+- **Correção:** o agente (no próprio servidor da UNM2000) grava o nome pelo root local, só na linha do serial pedido
+  (`unm_nomes.gravar_nome`, espera até 40 s a linha aparecer e limpa o cache de nomes da leitura).
+  `provisionar_onu` ganhou o campo opcional `nome` (gravado depois de a OLT aceitar todos os comandos; resultado em
+  `nome_aplicado`) e há a rota nova `POST /machines/{id}/equipamentos/{id}/onus/renomear` (ferramenta do MCP
+  `renomear_onu`, grupo de operação "onus"), que troca o nome de uma ONU da última leitura sem mexer na OLT. Ambas vão
+  ao agente pelo mesmo `onu_task`; o RENOMEAR só a quem declara o recurso `renomear_onu` (>= 1.2.4), e o
+  provisionamento com nome num agente antigo avisa que o nome não foi gravado. Na mesma rodada, a mensagem de erro do
+  provisionamento diz "Nada foi aplicado" quando o primeiro comando falha (antes dizia que os anteriores já estavam
+  aplicados).
+- **Atenção:** a gravação é direta no banco da UNM2000; a tela da UNM2000 aberta pode precisar ser atualizada para
+  mostrar o nome novo.
+- **Arquivos:** `agent/src/olt/unm_nomes.py`, `agent/src/olt/provisionar_onu.py`, `agent/src/application/status_olt.py`,
+  `agent/service.py`, `agent/service_linux.py`, `server/api/schemas.py`, `server/api/services/provisionamento_onu.py`,
+  `server/api/routers/equipamentos.py`, `server/api/routers/agent.py`, `server/api/mcp_server/servidor.py`, testes.
+- **Versão:** 1.2.4.
+
+### [2026-12-17] — Merge da producao no isaque (PR #24 da Helena)
+
+- **Entrou:** relatório de período na aba Clientes/Setores (no lugar do relatório mensal), notificações só dos
+  equipamentos da conta e relatório de 24 h anexado ao e-mail diário (migração `notificacoes_email_reenvio.anexo`/
+  `anexo_nome`), provisionamento de ONU na AN5516 (pon no whitelist, serial em hexadecimal minúsculo) e limpeza de
+  funções e scripts sem uso. Auditoria sem achados (datas, segredos, isolamento por conta).
+- **Bloqueado:** `server/dashboard/vite.config.js`, `vite.config.d.ts` e `tsconfig*.tsbuildinfo` (commit `04f0282`),
+  gerados por `tsc -b`. O Vite lê `vite.config.js` antes do `.ts`, então a cópia compilada passaria a valer no lugar
+  do `vite.config.ts` e esconderia as próximas mudanças nele. Removidos e postos no `server/dashboard/.gitignore`.
+
+### [2026-12-17] — Erro 500 ao abrir chamado com atribuição ao controller
+
+- **Problema:** ao abrir o chamado pelo painel (entrada abaixo) aparecia erro, embora o chamado fosse criado no GLPI
+  e atribuído ao grupo Controller (ex.: #1071, Recanto Real). O GLPI responde a `POST .../TeamMember` com 201 e corpo
+  vazio; o `_pedir` fazia `r.json()` e o `JSONDecodeError` subia até a rota (`_atribuir_ao_controller` só tratava
+  `GlpiErro`). O chamado automático passava pela mesma função.
+- **Correção:** `_pedir` devolve `None` em 204 ou em 200/201 sem JSON; `_atribuir_ao_controller` também registra no
+  log qualquer outro erro, sem derrubar a abertura (o chamado já existe). Teste `test_atribuir_aceita_201_sem_corpo`.
+- **Arquivos:** `server/api/services/glpi.py`, `server/api/services/glpi_automatico.py`, `server/api/tests/test_glpi.py`.
+
+---
+
 ### [2026-12-17] — Limpeza: funções sem uso e scripts antigos de `tools/`
 
 **Problema:** sobraram funções que nada chama mais (substituídas por versões novas) e scripts avulsos de antes do

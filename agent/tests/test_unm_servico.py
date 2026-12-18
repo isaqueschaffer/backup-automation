@@ -1,0 +1,157 @@
+"""Reinicio dos servicos da UNM2000 depois de gravar o nome da ONU (agente 1.2.5)."""
+import sys
+import unittest
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
+
+from src.olt import provisionar_onu as p
+from src.olt import unm_servico as u
+
+
+class _Servico:
+    def __init__(self, nome, exibicao="", binpath="", status="running"):
+        self.info = {"name": nome, "display_name": exibicao, "binpath": binpath, "status": status}
+
+    def as_dict(self):
+        return self.info
+
+
+def _lista(*servicos):
+    return lambda: list(servicos)
+
+
+class TestServicosUnm(unittest.TestCase):
+    def test_acha_pelo_nome_exibicao_ou_caminho_e_exclui_mysql(self):
+        achados = u.servicos_unm(_lista(
+            _Servico("UNMServer", "UNM2000 Server"),
+            _Servico("fhdaemon", "Daemon", binpath=r"D:\unm2000\bin\daemon.exe"),
+            _Servico("UNM2000_MySQL", "MySQL da UNM2000"),
+            _Servico("TrilanAgentNVR", "Trilan", binpath=r"C:\Program Files\unm-nada\x.exe"),
+            _Servico("Spooler", "Spooler de impressao", binpath=r"C:\Windows\spoolsv.exe"),
+            _Servico("FileZilla Server", binpath=r"D:\unm2000\FileZilla\FileZilla Server.exe"),
+            _Servico("Tomcat9", "Apache Tomcat", binpath=r"D:\unm2000\tomcat\bin\tomcat9.exe"),
+        ))
+        self.assertEqual([s["nome"] for s in achados], ["UNMServer", "fhdaemon"])
+
+    def test_os_servicos_da_surfland_cabem_no_limite(self):
+        nomes = ["icegridregistry.UnmBusIceGrid", "FileZilla Server", "icegridnode.UnmBusIceGrid.PasRpcNode1",
+                 "icegridnode.UnmBusIceGrid.UnmRpcNode1", "Tomcat9", "UNMCMAgent", "UNMCMService", "UnmServiceMonitor"]
+        chamadas = []
+        ok, msg = u.reiniciar_unm2000(_lista(*[_Servico(n, binpath=r"D:\unm2000\x.exe") for n in nomes]),
+                                      executar=lambda a, n, l: chamadas.append((a, n)) or (True, ""),
+                                      em_segundo_plano=False)
+        self.assertTrue(ok, msg)
+        parados = [n for a, n in chamadas if a == "stop"]
+        self.assertEqual(len(parados), 6)
+        self.assertNotIn("Tomcat9", parados)
+        self.assertNotIn("FileZilla Server", parados)
+        subidos = [n for a, n in chamadas if a == "start"]
+        self.assertEqual(subidos[0], "icegridregistry.UnmBusIceGrid")
+        self.assertEqual(parados[-1], "icegridregistry.UnmBusIceGrid")
+
+    def test_lista_exata_do_servidor(self):
+        chamadas = []
+        ok, _ = u.reiniciar_unm2000(_lista(_Servico("UnmServiceMonitor"), _Servico("Outro")),
+                                    executar=lambda a, n, l: chamadas.append((a, n)) or (True, ""),
+                                    em_segundo_plano=False, nomes=["unmservicemonitor", "Outro"])
+        self.assertTrue(ok)
+        self.assertEqual([n for a, n in chamadas if a == "stop"], ["UnmServiceMonitor", "Outro"])
+
+    def test_para_e_sobe_em_ordem_inversa_so_os_em_execucao(self):
+        chamadas = []
+        ok, msg = u.reiniciar_unm2000(
+            _lista(_Servico("A unm"), _Servico("B unm"), _Servico("C unm", status="stopped")),
+            executar=lambda acao, nome, limite: chamadas.append((acao, nome)) or (True, ""),
+            em_segundo_plano=False)
+        self.assertTrue(ok)
+        self.assertEqual(chamadas, [("stop", "A unm"), ("stop", "B unm"), ("start", "B unm"), ("start", "A unm")])
+        self.assertIn("A unm, B unm", msg)
+
+    def test_sem_servico_ou_com_muitos_nao_reinicia(self):
+        nunca = lambda *a: self.fail("nao devia reiniciar")  # noqa: E731
+        ok, msg = u.reiniciar_unm2000(_lista(_Servico("Spooler")), executar=nunca, em_segundo_plano=False)
+        self.assertFalse(ok)
+        self.assertIn("nenhum", msg)
+        muitos = [_Servico(f"unm{i}") for i in range(u.MAX_SERVICOS + 1)]
+        ok, msg = u.reiniciar_unm2000(_lista(*muitos), executar=nunca, em_segundo_plano=False)
+        self.assertFalse(ok)
+        self.assertIn("nada reiniciado", msg)
+
+
+class TestReinicioNaTarefa(unittest.TestCase):
+    def test_renomear_reinicia_so_com_a_opcao_e_nome_gravado(self):
+        chamadas = []
+        reiniciar = lambda: chamadas.append(1) or (True, "reinicio disparado")  # noqa: E731
+        base = {"acao": "RENOMEAR", "serial": "FHTT00000001", "nome": "AP 1", "indice": "1/1/1"}
+        r = p.executar_provisionamento({**base, "reiniciar_unm2000": True}, gravar=lambda *a: (True, "ok"),
+                                       reiniciar=reiniciar)
+        self.assertTrue(r["sucesso"])
+        self.assertIn("UNM2000: reinicio disparado", r["mensagem"])
+        p.executar_provisionamento(base, gravar=lambda *a: (True, "ok"), reiniciar=reiniciar)
+        p.executar_provisionamento({**base, "reiniciar_unm2000": True}, gravar=lambda *a: (False, "x"),
+                                   reiniciar=reiniciar)
+        self.assertEqual(chamadas, [1])
+
+    def test_falha_no_reinicio_nao_desfaz_o_nome(self):
+        task = {"acao": "RENOMEAR", "serial": "FHTT00000001", "nome": "AP 1", "reiniciar_unm2000": True}
+        r = p.executar_provisionamento(task, gravar=lambda *a: (True, "ok"), reiniciar=lambda: (False, "nenhum"))
+        self.assertTrue(r["sucesso"] and r["nome_aplicado"])
+        self.assertIn("NAO reiniciada", r["mensagem"])
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class TestEsperaDoReinicio(unittest.TestCase):
+    """Surfland, 18/12/2026: o UnmNode demorou a parar e a partida falhou com "starting or stopping"."""
+
+    def _simular(self, demora_parar, falhas_partida=0):
+        estados = {"UnmNode": "running"}
+        relogio = [0.0]
+        parou_em = {}
+        partidas = []
+
+        def executar(acao, nome, limite):
+            if acao == "stop":
+                estados[nome] = "stop_pending"
+                parou_em[nome] = relogio[0] + demora_parar
+                return False, "could not be stopped"
+            partidas.append(relogio[0])
+            if estados[nome] != "stopped":
+                return False, "The service is starting or stopping."
+            if len(partidas) <= falhas_partida:
+                return False, "could not be started"
+            estados[nome] = "running"
+            return True, "started"
+
+        def estado(nome):
+            if estados[nome] == "stop_pending" and relogio[0] >= parou_em[nome]:
+                estados[nome] = "stopped"
+            return estados[nome]
+
+        def dormir(s):
+            relogio[0] += s
+
+        falhas = u._reiniciar(["UnmNode"], executar, estado, dormir, lambda: relogio[0])
+        return falhas, partidas, parou_em
+
+    def test_espera_parar_antes_de_subir(self):
+        falhas, partidas, parou_em = self._simular(demora_parar=60)
+        self.assertEqual(falhas, [])
+        self.assertGreaterEqual(partidas[0], parou_em["UnmNode"])
+
+    def test_tenta_de_novo_quando_a_partida_falha(self):
+        falhas, partidas, _ = self._simular(demora_parar=0, falhas_partida=2)
+        self.assertEqual(falhas, [])
+        self.assertEqual(len(partidas), 3)
+
+    def test_avisa_quando_nao_sobe(self):
+        with self.assertLogs(level="ERROR"):
+            falhas, partidas, _ = self._simular(demora_parar=0, falhas_partida=5)
+        self.assertEqual(falhas, ["UnmNode"])
+        self.assertEqual(len(partidas), u.TENTATIVAS_SUBIR)
+

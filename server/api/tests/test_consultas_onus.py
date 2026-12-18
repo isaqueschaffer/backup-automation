@@ -116,3 +116,20 @@ def test_busca_ignora_acento_e_separador_do_mac():
     assert consultas_onus.casa_busca("recepcao", ["RECEPÇÃO 1"])
     assert consultas_onus.casa_busca("aabbcc", ["AA:BB:CC:00:11:22"])
     assert not consultas_onus.casa_busca("sala 2", ["SALA 1"])
+
+
+def test_nao_autorizadas_aparecem_por_olt(ambiente):
+    _, olt, db, ctx = ambiente()
+    olt.olt_status["olts"][0]["nao_autorizadas"] = [
+        {"slot": 1, "pon": 5, "tipo": "5506-04-FA", "serial": "FHTT969ebfe8", "indice_pon": "1/5"}]
+    r = consultas_onus.consultar_onus(db, ctx, atualizar=False)
+    assert r["equipamentos"][0]["olts"][0]["nao_autorizadas"] == [
+        {"slot": 1, "pon": 5, "tipo": "5506-04-FA", "serial": "FHTT969ebfe8"}]
+    assert r["totais"]["nao_autorizadas"] == 1
+
+
+def test_nao_autorizadas_sem_leitura_fica_none(ambiente):
+    _, _, db, ctx = ambiente()
+    r = consultas_onus.consultar_onus(db, ctx, atualizar=False)
+    assert r["equipamentos"][0]["olts"][0]["nao_autorizadas"] is None
+    assert r["totais"]["nao_autorizadas"] == 0

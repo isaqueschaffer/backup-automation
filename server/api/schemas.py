@@ -694,6 +694,17 @@ class ProvisionarOnuRequest(BaseModel):
         default=None, max_length=8, description="Portas ligadas à WAN (PPPOE/DHCP). Vazio = fe1 a fe4 e ssid1.")
     porta_lan: int = Field(default=1, ge=1, le=4, description="Porta LAN da ONU que recebe a VLAN (só no modo BRIDGE).")
     salvar: bool = Field(default=True, description="Salvar a configuração na flash da OLT no fim.")
+    nome: Optional[str] = Field(default=None, max_length=64, description=(
+        "Nome da ONU (ex.: 'BLOCO 07 - AP 7201'), gravado na UNM2000 depois da autorização; é o nome que aparece no "
+        "painel e na UNM2000. Agente >= 1.2.4 no servidor da UNM2000."))
+
+
+class RenomearOnuRequest(BaseModel):
+    """Trocar o nome de uma ONU já autorizada (gravado no banco da UNM2000 pelo agente do servidor dela)."""
+    olt_ip: Optional[str] = Field(default=None, max_length=64, description=(
+        "IP da OLT, como aparece em consultar_onus. Obrigatório só quando o equipamento tem mais de uma OLT."))
+    serial: str = Field(min_length=12, max_length=17, description="Serial GPON da ONU (ex.: FHTT1234ABCD) ou MAC.")
+    nome: str = Field(min_length=1, max_length=64, description="Nome novo (ex.: 'BLOCO 07 - AP 7201').")
 
 
 class ProvisionarOnuResultado(BaseModel):
@@ -704,6 +715,7 @@ class ProvisionarOnuResultado(BaseModel):
     saida: List[dict] = Field(default_factory=list, max_length=40)  # [{"comando", "resposta", "ok"}], senha mascarada
     indice: Optional[str] = None  # slot/pon/onu
     modo: Optional[str] = None
+    nome_aplicado: Optional[bool] = None  # agente >= 1.2.4: o nome foi gravado na UNM2000 (None = sem nome no pedido)
 
 
 # ─────────────────────────────────────────────
