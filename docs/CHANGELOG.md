@@ -9,6 +9,14 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-18] — Reinício da UNM2000 religado só para agentes >= 1.2.7
+
+- `REINICIAR_UNM2000 = True` de novo, mas `ajustar_reinicio` (chamada nas rotas de provisionar e renomear com a versão
+  da máquina) tira o pedido de agentes anteriores à 1.2.7, que não esperam os serviços pararem/subirem.
+- Teste na Surfland (1.2.7) acompanhado pelo usuário.
+- **Arquivos:** `server/api/services/provisionamento_onu.py`, `server/api/routers/equipamentos.py`,
+  `server/api/tests/test_provisionamento_onu.py`.
+
 ### [2026-12-18] — API atende logo depois do deploy (imagens das câmeras gravadas em segundo plano)
 
 - **Problema:** no primeiro deploy com Dockerfile (12:59 UTC) a API ficou uns 6 min respondendo 502: a partida
