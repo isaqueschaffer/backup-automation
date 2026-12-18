@@ -265,7 +265,7 @@ def test_ferramenta_no_catalogo_do_mcp():
 def test_nome_vai_na_tarefa_e_no_resumo():
     tarefa, dados = po.montar_tarefa(_olt(nomes_db_nome="integratecfgdb"), _pedido(nome="  BLOCO 07 -  AP 7201 "))
     assert tarefa["nome"] == "BLOCO 07 - AP 7201" and tarefa["serial"] == "FHTT0000ABCD"
-    assert tarefa["banco_nomes"] == "integratecfgdb" and tarefa["reiniciar_unm2000"] is False
+    assert tarefa["banco_nomes"] == "integratecfgdb" and tarefa["reiniciar_unm2000"] is True
     assert 'nome "BLOCO 07 - AP 7201"' in po.resumo(dados)
     assert all("7201" not in c for c, _ in tarefa["comandos"]["classico"])  # o nome não vai à CLI
     sem_nome, _ = po.montar_tarefa(_olt(), _pedido())
@@ -281,7 +281,7 @@ def test_nome_com_caractere_de_controle_e_recusado():
 def test_renomear_acha_a_onu_na_ultima_leitura():
     tarefa, resumo = po.montar_tarefa_renomear(_olt(), RenomearOnuRequest(serial="fhttc093e009", nome="AP 1"))
     assert tarefa["acao"] == "RENOMEAR" and tarefa["indice"] == "2/1/2" and tarefa["serial"] == "FHTTC093E009"
-    assert "senha" not in tarefa and "comandos" not in tarefa and tarefa["reiniciar_unm2000"] is False
+    assert "senha" not in tarefa and "comandos" not in tarefa and tarefa["reiniciar_unm2000"] is True
     assert '"AP 1"' in resumo
     with pytest.raises(HTTPException) as e:
         po.montar_tarefa_renomear(_olt(), RenomearOnuRequest(serial="FHTT12345678", nome="AP 1"))
@@ -390,3 +390,12 @@ def test_renomear_no_catalogo_do_mcp():
     f = next(f for f in montar_catalogo(main.app) if f.nome == "renomear_onu")
     assert f.metodo == "POST" and not f.leitura
     assert {"serial", "nome"} <= set(f.esquema["required"])
+
+
+def test_reinicio_da_unm2000_so_para_agente_1_2_7_ou_mais():
+    from services.provisionamento_onu import ajustar_reinicio
+    for versao, esperado in (("1.2.7", True), ("1.3.0", True), ("1.2.6", False), ("1.2.5", False), (None, False),
+                             ("x", False)):
+        assert ajustar_reinicio({"reiniciar_unm2000": True}, versao)["reiniciar_unm2000"] is esperado, versao
+    assert ajustar_reinicio({}, "1.2.7").get("reiniciar_unm2000") is None
+
