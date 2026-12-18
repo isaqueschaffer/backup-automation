@@ -104,3 +104,54 @@ class TestReinicioNaTarefa(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestEsperaDoReinicio(unittest.TestCase):
+    """Surfland, 18/12/2026: o UnmNode demorou a parar e a partida falhou com "starting or stopping"."""
+
+    def _simular(self, demora_parar, falhas_partida=0):
+        estados = {"UnmNode": "running"}
+        relogio = [0.0]
+        parou_em = {}
+        partidas = []
+
+        def executar(acao, nome, limite):
+            if acao == "stop":
+                estados[nome] = "stop_pending"
+                parou_em[nome] = relogio[0] + demora_parar
+                return False, "could not be stopped"
+            partidas.append(relogio[0])
+            if estados[nome] != "stopped":
+                return False, "The service is starting or stopping."
+            if len(partidas) <= falhas_partida:
+                return False, "could not be started"
+            estados[nome] = "running"
+            return True, "started"
+
+        def estado(nome):
+            if estados[nome] == "stop_pending" and relogio[0] >= parou_em[nome]:
+                estados[nome] = "stopped"
+            return estados[nome]
+
+        def dormir(s):
+            relogio[0] += s
+
+        falhas = u._reiniciar(["UnmNode"], executar, estado, dormir, lambda: relogio[0])
+        return falhas, partidas, parou_em
+
+    def test_espera_parar_antes_de_subir(self):
+        falhas, partidas, parou_em = self._simular(demora_parar=60)
+        self.assertEqual(falhas, [])
+        self.assertGreaterEqual(partidas[0], parou_em["UnmNode"])
+
+    def test_tenta_de_novo_quando_a_partida_falha(self):
+        falhas, partidas, _ = self._simular(demora_parar=0, falhas_partida=2)
+        self.assertEqual(falhas, [])
+        self.assertEqual(len(partidas), 3)
+
+    def test_avisa_quando_nao_sobe(self):
+        with self.assertLogs(level="ERROR"):
+            falhas, partidas, _ = self._simular(demora_parar=0, falhas_partida=5)
+        self.assertEqual(falhas, ["UnmNode"])
+        self.assertEqual(len(partidas), u.TENTATIVAS_SUBIR)
+
