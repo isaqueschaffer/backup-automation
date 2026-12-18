@@ -937,7 +937,7 @@ def _preparar_provisionamento(db: Session, ctx: Contexto, machine_id: UUID, id: 
     """Parte síncrona (em thread): conta (REGRA-010), validações e a tarefa do agente. Devolve (task, nome, dados)."""
     machine, nvr = _obter_equipamento(db, ctx, machine_id, id, detail="OLT não encontrada")
     task, dados = provisionamento_onu.montar_tarefa(nvr, body)
-    provisionamento_onu.ajustar_reinicio(task, machine.agent_version)
+    provisionamento_onu.ajustar_reinicio(task, getattr(machine, "agent_version", None))
     if not check_machine_online(machine):
         raise HTTPException(status_code=409, detail="O agente desta máquina está offline: o provisionamento não pode "
                                                     "ser entregue.")
@@ -1020,7 +1020,7 @@ def _preparar_renomeacao(db: Session, ctx: Contexto, machine_id: UUID, id: UUID,
                          machine_id_str: str):
     machine, nvr = _obter_equipamento(db, ctx, machine_id, id, detail="OLT não encontrada")
     task, resumo = provisionamento_onu.montar_tarefa_renomear(nvr, body)
-    provisionamento_onu.ajustar_reinicio(task, machine.agent_version)
+    provisionamento_onu.ajustar_reinicio(task, getattr(machine, "agent_version", None))
     if not check_machine_online(machine):
         raise HTTPException(status_code=409, detail="O agente desta máquina está offline: a renomeação não pode ser "
                                                     "entregue.")
