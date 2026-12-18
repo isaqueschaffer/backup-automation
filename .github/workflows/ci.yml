@@ -91,7 +91,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"   # a mesma da produção (Railpack)
+          python-version: "3.11"   # a mesma da produção (server/api/Dockerfile)
           cache: pip
           cache-dependency-path: server/api/requirements*.txt
       - run: pip install -r requirements-dev.txt
@@ -179,7 +179,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      # Só o que mudou (desde 16/12/2026): cada build leva 8-17 min na VM (o Dokploy recria o BuildKit do Railpack a
+      # Só o que mudou (desde 16/12/2026; com o Railpack cada build levava 8-17 min, recriando o BuildKit a
       # cada deploy, sem cache). Compara com o último commit da producao cujo CI terminou verde, e não só com o push
       # anterior: se um deploy falhou, o próximo leva junto o que ficou para trás. server/api -> Backend,
       # server/dashboard -> Frontend; nenhum dos dois (agente, docs, CI) -> nada vai ao Dokploy. Execução manual

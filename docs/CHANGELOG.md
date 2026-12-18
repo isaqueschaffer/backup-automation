@@ -9,6 +9,23 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-18] — Dokploy da Trilan: build por Dockerfile e deploy sem queda (healthcheck + start-first)
+
+- **Feito no Dokploy** (`dokploy.suportetrilan.com.br`, não pelo repositório):
+  - Backend e Frontend passaram de Railpack para **Dockerfile** (`Dockerfile` no caminho de cada app). O Frontend
+    recebeu `VITE_API_URL` em Build-time Arguments. Primeiro deploy: Backend em 7 min (sem cache) e Frontend em 27 s;
+    o seguinte (PR #31), Backend em 57 s.
+  - **Healthcheck do Swarm**: Backend com `python -c` que chama `/api/v1/agent/config` em `127.0.0.1:8000` (qualquer
+    resposta HTTP vale; `StartPeriod` de 300 s por causa das migrações), Frontend com `wget` em `127.0.0.1:80`.
+  - **Troca `start-first`** (`updateConfigSwarm`: Parallelism 1, FailureAction rollback, Monitor 30 s): o container
+    antigo atende até o novo ficar saudável. Antes a API ficava de 2 a 6 min em 502 a cada deploy.
+- **Cuidado:** durante a sobreposição (segundos) há dois processos da API. As tarefas de fundo já toleram isso
+  (`UPDATE` condicional e marcos gravados, ver `main.py`); um pedido em memória (ping longo, tarefa de ONU) feito
+  nesse instante pode cair no container que está saindo e precisar ser repetido.
+- **Para voltar:** Build Type = Railpack 0.15.4 e apagar `healthCheckSwarm`/`updateConfigSwarm` no Application.
+- Documentação atualizada: `CLAUDE.md` (Produção no Dokploy), `PROJECT_SPEC.md` (tabela de serviços) e comentários do
+  `.github/workflows/ci.yml`.
+
 ### [2026-12-18] — API atende logo depois do deploy (imagens das câmeras gravadas em segundo plano)
 
 - **Problema:** no primeiro deploy com Dockerfile (12:59 UTC) a API ficou uns 6 min respondendo 502: a partida
