@@ -9,6 +9,19 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-18] — ONUs não autorizadas no `consultar_onus` (agente 1.2.8)
+
+- **Pedido:** o MCP não mostrava as ONUs ligadas na PON esperando autorização; para provisionar era preciso saber o
+  serial e a posição.
+- **Agente 1.2.8:** a leitura Telnet da família clássica (AN5516/AN5116) roda também `show discovery slot all pon all`
+  (só leitura; formato conferido na Surfland) e manda `nao_autorizadas` por OLT: slot, pon, tipo e serial (as senhas
+  da tabela não são guardadas). `null` quando a OLT não tem o comando (família `config`, AN6000: ainda não lida).
+- **Servidor:** `consultar_onus` devolve `nao_autorizadas` em cada OLT e o total em `totais.nao_autorizadas`; as
+  instruções do MCP citam a lista antes do `provisionar_onu`.
+- **Arquivos:** `agent/src/olt/unm_telnet.py`, `agent/tests/test_unm_telnet.py`, `server/api/services/consultas_onus.py`,
+  `server/api/mcp_server/servidor.py`, `server/api/tests/test_consultas_onus.py`.
+- **Versão:** 1.2.8.
+
 ### [2026-12-18] — Dokploy da Trilan: build por Dockerfile; deploy sem queda tentado e desfeito
 
 - **Feito no Dokploy** (`dokploy.suportetrilan.com.br`, não pelo repositório): Backend e Frontend passaram de
