@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import StatusBadge from "../../../components/StatusBadge";
 import { fmtOfflineHa } from "../../../utils/date";
 import { DadosCameras, WidgetInstancia } from "../types";
@@ -7,6 +8,19 @@ interface Props {
   dados: DadosCameras;
   widget: WidgetInstancia;
 }
+
+type EquipamentoCameras = DadosCameras["equipamentos"][number];
+
+/** Endereço da Galeria e Gravações do equipamento, já na câmera escolhida (só no painel logado: sem ids, null). */
+function linkGaleria(eq: EquipamentoCameras, cam?: EquipamentoCameras["cameras"][number]): string | null {
+  if (!eq.maquina_id || !eq.galeria_id) return null;
+  const busca = new URLSearchParams({ galeria: eq.galeria_id });
+  if (cam?.canal != null) busca.set("canal", String(cam.canal));
+  if (cam) busca.set("camera", cam.nome);
+  return `/maquinas/${eq.maquina_id}?${busca.toString()}`;
+}
+
+const ESTILO_LINK = { color: "inherit", textDecoration: "none" } as const;
 
 export default function CamerasWidget({ dados }: Props) {
   if (!dados.equipamentos || dados.equipamentos.length === 0) {
@@ -33,6 +47,7 @@ export default function CamerasWidget({ dados }: Props) {
         const onlinePct = total > 0 ? (eq.online / total) * 100 : 0;
         const offlinePct = total > 0 ? (eq.offline / total) * 100 : 0;
 
+        const linkEq = linkGaleria(eq);
         const problemas = (eq.cameras || []).filter(
           (c) => c.comunicacao !== "ONLINE" || c.gravacao === "SEM_GRAVACAO"
         );
@@ -67,9 +82,9 @@ export default function CamerasWidget({ dados }: Props) {
                     fontWeight: 600,
                     color: "var(--text-primary)",
                   }}
-                  title={eq.nome}
+                  title={linkEq ? `${eq.nome}: abrir a Galeria e Gravações` : eq.nome}
                 >
-                  {eq.nome}
+                  {linkEq ? <Link to={linkEq} className="link-sublinha" style={ESTILO_LINK}>{eq.nome}</Link> : eq.nome}
                 </span>
                 <span
                   style={{
@@ -166,6 +181,7 @@ export default function CamerasWidget({ dados }: Props) {
                 }}
               >
                 {problemas.map((cam, idx) => {
+                  const linkCam = linkGaleria(eq, cam);
                   const tempoOffline =
                     cam.comunicacao !== "ONLINE" && cam.offline_segundos != null
                       ? fmtOfflineHa(cam.offline_segundos, cam.offline_aprox)
@@ -192,9 +208,9 @@ export default function CamerasWidget({ dados }: Props) {
                           minWidth: 0,
                           flex: 1,
                         }}
-                        title={cam.nome}
+                        title={linkCam ? `${cam.nome}: abrir a Galeria e Gravações desta câmera` : cam.nome}
                       >
-                        {cam.nome}
+                        {linkCam ? <Link to={linkCam} className="link-sublinha" style={ESTILO_LINK}>{cam.nome}</Link> : cam.nome}
                       </span>
                       <div
                         style={{

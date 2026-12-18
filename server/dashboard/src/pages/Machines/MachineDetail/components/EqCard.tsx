@@ -1,4 +1,4 @@
-import { Activity, Archive, Cable, CalendarClock, CloudLightning, Download, Edit2, FileText, FolderOpen, Image, MonitorCheck, Pause, Phone, PlugZap, RadioTower, RefreshCw, Siren, Trash2, Video } from "lucide-react";
+import { Activity, Archive, Cable, CalendarClock, CloudLightning, Download, Edit2, FileText, FolderOpen, Image, MonitorCheck, Pause, Phone, PlugZap, RadioTower, RefreshCw, Siren, Trash2 } from "lucide-react";
 import MenuAcoes from "../../../../components/MenuAcoes";
 import { useState } from "react";
 import { NVR } from "../../../../api/types";
@@ -75,7 +75,7 @@ Testado em ${fmtDate(st.testado_em)}`.trim()
   );
 }
 
-export default function EqCard({ eq, machineId, sobDemandaCliente, agendaMaquina, somenteLeitura, podeBackup = !somenteLeitura, podeTestar = !somenteLeitura, onDelete, onViewRecording, onViewCameras, onViewTelemetry, onViewOlt, onTestConexao, onViewAlarmes, onViewAntenas, onViewHikCentral, onViewPabx, onEdit, onToggleActive, onBackupAgora }: {
+export default function EqCard({ eq, machineId, sobDemandaCliente, agendaMaquina, somenteLeitura, podeBackup = !somenteLeitura, podeTestar = !somenteLeitura, onDelete, onViewCameras, onViewTelemetry, onViewOlt, onTestConexao, onViewAlarmes, onViewAntenas, onViewHikCentral, onViewPabx, onEdit, onToggleActive, onBackupAgora }: {
   eq: NVR;
   machineId?: string;
   sobDemandaCliente?: boolean;
@@ -86,7 +86,6 @@ export default function EqCard({ eq, machineId, sobDemandaCliente, agendaMaquina
   podeBackup?: boolean;
   podeTestar?: boolean;
   onDelete: () => void;
-  onViewRecording: () => void;
   onViewCameras?: () => void;
   onViewTelemetry?: () => void;
   onViewOlt?: () => void;
@@ -193,13 +192,7 @@ export default function EqCard({ eq, machineId, sobDemandaCliente, agendaMaquina
         {(eq.tipo === "NVR" || eq.tipo === "DIGIFORT" || eq.tipo === "DEFENSE") && onViewCameras && (
           <button className="btn btn-secondary btn-sm" onClick={onViewCameras}
             style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <Image size={13} /> Galeria
-          </button>
-        )}
-        {(eq.tipo === "NVR" || eq.tipo === "DIGIFORT" || eq.tipo === "DEFENSE") && (
-          <button className="btn btn-secondary btn-sm" onClick={onViewRecording}
-            style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <Video size={13} /> Gravações
+            <Image size={13} /> Galeria e Gravações
           </button>
         )}
         {eq.tipo === "OLT" && onViewOlt && (

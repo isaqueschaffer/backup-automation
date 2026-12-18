@@ -531,3 +531,40 @@ class TestLoginTelnet(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+DISCOVERY_SURFLAND = """show discovery slot all pon all\r
+----- ONU Unauth Table, SLOT = 1, PON = 5, ITEM = 1 -----\r
+No  OnuType        PhyId        PhyPwd     LogicId                  LogicPwd     Why\r
+--- -------------- ------------ ---------- ------------------------ ------------ ---\r
+1   5506-04-FA     FHTT969ebfe8 fiberhome  fiberhome                             1\r
+\r
+----- ONU Unauth Table, SLOT = 1, PON = 6, ITEM = 2 -----\r
+No  OnuType        PhyId        PhyPwd     LogicId                  LogicPwd     Why\r
+--- -------------- ------------ ---------- ------------------------ ------------ ---\r
+1   5506-04-FA     FHTT9941dda0 fiberhome  fiberhome                             1\r
+2   HG6143D        FHTT0000abcd                                                  1\r
+\r
+Command execute success.\r
+Admin\\onu# """
+
+
+class TestDiscovery(unittest.TestCase):
+    def test_parse_discovery(self):
+        r = u.parse_discovery(DISCOVERY_SURFLAND)
+        self.assertEqual(r, [
+            {"slot": 1, "pon": 5, "tipo": "5506-04-FA", "serial": "FHTT969ebfe8"},
+            {"slot": 1, "pon": 6, "tipo": "5506-04-FA", "serial": "FHTT9941dda0"},
+            {"slot": 1, "pon": 6, "tipo": "HG6143D", "serial": "FHTT0000abcd"},
+        ])
+        self.assertNotIn("fiberhome", str(r))
+
+    def test_sem_pendentes(self):
+        self.assertEqual(u.parse_discovery("Command execute success.\r\n"), [])
+
+    def test_comando_ausente_vira_none(self):
+        class S:
+            def comando(self, *a, **k):
+                return "% Unknown command."
+        self.assertIsNone(u._ler_nao_autorizadas(S()))
+

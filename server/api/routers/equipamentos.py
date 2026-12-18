@@ -937,6 +937,7 @@ def _preparar_provisionamento(db: Session, ctx: Contexto, machine_id: UUID, id: 
     """Parte síncrona (em thread): conta (REGRA-010), validações e a tarefa do agente. Devolve (task, nome, dados)."""
     machine, nvr = _obter_equipamento(db, ctx, machine_id, id, detail="OLT não encontrada")
     task, dados = provisionamento_onu.montar_tarefa(nvr, body)
+    provisionamento_onu.ajustar_reinicio(task, getattr(machine, "agent_version", None))
     if not check_machine_online(machine):
         raise HTTPException(status_code=409, detail="O agente desta máquina está offline: o provisionamento não pode "
                                                     "ser entregue.")
@@ -1019,6 +1020,7 @@ def _preparar_renomeacao(db: Session, ctx: Contexto, machine_id: UUID, id: UUID,
                          machine_id_str: str):
     machine, nvr = _obter_equipamento(db, ctx, machine_id, id, detail="OLT não encontrada")
     task, resumo = provisionamento_onu.montar_tarefa_renomear(nvr, body)
+    provisionamento_onu.ajustar_reinicio(task, getattr(machine, "agent_version", None))
     if not check_machine_online(machine):
         raise HTTPException(status_code=409, detail="O agente desta máquina está offline: a renomeação não pode ser "
                                                     "entregue.")
@@ -1038,7 +1040,7 @@ async def renomear_onu(
     """Troca o NOME de uma ONU já autorizada numa OLT FiberHome (o nome que aparece no painel e na UNM2000, ex.:
     "BLOCO 07 - AP 7201"). Não mexe na OLT: o agente do servidor da UNM2000 (>= 1.2.4) grava o nome no banco dela, NA
     HORA. A ONU precisa estar na última leitura (consultar_onus). O painel mostra o nome novo na próxima leitura; a
-    tela da UNM2000, depois que o agente (>= 1.2.5) reinicia o serviço dela (gerência fora por alguns minutos)."""
+    tela da UNM2000, depois que o agente (>= 1.2.7) reinicia o serviço dela (gerência fora por alguns minutos)."""
     machine_id_str = str(machine_id)
     task, nvr_nome, resumo = await asyncio.to_thread(
         _preparar_renomeacao, db, ctx, machine_id, id, body, machine_id_str)
@@ -1103,6 +1105,19 @@ def _preencher_captura(obj: dict, st: Optional[dict]) -> None:
         obj["captura_horario"] = info.get("horario")
     elif obj["night_image_base64"] or obj.get("tem_imagem_noite"):
         obj["captura_status"] = "OK"
+
+
+_CAMPOS_GRAVACAO = ("mapa", "total_dias", "dias_gravados", "dias_nao_verificados")
+
+
+def _campos_gravacao(st: Optional[dict]) -> Optional[dict]:
+    """Gravação da câmera no relatório do agente, para o bloco de gravação da Galeria e Gravações."""
+    if not st:
+        return None
+    gravacao = {"canal": _canal_int(st.get("canal")), **{k: st.get(k) for k in _CAMPOS_GRAVACAO}}
+    if "pasta_gravacao" in st:  # Digifort com pasta configurada: None = nenhuma pasta com o nome da câmera
+        gravacao["pasta_gravacao"] = st.get("pasta_gravacao")
+    return gravacao
 
 
 @router.get("/{id}/cameras", response_model=List[NVRCameraResponse])
@@ -1189,6 +1204,7 @@ def get_nvr_cameras(
                 "captura_horario": None,
                 "offline_segundos": seg,
                 "offline_aprox": aprox,
+                "gravacao": _campos_gravacao(st),
             }
             _preencher_captura(obj, st)
             merged_cameras.append(obj)
@@ -1235,6 +1251,7 @@ def get_nvr_cameras(
             "captura_horario": None,
             "offline_segundos": seg,
             "offline_aprox": aprox,
+            "gravacao": _campos_gravacao(c_report),
         }
         _preencher_captura(obj, c_report)
         merged_cameras.append(obj)

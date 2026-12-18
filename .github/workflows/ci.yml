@@ -91,7 +91,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"   # a mesma da produção (Railpack)
+          python-version: "3.11"   # a mesma da produção (server/api/Dockerfile)
           cache: pip
           cache-dependency-path: server/api/requirements*.txt
       - run: pip install -r requirements-dev.txt
@@ -144,12 +144,27 @@ jobs:
       - run: npm ci
       - run: npm run build   # tsc --noEmit && vite build
 
+  # Desde 18/12/2026 o Dokploy monta Backend e Frontend pelos Dockerfiles (antes Railpack, sem cache: 12 a 35 min por
+  # deploy). Este job confere que as duas imagens montam e que a API importa dentro da imagem, para um Dockerfile
+  # quebrado nunca chegar ao Dokploy. Não é check obrigatório do ruleset, mas o deploy depende dele.
+  imagens:
+    name: Imagens Docker (build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Backend
+        run: |
+          docker build -t api-teste server/api
+          docker run --rm -e DATABASE_URL=sqlite:///./t.db api-teste python -c "import fastapi, uvicorn, sqlalchemy; print('dependencias ok')"
+      - name: Frontend
+        run: docker build -t painel-teste server/dashboard
+
   # Deploy da producao (desde 09/12/2026): Backend e depois Frontend pela API do Dokploy, um de cada vez (dois builds
   # juntos ja travaram a VM), esperando cada um. Segredo DOKPLOY_API_KEY no ambiente `producao` do repositorio (so o
   # ramo producao o enxerga); variaveis DOKPLOY_BACKEND_ID e DOKPLOY_FRONTEND_ID (applicationId de cada um).
   deploy:
     name: Deploy no Dokploy
-    needs: [regras, api, agente, painel]
+    needs: [regras, api, agente, painel, imagens]
     if: github.ref == 'refs/heads/producao' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     environment: producao
@@ -164,7 +179,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      # Só o que mudou (desde 16/12/2026): cada build leva 8-17 min na VM (o Dokploy recria o BuildKit do Railpack a
+      # Só o que mudou (desde 16/12/2026; com o Railpack cada build levava 8-17 min, recriando o BuildKit a
       # cada deploy, sem cache). Compara com o último commit da producao cujo CI terminou verde, e não só com o push
       # anterior: se um deploy falhou, o próximo leva junto o que ficou para trás. server/api -> Backend,
       # server/dashboard -> Frontend; nenhum dos dois (agente, docs, CI) -> nada vai ao Dokploy. Execução manual
@@ -223,16 +238,21 @@ jobs:
           [ -n "$alvos" ] || { echo "Nada em server/api nem server/dashboard: sem deploy no Dokploy."; exit 0; }
           for nome in $alvos; do
             id=$BACKEND; [ "$nome" = "Frontend" ] && id=$FRONTEND
-            antes=$(ultimo "$id" | cut -d' ' -f1)
+            antes=$(ultimo "$id" | cut -d' ' -f1) || { echo "::error::Dokploy não respondeu antes do deploy de $nome"; exit 1; }
             curl -fsS -m 60 -X POST -H "x-api-key: $CHAVE" -H "Content-Type: application/json" \
               -d "{\"applicationId\":\"$id\"}" "$API/application.deploy" > /dev/null
             echo "Deploy de $nome disparado."
             fim=$(( $(date +%s) + 30*60 ))
+            # Só "done" ou "error" encerram a espera. Resposta vazia (painel fora, 530 do Cloudflare, chave
+            # recusada) ou outro estado (running, queued, idle) = continua esperando até o limite: antes isso
+            # virava "terminou como ''" e o CI falhava com o deploy ainda rodando (17/12/2026).
             while :; do
               sleep 30
-              read -r quando status <<< "$(ultimo "$id")"
-              if [ "$quando" != "$antes" ] && [ "$status" != "running" ]; then break; fi
-              [ "$(date +%s)" -lt "$fim" ] || { echo "::error::$nome passou de 30 min"; exit 1; }
+              quando=""; status=""
+              read -r quando status <<< "$(ultimo "$id" || true)" || true
+              if [ -n "$quando" ] && [ "$quando" != "$antes" ] && { [ "$status" = "done" ] || [ "$status" = "error" ]; }; then break; fi
+              [ -n "$status" ] || echo "  (sem resposta do Dokploy; esperando)"
+              [ "$(date +%s)" -lt "$fim" ] || { echo "::error::$nome passou de 30 min (último estado: '${status:-sem resposta}')"; exit 1; }
             done
             echo "  $nome -> $status"
             [ "$status" = "done" ] || { echo "::error::Deploy de $nome terminou como '$status' (log na VM: /etc/dokploy/logs/<appName>/)"; exit 1; }

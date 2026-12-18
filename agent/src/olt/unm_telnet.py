@@ -107,6 +107,38 @@ def pons_da_autorizacao(texto: str) -> list:
     return sorted({(int(s), int(p)) for s, p in _RE_TABELA_PON.findall(texto or "")})
 
 
+_RE_DESCOBERTA = re.compile(r"^\s*\d+\s+(\S+)\s+(\S+)", re.M)
+
+
+def parse_discovery(texto: str) -> list:
+    """ONUs nao autorizadas de `show discovery slot all pon all` (familia classica; conferido no AN5516 V104 da
+    Surfland em 17/12/2026). Cada PON vem numa tabela "ONU Unauth Table, SLOT = 1, PON = 5, ITEM = 1" com as colunas
+    No, OnuType, PhyId (serial), PhyPwd, LogicId, LogicPwd e Why. As senhas nao sao guardadas.
+    Devolve [{'slot', 'pon', 'tipo', 'serial'}]."""
+    saida, slot, pon = [], None, None
+    for linha in (texto or "").splitlines():
+        cab = _RE_TABELA_PON.search(linha)
+        if cab:
+            slot, pon = int(cab.group(1)), int(cab.group(2))
+            continue
+        m = _RE_DESCOBERTA.match(linha)
+        if slot is not None and m:
+            saida.append({"slot": slot, "pon": pon, "tipo": m.group(1), "serial": m.group(2)})
+    return saida
+
+
+def _ler_nao_autorizadas(sessao):
+    """Lista das ONUs que estao na PON esperando autorizacao; None se a OLT nao tem o comando (so leitura)."""
+    try:
+        resposta = sessao.comando("show discovery slot all pon all", limite_s=30, limpar=True)
+    except Exception as e:
+        logging.info(f"[OLT] ONUs nao autorizadas nao lidas: {e}")
+        return None
+    if "Unknown command" in resposta or "% " in resposta:
+        return None
+    return parse_discovery(resposta)
+
+
 def parse_authorization(texto: str) -> dict:
     """{(slot, pon, onu): {'tipo', 'serial'}} de `show authorization slot S pon P`."""
     return {(int(s), int(p), int(o)): {"tipo": tipo, "serial": serial}
@@ -272,6 +304,7 @@ class SessaoOlt:
         self.versao = {}
         self.modelo = None
         self.pons_opticos = {}  # {(slot, pon): parse_pon_optico(...)} da ultima coleta
+        self.nao_autorizadas = None  # parse_discovery(...) da ultima coleta (None = nao lida)
         self.chegou_prompt = True  # o ultimo `comando` terminou no prompt (False = a OLT nao respondeu a tempo)
 
     def fechar(self):
@@ -487,6 +520,7 @@ def _coletar_classico(sessao, ip):
                 continue
             onus += estados
             cadastro.update(parse_authorization(sessao.comando(f"show authorization slot {slot} pon {pon}")))
+    sessao.nao_autorizadas = _ler_nao_autorizadas(sessao)
     online = [o for o in onus if o["estado"] == "ONLINE"]
     sessao.pons_opticos = _ler_pons_classico(sessao, sorted({(o["slot"], o["pon"]) for o in online}))
     _ler_opticos(sessao, ip, online, ORCAMENTO_OPTICO_S)
@@ -599,6 +633,9 @@ def _coletar(ip, usuario, senha, enable, porta) -> dict:
         "totais": totais,
         "por_pon": por_pon,
         "onus": saida,
+        # ONUs na PON esperando autorizacao (>= 1.2.8; None = a OLT nao foi consultada, ex.: familia `config`)
+        "nao_autorizadas": [{**n, "indice_pon": f"{n['slot']}/{n['pon']}"} for n in sessao.nao_autorizadas]
+                           if sessao.nao_autorizadas is not None else None,
     }
 
 

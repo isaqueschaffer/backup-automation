@@ -59,6 +59,18 @@ def test_payload_tem_texto_html_anexo_e_encadeamento():
     assert "Message-ID" in payload["headers"]
 
 
+def test_html_do_corpo_nao_depende_de_white_space():
+    """Outlook desktop ignora `white-space:pre-wrap`: quebras e recuos precisam estar no HTML."""
+    msg = EmailMessage()
+    email_service._set_body(msg, "linha 1\n  recuada " + email_service._b("forte") + "\r\nlinha 3 <x>")
+    html_corpo = msg.get_body(preferencelist=("html",)).get_content()
+    assert "white-space" not in html_corpo
+    assert "linha 1<br>" in html_corpo
+    assert "&nbsp;&nbsp;recuada <b>forte</b><br>" in html_corpo
+    assert "linha 3 &lt;x&gt;" in html_corpo
+    assert "linha 1\n  recuada forte\nlinha 3 <x>" in msg.get_body(preferencelist=("plain",)).get_content()
+
+
 def test_envia_pelo_resend_com_chave_e_idempotencia(monkeypatch):
     chamadas = []
 

@@ -175,6 +175,9 @@ class NVRCameraResponse(BaseModel):
     tem_imagem_dia: bool = False
     day_image_date: Optional[datetime] = None
     analise_imagem: Optional[Dict[str, Any]] = None
+    # Gravação da câmera no relatório do agente (Galeria e Gravações): canal no relatório, mapa de 15 dias, dias
+    # gravados e, no Digifort, a pasta de gravação usada. None = o agente ainda não informou esta câmera
+    gravacao: Optional[Dict[str, Any]] = None
 
     model_config = {"from_attributes": True}
 

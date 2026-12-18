@@ -154,7 +154,7 @@ def consultar_onus(db: Session, ctx: Contexto, cliente: Optional[str] = None, ma
         db.expire_all()  # o agente gravou o status novo em outra requisição: reler do banco
 
     saida, restantes = [], limite
-    totais_gerais = {"onus": 0, "online": 0, "fora": 0, "sinal_ruim": 0, "na_lista": 0}
+    totais_gerais = {"onus": 0, "online": 0, "fora": 0, "sinal_ruim": 0, "na_lista": 0, "nao_autorizadas": 0}
     for m, e in pares:
         e = db.get(NVR, e.id) or e
         status = e.olt_status or {}
@@ -190,6 +190,11 @@ def consultar_onus(db: Session, ctx: Contexto, cliente: Optional[str] = None, ma
             totais_gerais["fora"] += fora
             totais_gerais["sinal_ruim"] += ruins
             totais_gerais["na_lista"] += len(achadas)
+            pendentes = olt.get("nao_autorizadas")
+            if isinstance(pendentes, list):
+                pendentes = [{k: n.get(k) for k in ("slot", "pon", "tipo", "serial")} for n in pendentes
+                             if isinstance(n, dict)]
+                totais_gerais["nao_autorizadas"] += len(pendentes)
             olts.append({
                 "olt": olt.get("nome") or olt.get("ip"),
                 "ip": olt.get("ip"),
@@ -199,6 +204,8 @@ def consultar_onus(db: Session, ctx: Contexto, cliente: Optional[str] = None, ma
                 "totais": {"total": len(onus), "online": online, "fora_do_ar": fora, "sinal_ruim": ruins,
                            "encontradas_no_filtro": len(achadas)},
                 "onus": [_onu_publica(o) for o in lista],
+                # ONUs na PON esperando autorização (agente >= 1.2.8, OLT FiberHome AN5516/AN5116); None = não lido
+                "nao_autorizadas": pendentes if isinstance(pendentes, list) else None,
                 **({"lista_cortada": f"mostrando {len(lista)} de {len(achadas)}; use 'busca' ou 'situacao'"}
                    if len(lista) < len(achadas) else {}),
             })
@@ -216,6 +223,7 @@ def consultar_onus(db: Session, ctx: Contexto, cliente: Optional[str] = None, ma
         "observacao": ("'lido_agora'=true: lista lida da OLT nesta consulta (ou há menos de "
                        f"{LEITURA_RECENTE_S} s, indicado em 'lido_ha_s'). false: veja 'aviso' e 'dados_de' (hora da "
                        "lista guardada). Diga ao usuário de quando são os dados. 'fora_do_ar' = offline + sem energia + "
-                       "fibra desconectada (FALHA)."),
+                       "fibra desconectada (FALHA). 'nao_autorizadas' = ONUs ligadas na PON esperando autorização (slot, pon, "
+                       "tipo e serial, prontos para provisionar_onu); null = esta OLT/agente não lê essa lista."),
         "consultado_em": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
     }

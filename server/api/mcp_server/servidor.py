@@ -65,8 +65,9 @@ REGRAS PARA NÃO ERRAR:
    ler a OLT na hora (pode levar até 45 s; lista recebida há menos de 45 s já vale e volta na hora) e diz se os
    dados são de agora; não use get_olt_status (lista guardada, sem dizer se é de agora).
    Para AUTORIZAR/CONFIGURAR uma ONU nova (OLT FiberHome) use provisionar_onu: ela ALTERA a OLT na hora. Antes,
-   rode consultar_onus para achar machine_id, equipamento_id (id) e olt_ip, e confirme com o usuário slot, PON,
-   serial, modelo e o modo (SO_AUTORIZAR, PPPOE, DHCP ou BRIDGE, com VLAN). Mostre o resultado comando a comando;
+   rode consultar_onus para achar machine_id, equipamento_id (id) e olt_ip; ela também traz, por OLT,
+   `nao_autorizadas` (ONUs ligadas na PON esperando autorização, com slot, pon, tipo e serial). Confirme com o
+   usuário slot, PON, serial, modelo e o modo (SO_AUTORIZAR, PPPOE, DHCP ou BRIDGE, com VLAN). Mostre o resultado comando a comando;
    se parou num erro, o que veio antes já ficou aplicado. Nunca repita a senha PPPoE na resposta. O NOME da ONU
    (ex.: "BLOCO 07 - AP 7201") vai no campo `nome` de provisionar_onu; para trocar o nome de uma ONU que já existe,
    use renomear_onu (grava na UNM2000, não mexe na OLT; confira `nome_aplicado`).

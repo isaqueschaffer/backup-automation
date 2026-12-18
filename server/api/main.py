@@ -630,6 +630,13 @@ async def _iniciar_tarefas_de_fundo() -> None:
              VENCIMENTOS_INTERVAL_SECONDS)
     _iniciar("de notificações", lambda _c: _verificar_notificacoes_once(), NOTIFICACOES_INTERVAL_SECONDS)
 
+    # Em segundo plano (desde 18/12/2026): antes a partida esperava a gravação das imagens e a API ficava uns 5 min
+    # sem atender a cada deploy (502 para os agentes). Agora ela atende na hora; o histórico e a retenção continuam
+    # começando só depois das imagens, como antes.
+    _tarefas.append(asyncio.create_task(_imagens_depois_historico()))
+
+
+async def _imagens_depois_historico() -> None:
     # Uma vez no início, antes do histórico: grava em pasta as imagens das câmeras que só estavam no banco
     from services.storage_service import sincronizar_imagens_existentes
     try:

@@ -1952,3 +1952,6 @@ tr:hover .badge, .card:hover .badge { transform: scale(1.04); }
 /* Botão sol/lua da barra superior */
 .topbar-tema svg { transition: transform .5s var(--ease-mola); }
 .topbar-tema:hover svg { transform: rotate(-25deg) scale(1.1); animation: none; }
+
+/* Nome clicável que só mostra o sublinhado ao passar o mouse (ex.: câmeras do widget que abrem a Galeria e Gravações) */
+.link-sublinha:hover { text-decoration: underline !important; color: var(--primary) !important; }

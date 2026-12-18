@@ -4,7 +4,7 @@ Os auxiliares ficam em módulos próprios (contexto, telemetria e status_equipam
 porque routers, services/consultas.py e os testes importam de `services.dashboards.widgets`.
 """
 from datetime import timedelta
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, Tuple
 from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
@@ -305,9 +305,10 @@ class ConfigCameras(BaseModel):
 TIPOS_COM_CAMERAS_DASH = ("NVR", "DIGIFORT", "DEFENSE", "MIXED", "CAMERA")
 
 
-def _status_camera_avulsa(m: Machine, cam_eq: NVR) -> Optional[Dict[str, Any]]:
+def _status_camera_avulsa(m: Machine, cam_eq: NVR) -> Optional[Tuple[NVR, Dict[str, Any]]]:
     """Câmera avulsa (tipo CAMERA) não tem status próprio: quem a testa é o gravador/VMS da mesma máquina, que a
-    reporta no `last_recording_status` dele. Procura por IP e, sem IP que case, pelo nome."""
+    reporta no `last_recording_status` dele. Procura por IP e, sem IP que case, pelo nome. Devolve o gravador e a
+    câmera (o gravador é onde fica a Galeria e Gravações dela)."""
     ip = (cam_eq.ip or "").strip()
     nome = (cam_eq.name or "").strip().lower()
     por_nome = None
@@ -318,10 +319,18 @@ def _status_camera_avulsa(m: Machine, cam_eq: NVR) -> Optional[Dict[str, Any]]:
             if not isinstance(cam, dict):
                 continue
             if ip and str(cam.get("ip") or "").strip() == ip:
-                return cam
+                return e, cam
             if por_nome is None and nome and str(cam.get("nome") or "").strip().lower() == nome:
-                por_nome = cam
+                por_nome = (e, cam)
     return por_nome
+
+
+def _canal(cam: Dict[str, Any]) -> Optional[int]:
+    """Canal da câmera no gravador (para abrir a Galeria nela); None se não vier um número."""
+    try:
+        return int(cam.get("canal"))
+    except (TypeError, ValueError):
+        return None
 
 
 def construir_cameras(ctx: ContextoDados, config: ConfigCameras) -> Dict[str, Any]:
@@ -337,13 +346,15 @@ def construir_cameras(ctx: ContextoDados, config: ConfigCameras) -> Dict[str, An
             if tipo not in TIPOS_COM_CAMERAS_DASH:
                 continue  # Mikrotik, OLT, PABX... selecionados por engano não têm câmeras
             sem_status = False
+            galeria_id = e.id  # equipamento cuja Galeria e Gravações mostra estas câmeras
             if tipo == "CAMERA":
                 # Sem filtro, a câmera avulsa já aparece dentro do gravador que a reporta: só sai sozinha se escolhida
                 if filtro_ids is None:
                     continue
-                cam = _status_camera_avulsa(m, e)
-                cams = [{**cam, "nome": e.name}] if cam else []
-                sem_status = cam is None
+                achado = _status_camera_avulsa(m, e)
+                cams = [{**achado[1], "nome": e.name}] if achado else []
+                sem_status = achado is None
+                galeria_id = achado[0].id if achado else None
             else:
                 raw_cams = e.last_recording_status
                 cams = [c for c in raw_cams if isinstance(c, dict)] if isinstance(raw_cams, list) else []
@@ -363,6 +374,7 @@ def construir_cameras(ctx: ContextoDados, config: ConfigCameras) -> Dict[str, An
                 seg, aprox = segundos_offline(cam, agora)
                 cameras_lista.append({
                     "nome": cam.get("nome") or "Câmera",
+                    "canal": _canal(cam),
                     "comunicacao": comunicacao,
                     "gravacao": gravacao,
                     "offline_segundos": seg,
@@ -372,7 +384,7 @@ def construir_cameras(ctx: ContextoDados, config: ConfigCameras) -> Dict[str, An
             if config.apenas_problemas and not tem_problema:
                 continue
 
-            itens.append({
+            item = {
                 "id": str(e.id),
                 "nome": e.name,
                 "tipo": tipo,
@@ -380,7 +392,13 @@ def construir_cameras(ctx: ContextoDados, config: ConfigCameras) -> Dict[str, An
                 "sem_status": sem_status,
                 **_contar(cams),
                 "cameras": cameras_lista,
-            })
+            }
+            # Só no painel logado: com estes ids o clique abre a Galeria e Gravações da câmera; o link público fica
+            # sem eles (as câmeras ali não são clicáveis)
+            if not ctx.publico and galeria_id is not None:
+                item["maquina_id"] = str(m.id)
+                item["galeria_id"] = str(galeria_id)
+            itens.append(item)
 
     return {"equipamentos": itens}
 

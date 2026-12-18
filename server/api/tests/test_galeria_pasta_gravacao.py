@@ -83,3 +83,15 @@ def test_pasta_gravacao_aceita_caminho_ate_255():
         pass
     else:
         raise AssertionError("caminho acima de 255 caracteres deveria ser recusado")
+
+
+def test_galeria_leva_a_gravacao_da_camera_do_relatorio():
+    """Galeria e Gravações: o bloco de gravação vem do relatório do agente, com o canal do relatório."""
+    from routers.equipamentos import _campos_gravacao
+
+    assert _campos_gravacao(None) is None
+    nvr = _campos_gravacao({"canal": "3", "nome": "Portao", "mapa": "█" * 15, "total_dias": 15, "dias_gravados": 40})
+    assert nvr == {"canal": 3, "mapa": "█" * 15, "total_dias": 15, "dias_gravados": 40, "dias_nao_verificados": None}
+    # Digifort: a pasta só aparece quando o agente a informou (None = nenhuma pasta com o nome da câmera)
+    assert _campos_gravacao({"canal": 1, "pasta_gravacao": None})["pasta_gravacao"] is None
+    assert "pasta_gravacao" not in nvr

@@ -15,6 +15,103 @@ nova entrada que cite a antiga.
 - **Correção:** a rota ganhou `aviso_foto` (padrão `true`, o MCP continua igual) e os campos `tem_imagem_referencia`/`tem_imagem_noite`. A Galeria lista com `incluir_imagens=false&aviso_foto=false` (só os dados, poucos KB) e, ao selecionar uma câmera, busca só as fotos que faltam em `.../cameras/{canal}/imagem` ("Carregando imagem..." no painel). As fotos baixadas ficam guardadas enquanto o modal está aberto (voltar a uma câmera é instantâneo) e sobrevivem ao recarregar a lista se forem da mesma captura; uma captura feita durante o download vale mais que a foto baixada. Com o servidor antigo (aviso em texto no lugar da foto), o painel trata o aviso como "tem foto". O `PlanilhaCamerasCampo` (cadastro do equipamento) também passou a pedir a lista sem fotos (só usa contagem e pastas). O status "OK" da captura da noite passou a olhar `tem_imagem_noite`, para não sumir quando a foto não vem na lista.
 - **Arquivos:** `server/api/routers/equipamentos.py`, `server/api/schemas.py`, `server/dashboard/src/api/types.ts`, `pages/Machines/MachineDetail/components/NVRCamerasGalleryModal.tsx` e `PlanilhaCamerasCampo.tsx`, teste novo `server/api/tests/test_galeria_lista_sem_fotos.py`, `PROJECT_SPEC.md`.
 
+### [2026-12-18] — Merge da producao no isaque (PRs #32 a #35: Galeria e Gravações, Dockerfiles, agente 1.2.8)
+
+- **Merge:** `isaque_repo/producao` (17 commits) no `isaque`, antes de publicar a Galeria sem fotos na lista. Auditoria sem achados (datas com fuso, segredos, isolamento por conta); `main.py` só move a gravação das imagens para segundo plano.
+- **Conflitos:** `NVRCamerasGalleryModal.tsx` (a abertura direto na câmera do link, da Helena, junto com a lista sem fotos), `PROJECT_SPEC.md` (rota `/cameras` com `gravacao` e com as fotos sob demanda) e este changelog. O campo `gravacao` da lista não depende das fotos.
+
+### [2026-12-18] — Galeria e Gravações numa janela só; câmera do dashboard abre direto
+
+**Pedido:** juntar os botões "Galeria" e "Gravações" do equipamento num só, com as fotos da câmera e, ao lado, a
+gravação dela; e, no widget de câmeras do dashboard, o clique numa câmera abrir essa janela já na câmera escolhida.
+
+**O que mudou:**
+- Painel: o cartão do NVR/Digifort/Defense tem só o botão **Galeria e Gravações**. A janela é a antiga Galeria (lista
+  de câmeras à esquerda) e, no detalhe da câmera, ao lado das fotos, o bloco **Gravação** (rede, gravação, dias
+  gravados, pasta do Digifort e mapa de 15 dias; abaixo das fotos em tela estreita). A pesquisa da lista também acha
+  "sem gravacao"/"com gravacao". A janela separada de Gravações (`RecordingModal.tsx`) foi apagada
+  (`components/GravacaoCamera.tsx` faz o bloco, com a mesma regra de situação).
+- API: `GET .../equipamentos/{id}/cameras` traz `gravacao` em cada câmera, já pareada pelo servidor (no Digifort/Defense
+  o canal da Galeria não é o do relatório do agente, ver `parear_cameras`).
+- Dashboard: no widget de câmeras, o nome do equipamento e cada câmera listada viram link para
+  `/maquinas/<máquina>?galeria=<equipamento>&canal=<canal>&camera=<nome>`; a máquina abre a janela na câmera (pelo canal
+  do relatório, pelo canal da Galeria no NVR e, por fim, pelo nome), rola a lista até ela e limpa a URL. Câmera avulsa
+  (tipo CAMERA) abre o gravador que a reporta. No **link público** nada é clicável: o servidor só manda `maquina_id`/
+  `galeria_id` fora do link público (`ctx.publico`).
+- Testes: `test_dashboard_status_equipamentos.py` (ids e canal só no painel logado; câmera avulsa aponta para o
+  gravador) e `test_galeria_pasta_gravacao.py` (`_campos_gravacao`). Sem mudança no agente nem no banco.
+
+---
+
+### [2026-12-18] — E-mail do relatório sem formatação no Outlook
+
+**Problema:** o relatório de verificação de câmeras e backup chegava com tudo num parágrafo só no Outlook desktop e
+certo no Gmail. O HTML do corpo era o texto cru dentro de um `<div>` que dependia de `white-space:pre-wrap` para
+manter quebras de linha e recuos; o Outlook desktop (motor do Word) ignora esse estilo.
+
+**Correção:** `_set_body` (`server/api/services/email_service.py`) passa a gerar as quebras como `<br>` e os recuos e
+espaços repetidos como `&nbsp;`, com a fonte monoespaçada também em `<font>`, sem `white-space`. O texto puro não
+mudou. Teste novo em `server/api/tests/test_email_resend.py`. Não mexe em agente nem em banco; só o servidor.
+
+---
+
+### [2026-12-18] — ONUs não autorizadas no `consultar_onus` (agente 1.2.8)
+
+- **Pedido:** o MCP não mostrava as ONUs ligadas na PON esperando autorização; para provisionar era preciso saber o
+  serial e a posição.
+- **Agente 1.2.8:** a leitura Telnet da família clássica (AN5516/AN5116) roda também `show discovery slot all pon all`
+  (só leitura; formato conferido na Surfland) e manda `nao_autorizadas` por OLT: slot, pon, tipo e serial (as senhas
+  da tabela não são guardadas). `null` quando a OLT não tem o comando (família `config`, AN6000: ainda não lida).
+- **Servidor:** `consultar_onus` devolve `nao_autorizadas` em cada OLT e o total em `totais.nao_autorizadas`; as
+  instruções do MCP citam a lista antes do `provisionar_onu`.
+- **Arquivos:** `agent/src/olt/unm_telnet.py`, `agent/tests/test_unm_telnet.py`, `server/api/services/consultas_onus.py`,
+  `server/api/mcp_server/servidor.py`, `server/api/tests/test_consultas_onus.py`.
+- **Versão:** 1.2.8.
+
+### [2026-12-18] — Dokploy da Trilan: build por Dockerfile; deploy sem queda tentado e desfeito
+
+- **Feito no Dokploy** (`dokploy.suportetrilan.com.br`, não pelo repositório): Backend e Frontend passaram de
+  Railpack para **Dockerfile** (`Dockerfile` no caminho de cada app). O Frontend recebeu `VITE_API_URL` em
+  Build-time Arguments. Primeiro deploy: Backend em 7 min (sem cache) e Frontend em 27 s; o seguinte (PR #31), Backend
+  em 57 s. Para voltar: Build Type = Railpack 0.15.4.
+- **Deploy sem queda — tentado e DESFEITO (incidente das 13:23 às 13:51 UTC):** foi configurado healthcheck do Swarm
+  (Backend: `python -c` chamando `/api/v1/agent/config` em `127.0.0.1:8000`, timeout 5 s, `StartPeriod` 300 s) com troca
+  `start-first`. No deploy de teste, o container novo passou a demorar mais de 5 s para responder ao healthcheck nos
+  primeiros minutos; o Swarm o marcava `unhealthy`, matava e recriava, e a API alternou 401/502/timeout por quase
+  30 min (o deploy do PR #32 entrou no meio). O teste de renomeação na Surfland ficou inconclusivo por isso. Correção:
+  `healthCheckSwarm` e `updateConfigSwarm` apagados nos dois apps e novo deploy do Backend às 13:49 (1 min de 502;
+  estável desde 13:51). **Antes de tentar de novo:** descobrir por que o container novo fica lento logo depois de subir
+  (suspeita: a regravação das imagens das câmeras, agora em segundo plano, disputando com os pedidos) e usar um
+  healthcheck com timeout folgado e que só fique saudável depois dessa etapa.
+- Documentação atualizada: `CLAUDE.md` (Produção no Dokploy), `PROJECT_SPEC.md` (tabela de serviços) e comentários do
+  `.github/workflows/ci.yml`.
+
+### [2026-12-18] — API atende logo depois do deploy (imagens das câmeras gravadas em segundo plano)
+
+- **Problema:** no primeiro deploy com Dockerfile (12:59 UTC) a API ficou uns 6 min respondendo 502: a partida
+  (`_iniciar_tarefas_de_fundo`) esperava `sincronizar_imagens_existentes` regravar em pasta as imagens de referência de
+  todas as câmeras antes de aceitar pedidos. Os agentes que pingaram nesse tempo receberam erro (o reinício da 1.2.7
+  não chegou à Surfland por isso). Com o Railpack era igual, escondido na demora do build.
+- **Correção** (`server/api/main.py`): a gravação vira a tarefa `_imagens_depois_historico`; a API atende na hora, e o
+  histórico e a retenção continuam começando só depois das imagens. Teste: `tests/test_partida_rapida.py`.
+
+### [2026-12-18] — Deploy mais rápido: Dockerfiles prontos para o Dokploy e CI sem falha falsa
+
+- **Problema:** em 17/12/2026 os deploys na `producao` levaram de 12 a 35 min, e 5 de 11 falharam. O Railpack monta tudo
+  do zero na VM a cada deploy (Python, `pip install`, `npm install`), e o CI marcava falha ("terminou como ''") quando a
+  consulta ao Dokploy voltava vazia (530 do Cloudflare) ou passava de 30 min com o deploy ainda rodando.
+- **Dockerfiles** (`server/api/Dockerfile`, `server/api/.dockerignore`, `server/dashboard/Dockerfile`): ordem pensada
+  para o cache do Docker da VM (dependências numa camada própria, que só muda com o `requirements.txt` ou o
+  `package-lock.json`). Backend em Python 3.11 (o mesmo do Railpack e do CI), sem `gcc`/`libpq-dev` (as dependências
+  vêm como wheels), `uvicorn main:app` na porta `${PORT:-8000}`, um processo. Frontend com `npm ci` e nginx
+  (`nginx-spa.conf`); `VITE_API_URL` vira argumento de build.
+- **Troca no Dokploy (feita à parte, com autorização):** tipo de build de Railpack para Dockerfile nos dois
+  Applications (Backend: `Dockerfile` em `/server/api`; Frontend: em `/server/dashboard`, com `VITE_API_URL` em
+  Build-time Arguments) e conferência da porta do domínio. Até a troca, a produção continua no Railpack.
+- **CI** (`.github/workflows/ci.yml`): job novo "Imagens Docker (build)" monta as duas imagens (o deploy depende dele;
+  não é check obrigatório do ruleset). A espera do deploy só termina com `done` ou `error`; resposta vazia ou outro
+  estado continua esperando até o limite.
+
 ### [2026-12-17] — Chamados do GLPI que não abriam (imagens embutidas) e merge da producao (PRs #25 a #27)
 
 - **Problema:** os chamados #1069, #1070 e #1071 (Recanto Real) foram abertos com 12 imagens de referência dentro do
@@ -127,6 +224,8 @@ nova entrada que cite a antiga.
 - **Correção:** `_pedir` devolve `None` em 204 ou em 200/201 sem JSON; `_atribuir_ao_controller` também registra no
   log qualquer outro erro, sem derrubar a abertura (o chamado já existe). Teste `test_atribuir_aceita_201_sem_corpo`.
 - **Arquivos:** `server/api/services/glpi.py`, `server/api/services/glpi_automatico.py`, `server/api/tests/test_glpi.py`.
+
+---
 
 ### [2026-12-17] — Limpeza: funções sem uso e scripts antigos de `tools/`
 

@@ -58,11 +58,15 @@ def _b(texto: str) -> str:
 def _set_body(msg: EmailMessage, body: str) -> None:
     """Define o corpo: texto puro (sem marcas) + versão HTML com os trechos em negrito."""
     plain = body.replace("\x01", "").replace("\x02", "")
-    html_body = html.escape(body).replace("\x01", "<b>").replace("\x02", "</b>")
+    # Sem `white-space:pre-wrap`: o Outlook desktop (motor do Word) ignora esse estilo e juntaria tudo
+    # num parágrafo. Quebras viram <br> e espaços viram &nbsp; (vale também no Gmail).
+    html_body = html.escape(body.replace("\r\n", "\n"), quote=False)
+    html_body = re.sub(r" {2,}|^ ", lambda m: "&nbsp;" * len(m.group(0)), html_body, flags=re.M)
+    html_body = html_body.replace("\n", "<br>\n").replace("\x01", "<b>").replace("\x02", "</b>")
     msg.set_content(plain)
     msg.add_alternative(
-        "<html><body><div style=\"font-family:Consolas,'Courier New',monospace;font-size:13px;"
-        f'white-space:pre-wrap">{html_body}</div></body></html>',
+        "<html><body><div style=\"font-family:Consolas,'Courier New',monospace;font-size:13px\">"
+        f"<font face=\"Consolas,'Courier New',monospace\" size=\"2\">{html_body}</font></div></body></html>",
         subtype="html",
     )
 

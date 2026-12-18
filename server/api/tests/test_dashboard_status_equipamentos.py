@@ -230,3 +230,22 @@ def test_cameras_ignora_tipos_sem_camera_e_mostra_camera_avulsa_escolhida():
     assert por_nome["Patio"]["online"] == 1 and not por_nome["Patio"]["sem_status"]
     assert por_nome["Fundos"]["sem_status"] and por_nome["Fundos"]["total"] == 0
     assert "10.0.0" not in json.dumps(escolhidos)
+    # Câmera avulsa abre a Galeria e Gravações do gravador que a reporta; sem gravador, não é clicável
+    assert por_nome["Câmera Portaria"]["galeria_id"] == str(vms.id)
+    assert "galeria_id" not in por_nome["Fundos"]
+
+
+def test_cameras_leva_canal_e_ids_para_abrir_a_galeria_so_no_painel_logado():
+    from services.dashboards.widgets import ConfigCameras, construir_cameras
+
+    nvr = _eq("NVR", "NVR 01", ip="10.0.0.5", last_recording_status=[
+        {"nome": "Portao", "canal": 3, "status_comunicacao": "OFFLINE", "status_gravacao": "SEM_GRAVACAO"},
+        {"nome": "Sem canal", "status_comunicacao": "ONLINE", "status_gravacao": "COM_GRAVACAO"},
+    ])
+    ctx = _ctx([nvr])
+    item = construir_cameras(ctx, ConfigCameras())["equipamentos"][0]
+    assert item["maquina_id"] == str(ctx.maquinas[0].id) and item["galeria_id"] == str(nvr.id)
+    assert [c["canal"] for c in item["cameras"]] == [3, None]
+
+    publico = construir_cameras(_ctx([nvr], publico=True), ConfigCameras())["equipamentos"][0]
+    assert "maquina_id" not in publico and "galeria_id" not in publico
