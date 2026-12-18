@@ -9,6 +9,23 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-18] — Deploy mais rápido: Dockerfiles prontos para o Dokploy e CI sem falha falsa
+
+- **Problema:** em 17/12/2026 os deploys na `producao` levaram de 12 a 35 min, e 5 de 11 falharam. O Railpack monta tudo
+  do zero na VM a cada deploy (Python, `pip install`, `npm install`), e o CI marcava falha ("terminou como ''") quando a
+  consulta ao Dokploy voltava vazia (530 do Cloudflare) ou passava de 30 min com o deploy ainda rodando.
+- **Dockerfiles** (`server/api/Dockerfile`, `server/api/.dockerignore`, `server/dashboard/Dockerfile`): ordem pensada
+  para o cache do Docker da VM (dependências numa camada própria, que só muda com o `requirements.txt` ou o
+  `package-lock.json`). Backend em Python 3.11 (o mesmo do Railpack e do CI), sem `gcc`/`libpq-dev` (as dependências
+  vêm como wheels), `uvicorn main:app` na porta `${PORT:-8000}`, um processo. Frontend com `npm ci` e nginx
+  (`nginx-spa.conf`); `VITE_API_URL` vira argumento de build.
+- **Troca no Dokploy (feita à parte, com autorização):** tipo de build de Railpack para Dockerfile nos dois
+  Applications (Backend: `Dockerfile` em `/server/api`; Frontend: em `/server/dashboard`, com `VITE_API_URL` em
+  Build-time Arguments) e conferência da porta do domínio. Até a troca, a produção continua no Railpack.
+- **CI** (`.github/workflows/ci.yml`): job novo "Imagens Docker (build)" monta as duas imagens (o deploy depende dele;
+  não é check obrigatório do ruleset). A espera do deploy só termina com `done` ou `error`; resposta vazia ou outro
+  estado continua esperando até o limite.
+
 ### [2026-12-18] — Reinício da UNM2000 desligado no servidor; agente espera cada serviço parar e subir (1.2.7)
 
 - **Incidente:** na Surfland a 1.2.6 reiniciou a UNM2000 depois de uma renomeação. O `net stop` desistiu antes de o
