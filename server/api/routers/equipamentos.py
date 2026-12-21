@@ -1133,7 +1133,7 @@ def _preencher_captura(obj: dict, st: Optional[dict]) -> None:
         obj["captura_status"] = info.get("status")
         obj["captura_motivo"] = mascarar_credenciais(info.get("motivo"))
         obj["captura_horario"] = info.get("horario")
-    elif obj["night_image_base64"]:
+    elif obj["night_image_base64"] or obj.get("tem_imagem_noite"):
         obj["captura_status"] = "OK"
 
 
@@ -1155,13 +1155,17 @@ def get_nvr_cameras(
     machine_id: UUID,
     id: UUID,
     incluir_imagens: bool = True,
+    aviso_foto: bool = True,
     db: Session = Depends(get_db),
     ctx: Contexto = Depends(get_contexto),
 ):
     """Câmeras de UM equipamento: Galeria (nome, canal, RTSP, se tem foto) junto com o status do agente (online,
     gravação). Para contar ou listar câmeras de um Cliente inteiro ou de várias máquinas, use consultar_cameras.
     incluir_imagens=false (usado pelo MCP): não carrega as fotos (dezenas de MB num NVR grande); no lugar vem um
-    aviso quando a câmera tem foto. A foto de um canal sai em GET .../cameras/{canal}/imagem."""
+    aviso quando a câmera tem foto. A foto de um canal sai em GET .../cameras/{canal}/imagem.
+    aviso_foto=false (usado pela Galeria do painel, junto com incluir_imagens=false): sem o aviso em texto, as fotos
+    vêm nulas e só tem_imagem_referencia/tem_imagem_noite dizem se existem; o painel abre a lista na hora e busca a
+    foto de cada câmera ao selecioná-la."""
     _, nvr = _obter_equipamento(db, ctx, machine_id, id, "NVR não encontrado")
 
     consulta = db.query(NVRCamera).filter(NVRCamera.nvr_id == id)
@@ -1183,7 +1187,15 @@ def get_nvr_cameras(
             return getattr(c_db, campo)
         ref, noite = tem_foto.get(c_db.id, (False, False))
         existe = ref if campo == "perfect_image_base64" else noite
-        return "[tem imagem: veja com ver_imagem_camera]" if existe else None
+        return "[tem imagem: veja com ver_imagem_camera]" if existe and aviso_foto else None
+
+    def tem(c_db, campo: str) -> bool:
+        if c_db is None:
+            return False
+        if incluir_imagens:
+            return bool(getattr(c_db, campo))
+        ref, noite = tem_foto.get(c_db.id, (False, False))
+        return bool(ref if campo == "perfect_image_base64" else noite)
 
     cameras_db = consulta.order_by(NVRCamera.canal).all()
     agora = datetime.utcnow()
@@ -1210,6 +1222,8 @@ def get_nvr_cameras(
                 "has_password": bool(c_db and c_db.password),
                 "perfect_image_base64": foto(c_db, "perfect_image_base64"),
                 "night_image_base64": foto(c_db, "night_image_base64"),
+                "tem_imagem_referencia": tem(c_db, "perfect_image_base64"),
+                "tem_imagem_noite": tem(c_db, "night_image_base64"),
                 "night_image_date": c_db.night_image_date if c_db else None,
                 **_campos_analise(c_db),
                 "updated_at": c_db.updated_at if c_db else None,
@@ -1255,6 +1269,8 @@ def get_nvr_cameras(
             "has_password": bool(c_db and c_db.password),
             "perfect_image_base64": foto(c_db, "perfect_image_base64"),
             "night_image_base64": foto(c_db, "night_image_base64"),
+            "tem_imagem_referencia": tem(c_db, "perfect_image_base64"),
+            "tem_imagem_noite": tem(c_db, "night_image_base64"),
             "night_image_date": c_db.night_image_date if c_db else None,
             **_campos_analise(c_db),
             "updated_at": c_db.updated_at if c_db else None,
@@ -1327,6 +1343,8 @@ def _camera_response_dict(c: NVRCamera) -> dict:
         "has_password": bool(c.password),
         "perfect_image_base64": c.perfect_image_base64,
         "night_image_base64": c.night_image_base64,
+        "tem_imagem_referencia": bool(c.perfect_image_base64),
+        "tem_imagem_noite": bool(c.night_image_base64),
         "night_image_date": c.night_image_date,
         **_campos_analise(c),
         "updated_at": c.updated_at,

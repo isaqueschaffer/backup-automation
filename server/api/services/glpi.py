@@ -243,7 +243,7 @@ def criar_chamado(entidade_id: int, titulo: str, descricao: str, tipo: str = "IN
     do texto, sem escapar: só HTML montado aqui (ex.: imagem_html)."""
     corpo: dict = {
         "name": titulo.strip(),
-        "content": _html(descricao) + html_extra,
+        "content": _html(descricao) + limitar_imagens(html_extra),
         "type": TIPOS_CHAMADO.get(tipo, 1),
         "urgency": int(urgencia),
     }
@@ -294,7 +294,7 @@ def chamados_para_historico(entidade_id: int, limite: int = 200) -> list:
 def adicionar_acompanhamento(chamado_id: int, texto: str, privado: bool = False, html_extra: str = "") -> None:
     """Escreve um acompanhamento (mensagem) no chamado (`html_extra` como em criar_chamado)."""
     _pedir("POST", f"/Assistance/Ticket/{int(chamado_id)}/Timeline/Followup",
-           corpo={"content": _html(texto) + html_extra, "is_private": bool(privado)})
+           corpo={"content": _html(texto) + limitar_imagens(html_extra), "is_private": bool(privado)})
 
 
 _membros_por_nome: dict = {}  # nome -> (monotonic, membro ou None); 10 min
@@ -333,6 +333,35 @@ def solucionar(chamado_id: int, texto: str) -> None:
 # A API v2 do GLPI não recebe arquivo (não há upload de documento nela): a imagem vai dentro do texto do chamado, como
 # <img> com data URI (o sanitizador do GLPI aceita o esquema data: em imagens). Imagem acima disto fica de fora.
 TAMANHO_MAX_IMAGEM = 1_500_000
+# Mas o GLPI não abre um chamado com texto grande demais ("Ocorreu um erro inesperado": em 17/12/2026 os chamados
+# #1069 a #1071, com 12 imagens e 5,8 MB de texto, ficaram sem abrir nem fechar). Por isso toda imagem vai reduzida
+# (miniatura em JPEG) e o total de imagens de um texto tem teto; o que passar fica de fora, com aviso.
+# Nenhum chamado com imagem embutida chegou a abrir no GLPI (os antigos com imagem eram links de 1 a 4 KB), então o
+# teto está em 0 até um teste confirmar um tamanho seguro: as imagens ficam de fora e o texto avisa.
+LADO_IMAGEM_CHAMADO = 640
+QUALIDADE_IMAGEM_CHAMADO = 55
+TAMANHO_MAX_IMAGEM_CHAMADO = 90_000          # bytes de uma imagem já reduzida
+LIMITE_HTML_IMAGENS = 0                      # caracteres de todas as imagens de um texto (chamado ou acompanhamento)
+_BLOCO_IMAGEM = re.compile(r"<p><strong>.*?</strong></p><p><img [^>]*></p>", re.S)
+
+
+def limitar_imagens(html_extra: str) -> str:
+    """Mantém as imagens de `html_extra` (blocos de imagem_html) até LIMITE_HTML_IMAGENS; avisa quantas ficaram de
+    fora. O resto do HTML não muda."""
+    if not html_extra or (LIMITE_HTML_IMAGENS and len(html_extra) <= LIMITE_HTML_IMAGENS):
+        return html_extra
+    blocos = _BLOCO_IMAGEM.findall(html_extra)
+    resto = _BLOCO_IMAGEM.sub("", html_extra)
+    mantidos, total = [], len(resto)
+    for b in blocos:
+        if total + len(b) > LIMITE_HTML_IMAGENS:
+            break
+        mantidos.append(b)
+        total += len(b)
+    fora = len(blocos) - len(mantidos)
+    aviso = (f"<p><em>{fora} imagem(ns) de referência não foram anexadas para o chamado abrir no GLPI: "
+             "veja-as no painel Trilan Integrations.</em></p>") if fora else ""
+    return resto + "".join(mantidos) + aviso
 _MIMES_IMAGEM = {b"\x89PNG": "image/png", b"\xff\xd8": "image/jpeg", b"RIFF": "image/webp"}
 
 
@@ -367,11 +396,11 @@ def imagem_html(base64_imagem: Optional[str], legenda: str) -> str:
         mime = None
     if mime is None:
         return ""
-    if len(dados) > TAMANHO_MAX_IMAGEM:
-        # Foto grande (referência em 4K, foto do celular): reduz para JPEG em vez de deixar a imagem de fora
-        for lado, qualidade in ((1600, 82), (1024, 70)):
+    if len(dados) > TAMANHO_MAX_IMAGEM_CHAMADO:
+        # Sempre miniatura: imagem grande dentro do texto deixa o chamado sem abrir no GLPI (ver LIMITE_HTML_IMAGENS)
+        for lado, qualidade in ((LADO_IMAGEM_CHAMADO, QUALIDADE_IMAGEM_CHAMADO), (480, 45), (360, 40)):
             reduzida = reduzir_imagem(dados, lado, qualidade)
-            if reduzida is not None and len(reduzida) <= TAMANHO_MAX_IMAGEM:
+            if reduzida is not None and len(reduzida) <= TAMANHO_MAX_IMAGEM_CHAMADO:
                 dados, mime = reduzida, "image/jpeg"
                 break
         else:

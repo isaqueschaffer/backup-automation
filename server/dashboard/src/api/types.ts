@@ -339,6 +339,9 @@ export interface NvrCamera {
   night_image_date?: string | null;
   perfect_image_base64?: string | null;
   night_image_base64?: string | null;
+  // A Galeria lista sem as fotos e busca a de cada câmera ao selecioná-la (GET .../cameras/{canal}/imagem)
+  tem_imagem_referencia?: boolean;
+  tem_imagem_noite?: boolean;
   offline_segundos?: number | null;
   offline_aprox?: boolean;
   // Verificação diária das imagens: as imagens saem em GET .../cameras/{canal}/imagem?tipo=verificacao

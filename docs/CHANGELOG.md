@@ -55,6 +55,19 @@ desde 15/12/2026 (`BACKUP_ANTIGO`).
 
 ---
 
+### [2026-12-18] — Galeria de câmeras abre na hora: lista sem as fotos, foto da câmera selecionada sob demanda
+
+- **Problema:** a Galeria demorava para abrir porque `GET .../equipamentos/{id}/cameras` devolvia a referência e a imagem da noite de TODAS as câmeras em base64 (dezenas de MB num equipamento grande), embora a tela mostre a foto de uma câmera por vez.
+- **Correção:** a rota ganhou `aviso_foto` (padrão `true`, o MCP continua igual) e os campos `tem_imagem_referencia`/`tem_imagem_noite`. A Galeria lista com `incluir_imagens=false&aviso_foto=false` (só os dados, poucos KB) e, ao selecionar uma câmera, busca só as fotos que faltam em `.../cameras/{canal}/imagem` ("Carregando imagem..." no painel). As fotos baixadas ficam guardadas enquanto o modal está aberto (voltar a uma câmera é instantâneo) e sobrevivem ao recarregar a lista se forem da mesma captura; uma captura feita durante o download vale mais que a foto baixada. Com o servidor antigo (aviso em texto no lugar da foto), o painel trata o aviso como "tem foto". O `PlanilhaCamerasCampo` (cadastro do equipamento) também passou a pedir a lista sem fotos (só usa contagem e pastas). O status "OK" da captura da noite passou a olhar `tem_imagem_noite`, para não sumir quando a foto não vem na lista.
+- **Arquivos:** `server/api/routers/equipamentos.py`, `server/api/schemas.py`, `server/dashboard/src/api/types.ts`, `pages/Machines/MachineDetail/components/NVRCamerasGalleryModal.tsx` e `PlanilhaCamerasCampo.tsx`, teste novo `server/api/tests/test_galeria_lista_sem_fotos.py`, `PROJECT_SPEC.md`.
+
+### [2026-12-18] — Merge da producao no isaque (PRs #32 a #35: Galeria e Gravações, Dockerfiles, agente 1.2.8)
+
+- **Merge:** `isaque_repo/producao` (17 commits) no `isaque`, antes de publicar a Galeria sem fotos na lista. Auditoria sem achados (datas com fuso, segredos, isolamento por conta); `main.py` só move a gravação das imagens para segundo plano.
+- **Conflitos:** `NVRCamerasGalleryModal.tsx` (a abertura direto na câmera do link, da Helena, junto com a lista sem fotos), `PROJECT_SPEC.md` (rota `/cameras` com `gravacao` e com as fotos sob demanda) e este changelog. O campo `gravacao` da lista não depende das fotos.
+
+---
+
 ### [2026-12-18] — Galeria e Gravações numa janela só; câmera do dashboard abre direto
 
 **Pedido:** juntar os botões "Galeria" e "Gravações" do equipamento num só, com as fotos da câmera e, ao lado, a
@@ -146,6 +159,25 @@ mudou. Teste novo em `server/api/tests/test_email_resend.py`. Não mexe em agent
 - **CI** (`.github/workflows/ci.yml`): job novo "Imagens Docker (build)" monta as duas imagens (o deploy depende dele;
   não é check obrigatório do ruleset). A espera do deploy só termina com `done` ou `error`; resposta vazia ou outro
   estado continua esperando até o limite.
+
+### [2026-12-17] — Chamados do GLPI que não abriam (imagens embutidas) e merge da producao (PRs #25 a #27)
+
+- **Problema:** os chamados #1069, #1070 e #1071 (Recanto Real) foram abertos com 12 imagens de referência dentro do
+  texto (data URI, 5,8 MB) e o GLPI passou a mostrar "Ocorreu um erro inesperado" ao abri-los: o Controller não
+  conseguia ver nem fechar. A entrada "Chamado manual no padrão do automático" (abaixo) dizia que o GLPI aceita imagem
+  em data URI; ele grava, mas não abre o chamado com esse tamanho, e nenhum chamado com imagem embutida tinha aberto
+  antes (os antigos com imagem eram links de 1 a 4 KB).
+- **Reparo no GLPI:** os três chamados tiveram as imagens trocadas por um aviso (`PATCH /Assistance/Ticket/{id}`,
+  texto de 5,8 MB para 5 KB). Cópia do texto original na VM em `~/glpi_backup_chamados_1069_1071.json`.
+- **Correção:** `glpi.limitar_imagens` (em `criar_chamado` e `adicionar_acompanhamento`): toda imagem vira miniatura
+  JPEG (até 640 px, até 90 KB) e o total de imagens de um texto tem teto `LIMITE_HTML_IMAGENS`, hoje **0**: nenhuma
+  imagem vai ao GLPI até um teste confirmar um tamanho que abre; o chamado avisa quantas ficaram de fora. Vale para o
+  chamado manual e para os automáticos (câmera offline e registro semanal).
+- **Também:** a tentativa de abrir chamado às 16:3x falhou com `ConnectionError` ao falar com o GLPI enquanto a VM
+  estava sobrecarregada pelos deploys seguidos (carga 47, swap cheio).
+- **Merge:** `isaque_repo/producao` com os PRs #25 a #27 (nome da ONU na UNM2000, `nome_aplicado`, reinício da
+  UNM2000, agente 1.2.5). Auditoria sem achados (datas, segredos, isolamento por conta); CI verde.
+- **Arquivos:** `server/api/services/glpi.py`, `server/api/tests/test_glpi_automatico.py`.
 
 ### [2026-12-18] — Reinício da UNM2000 desligado no servidor; agente espera cada serviço parar e subir (1.2.7)
 
