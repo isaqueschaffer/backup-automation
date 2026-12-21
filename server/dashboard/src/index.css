@@ -1955,3 +1955,13 @@ tr:hover .badge, .card:hover .badge { transform: scale(1.04); }
 
 /* Nome clicável que só mostra o sublinhado ao passar o mouse (ex.: câmeras do widget que abrem a Galeria e Gravações) */
 .link-sublinha:hover { text-decoration: underline !important; color: var(--primary) !important; }
+
+/* Cartão de equipamento aberto por uma notificação: contorno que pulsa por alguns segundos */
+.eq-destacado { border-color: var(--primary) !important; box-shadow: 0 0 0 3px var(--primary-light); animation: eq-destaque 1.2s ease-in-out 3; }
+@keyframes eq-destaque { 50% { box-shadow: 0 0 0 6px var(--primary-light); } }
+@media (prefers-reduced-motion: reduce) { .eq-destacado { animation: none; } }
+
+/* Notificação clicável (pop-up e aba Notificações): leva ao equipamento do alerta */
+.notif-clicavel { cursor: pointer; transition: border-color .15s, background .15s; }
+/* Só os lados de cima, direita e baixo: a borda esquerda guarda a cor do tipo do alerta */
+.notif-clicavel:hover { border-top-color: var(--primary) !important; border-right-color: var(--primary) !important; border-bottom-color: var(--primary) !important; background: var(--surface-hover) !important; }

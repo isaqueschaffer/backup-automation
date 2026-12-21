@@ -13,7 +13,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session, defer, joinedload
 
-from auth import Contexto, get_contexto, get_contexto_teste, operacao
+from auth import Contexto, exigir_super_admin, get_contexto, get_contexto_teste, operacao
 from database import SessionLocal, get_db
 from models import AgentLog, Machine, NVR, NVRCamera, NVRPlanilha
 from routers._comum import senha_decifrada
@@ -1048,6 +1048,36 @@ async def renomear_onu(
                                            "Renomeação da", "a renomeação da")
     nome_aplicado = resultado.sucesso if resultado.nome_aplicado is None else resultado.nome_aplicado  # agente 1.2.4
     return resultado.model_copy(update={"indice": task["indice"], "modo": "RENOMEAR", "nome_aplicado": nome_aplicado})
+
+
+def _preparar_reinicio_unm(db: Session, ctx: Contexto, machine_id: UUID, id: UUID, machine_id_str: str):
+    machine, nvr = _obter_equipamento(db, ctx, machine_id, id, detail="OLT não encontrada")
+    task, resumo = provisionamento_onu.montar_tarefa_reinicio(nvr)
+    if not check_machine_online(machine):
+        raise HTTPException(status_code=409, detail="O agente desta máquina está offline: o reinício não pode ser "
+                                                    "entregue.")
+    if machine_id_str in pending_onu_tasks:
+        raise HTTPException(status_code=409, detail=_MSG_ONU_EM_ANDAMENTO)
+    return task, nvr.name, resumo
+
+
+@router.post("/{id}/unm2000/reiniciar", response_model=ProvisionarOnuResultado,
+             dependencies=[Depends(exigir_super_admin)])
+async def reiniciar_unm2000(
+    machine_id: UUID,
+    id: UUID,
+    db: Session = Depends(get_db),
+    ctx: Contexto = Depends(get_contexto),
+):
+    """Só o super admin: reinicia os serviços do Windows da UNM2000 no servidor dela (agente >= 1.2.9), para quando
+    ela para de exportar o backup automático. O agente para cada serviço, espera parar, sobe na ordem inversa e espera
+    subir, em segundo plano: a resposta diz se o reinício foi disparado e quais serviços; o andamento aparece no
+    histórico de eventos da máquina. A gerência da UNM2000 fica fora alguns minutos; a OLT não para."""
+    machine_id_str = str(machine_id)
+    task, nvr_nome, resumo = await asyncio.to_thread(_preparar_reinicio_unm, db, ctx, machine_id, id, machine_id_str)
+    resultado = await _executar_tarefa_onu(machine_id, machine_id_str, task, nvr_nome, resumo, ctx, db,
+                                           "Reinício dos serviços da", "o reinício dos serviços da")
+    return resultado.model_copy(update={"modo": "REINICIAR_UNM2000"})
 
 
 # ─── Relatório em PDF ──────────────────────────────────────────────────────

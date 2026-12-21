@@ -88,6 +88,11 @@ export const triggerMachineBackup = (id: string) =>
 // Backup só de um equipamento, fora da agenda dele (agentes < 1.1.75 fazem a máquina inteira)
 export const triggerEquipamentoBackup = (machineId: string, eqId: string) =>
   api.post(`/machines/${machineId}/equipamentos/${eqId}/trigger-backup`).then((r) => r.data);
+// Só o super admin: reinicia os serviços da UNM2000 no servidor dela (agente >= 1.2.9). Espera o agente aceitar
+// (até ~2 min); o reinício em si segue em segundo plano e aparece no histórico de eventos da máquina
+export const reiniciarUnm2000 = (machineId: string, eqId: string) =>
+  api.post<{ sucesso: boolean; mensagem?: string | null }>(
+    `/machines/${machineId}/equipamentos/${eqId}/unm2000/reiniciar`).then((r) => r.data);
 // Download individual de qualquer equipamento que faz backup (guardado no servidor ou extraído do último ZIP da máquina)
 export const linkBackupIndividual = (machineId: string, eqId: string) =>
   api.get<{ url: string; expira: number; arquivo: string; tamanho?: number | null; origem?: "guardado" | "maquina" }>(

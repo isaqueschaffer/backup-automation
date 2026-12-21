@@ -9,6 +9,52 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-21] — Botão "Reiniciar serviços da UNM2000" para o super admin (agente 1.2.9)
+
+**Pedido:** quando a UNM2000 para de exportar o backup automático, o normal é reiniciar os serviços dela; o super
+admin deve poder fazer isso pelo painel, sem acesso ao servidor. Caso de teste: SMURFS SERVER OLT, sem backup novo
+desde 15/12/2026 (`BACKUP_ANTIGO`).
+
+**O que mudou:**
+- Agente 1.2.9: `onu_task` com `acao` = `REINICIAR_UNM2000` só reinicia os serviços da UNM2000, com o mesmo
+  `unm_servico.reiniciar_unm2000` da 1.2.7 (para cada serviço esperando parar, sobe na ordem inversa esperando subir,
+  até 3 tentativas; o `icegridregistry` para por último e sobe primeiro; com mais de 6 serviços com "unm" não
+  reinicia e só lista). O reinício roda em segundo plano: a resposta diz se disparou e quais serviços, e cada passo vai
+  ao histórico de eventos da máquina. Declara o recurso `reiniciar_unm2000` no ping (só no Windows). A mensagem de
+  "disparado" deixou de falar do nome da ONU (vale para os dois casos).
+- API: `POST /machines/{id}/equipamentos/{id}/unm2000/reiniciar`, só para o super admin (`exigir_super_admin`; vira a
+  ferramenta `reiniciar_unm2000` do MCP, também só do super admin). Recusa OLT de outro fabricante, máquina offline e
+  outra tarefa de ONU em andamento. O ping só entrega a tarefa a quem declara `reiniciar_unm2000`: um agente anterior
+  a trataria como provisionamento e recebe recusa ("anterior à 1.2.9"). O pedido vai para a Auditoria.
+- Painel: "Reiniciar serviços da UNM2000" no menu "Mais ações" do cartão da OLT UNM2000, só para o super admin, com
+  confirmação.
+- Testes: `agent/tests/test_unm_servico.py` (reinício sem Telnet nem nome) e `server/api/tests/test_provisionamento_onu.py`
+  (tarefa só para UNM2000, entrega só ao 1.2.9, rota, catálogo do MCP só do super admin).
+- **Atenção:** o reinício com a espera da 1.2.7 ainda não tinha sido conferido numa máquina. Se algum serviço não
+  subir, o log diz qual, e ele precisa ser iniciado no services.msc. Quando a parada do backup é o `PYTHONHOME` sumido
+  dos serviços `UNMCMService`/`UNMCMAgent` (18/11 e 17/12/2026), reiniciar não resolve.
+- **Versão:** 1.2.9.
+
+---
+
+### [2026-12-21] — Clique na notificação leva ao equipamento
+
+**Pedido:** no pop-up de alertas e na aba Notificações, clicar numa notificação deve levar direto ao equipamento.
+
+**O que mudou:**
+- Painel: os alertas do pop-up do login, da aba Notificações e do bloco "Notificações abertas" da Visão Geral viram
+  botões (`linkNotificacao`, em `utils/notificacoes.ts`). Alerta de máquina (backup com falha, agente offline, disco do
+  servidor) abre a máquina. Alerta de equipamento abre a máquina com `?equipamento=<id>&abrir=<janela>`: a página rola
+  até o cartão do equipamento, abre o grupo dele, destaca o cartão por alguns segundos e abre a janela do alerta
+  (câmera offline: Galeria e Gravações já na câmera; ONU/sinal óptico: ONUs; alarme: alarmes; antena: antenas;
+  PABX/ramal: PABX; licença da UNM2000: só o cartão). Personalizada (sem máquina) continua sem clique. O pop-up fecha ao
+  clicar.
+- API: `GET /api/v1/notificacoes` completa na resposta o `machine_id` dos alertas de equipamento (no banco eles só
+  guardam `nvr_id`) e traz `camera_canal`; a notificação guardada não muda. Teste `test_notificacao_destino.py`.
+- Sem mudança no agente nem no banco.
+
+---
+
 ### [2026-12-18] — Galeria e Gravações numa janela só; câmera do dashboard abre direto
 
 **Pedido:** juntar os botões "Galeria" e "Gravações" do equipamento num só, com as fotos da câmera e, ao lado, a

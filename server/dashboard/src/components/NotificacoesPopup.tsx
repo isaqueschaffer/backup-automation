@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { fetchNotificacoes, NOTIF_POPUP_KEY } from "../api/client";
 import { Notificacao } from "../api/types";
 import { useAuth } from "../contexts/AuthContext";
-import { COR_NOTIFICACAO, ICONE_NOTIFICACAO } from "../utils/notificacoes";
+import { COR_NOTIFICACAO, ICONE_NOTIFICACAO, linkNotificacao } from "../utils/notificacoes";
 import Modal from "./Modal";
 
 // NOTIF_POPUP_KEY (sessionStorage): marca "já mostrei o pop-up nesta sessão" para não repetir a cada troca de
@@ -11,6 +12,7 @@ import Modal from "./Modal";
 export default function NotificacoesPopup() {
   const { me } = useAuth();
   const [abertas, setAbertas] = useState<Notificacao[] | null>(null);
+  const navigate = useNavigate();
 
   useEffect(() => {
     if (!me) return;
@@ -43,21 +45,29 @@ export default function NotificacoesPopup() {
         {abertas.map((n) => {
           const Icone = ICONE_NOTIFICACAO[n.tipo];
           const cor = COR_NOTIFICACAO[n.tipo];
-          return (
-            <div
-              key={n.id}
-              style={{
-                display: "flex", gap: 10, alignItems: "flex-start", padding: "10px 12px",
-                border: "1px solid var(--border)", borderLeft: `3px solid ${cor}`,
-                borderRadius: "var(--radius-sm)", background: "var(--bg-elevated)",
-              }}
-            >
+          const destino = linkNotificacao(n);
+          const estilo = {
+            display: "flex", gap: 10, alignItems: "flex-start", padding: "10px 12px", width: "100%", textAlign: "left",
+            border: "1px solid var(--border)", borderLeft: `3px solid ${cor}`,
+            borderRadius: "var(--radius-sm)", background: "var(--bg-elevated)", color: "inherit", font: "inherit",
+          } as const;
+          const conteudo = (
+            <>
               <Icone size={18} color={cor} style={{ flexShrink: 0, marginTop: 2 }} />
               <div>
                 <div style={{ fontWeight: 600 }}>{n.titulo}</div>
                 <div style={{ fontSize: 13, color: "var(--text-secondary)" }}>{n.mensagem}</div>
               </div>
-            </div>
+            </>
+          );
+          // Com máquina: o clique fecha o pop-up e leva ao equipamento do alerta
+          return destino ? (
+            <button key={n.id} type="button" className="notif-clicavel" style={estilo} title="Ir para o equipamento"
+              onClick={() => { setAbertas([]); navigate(destino); }}>
+              {conteudo}
+            </button>
+          ) : (
+            <div key={n.id} style={estilo}>{conteudo}</div>
           );
         })}
       </div>

@@ -970,6 +970,8 @@ export interface Notificacao {
   machine_id?: string | null;
   nvr_id?: string | null;
   camera_id?: string | null;
+  // Canal da câmera na Galeria (CAMERA_OFFLINE): o clique abre a Galeria e Gravações nela
+  camera_canal?: number | null;
   definicao_id?: string | null;
   criado_em: string;
   atualizado_em: string;

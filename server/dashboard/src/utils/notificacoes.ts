@@ -1,5 +1,5 @@
 import { AlertTriangle, AlertOctagon, HardDrive, Phone, PhoneOff, RadioTower, SignalLow, Siren, Unplug, VideoOff, WifiOff, Sparkles } from "lucide-react";
-import { TipoNotificacao } from "../api/types";
+import { Notificacao, TipoNotificacao } from "../api/types";
 
 // Cor e ícone por tipo (usados no pop-up de login e na aba Notificações)
 export const ICONE_NOTIFICACAO: Record<TipoNotificacao, typeof AlertTriangle> = {
@@ -31,6 +31,29 @@ export const COR_NOTIFICACAO: Record<TipoNotificacao, string> = {
   PABX: "var(--err)",
   PABX_RAMAL: "var(--warn)",
 };
+
+// Janela que a página da máquina abre para cada tipo de alerta de equipamento (sem entrada: só leva ao equipamento)
+const JANELA_DO_TIPO: Partial<Record<TipoNotificacao, string>> = {
+  CAMERA_OFFLINE: "galeria",
+  ALARME: "alarmes",
+  ONU_OFFLINE: "onus",
+  SINAL_OPTICO: "onus",
+  ANTENA_OFFLINE: "antenas",
+  PABX: "pabx",
+  PABX_RAMAL: "pabx",
+};
+
+/** Para onde o clique numa notificação leva: a máquina e, se for de um equipamento, o cartão dele (destacado) com a
+ *  janela do alerta aberta (?equipamento=<id>&abrir=<janela>). null = notificação sem máquina (ex.: personalizada). */
+export function linkNotificacao(n: Notificacao): string | null {
+  if (!n.machine_id) return null;
+  if (!n.nvr_id) return `/maquinas/${n.machine_id}`;
+  const busca = new URLSearchParams({ equipamento: n.nvr_id });
+  const janela = JANELA_DO_TIPO[n.tipo];
+  if (janela) busca.set("abrir", janela);
+  if (n.tipo === "CAMERA_OFFLINE" && n.camera_canal != null) busca.set("canal_galeria", String(n.camera_canal));
+  return `/maquinas/${n.machine_id}?${busca.toString()}`;
+}
 
 export const LABEL_NOTIFICACAO: Record<TipoNotificacao, string> = {
   LICENCA_UNM2000: "Licença da UNM2000",

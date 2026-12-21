@@ -148,4 +148,5 @@ def reiniciar_unm2000(listar: Optional[Callable] = None, executar=None, em_segun
         threading.Thread(target=alvo, name="reinicio-unm2000", daemon=True).start()
     else:
         alvo()
-    return True, f"reinicio da UNM2000 disparado ({', '.join(rodando)}); a tela mostra o nome quando ela voltar"
+    return True, (f"reinicio da UNM2000 disparado ({', '.join(rodando)}); cada servico parando e subindo aparece "
+                  "no historico de eventos da maquina")

@@ -101,6 +101,23 @@ class TestReinicioNaTarefa(unittest.TestCase):
         self.assertTrue(r["sucesso"] and r["nome_aplicado"])
         self.assertIn("NAO reiniciada", r["mensagem"])
 
+    def test_reinicio_avulso_sem_telnet_nem_nome(self):
+        """Botao do super admin (1.2.9): so reinicia; nao abre Telnet nem grava nome."""
+        def abrir(*_a, **_k):
+            raise AssertionError("nao deve abrir Telnet")
+
+        def gravar(*_a):
+            raise AssertionError("nao deve gravar nome")
+
+        task = {"acao": "REINICIAR_UNM2000"}
+        r = p.executar_provisionamento(task, abrir=abrir, gravar=gravar, reiniciar=lambda: (True, "reinicio disparado"))
+        self.assertTrue(r["sucesso"])
+        self.assertIsNone(r["nome_aplicado"])
+        self.assertEqual(r["mensagem"], "UNM2000: reinicio disparado.")
+        r = p.executar_provisionamento(task, abrir=abrir, gravar=gravar, reiniciar=lambda: (False, "nenhum servico"))
+        self.assertFalse(r["sucesso"])
+        self.assertIn("NAO reiniciada: nenhum servico", r["mensagem"])
+
 
 if __name__ == "__main__":
     unittest.main()
