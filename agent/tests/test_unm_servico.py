@@ -1,6 +1,7 @@
 """Reinicio dos servicos da UNM2000 depois de gravar o nome da ONU (agente 1.2.5)."""
 import sys
 import unittest
+from unittest import mock
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -197,3 +198,47 @@ class TestEsperaDoReinicio(unittest.TestCase):
         self.assertEqual(falhas, ["UnmNode"])
         self.assertEqual(len(partidas), u.TENTATIVAS_SUBIR)
 
+
+
+BINPATH_TRILAN = (r'"D:\unm2000\platform\thirdparty\win32_vc9_x86\bin\icegridregistry.exe" --service '
+                  r'icegridregistry.UnmBusIceGrid --Ice.Config="D:\unm2000\server\etc\ice\defaultgrid\registry.UnmBusIceGrid"')
+CONFIG_TRILAN = """IceGrid.InstanceName=UnmBusIceGrid
+IceGrid.Registry.Client.Endpoints=tcp -h 192.168.91.6 -p 52001
+IceGrid.Registry.Server.Endpoints=tcp -h 192.168.91.6 -p 52002
+IceGrid.Registry.Internal.Endpoints=tcp -h 192.168.91.6 -p 52003
+#IceModify.NAT=10.82.1.223->192.168.123.11
+IceModify.PublishedBlackIPs=10.10.10.10|168.168.168.168
+"""
+
+
+class TestDiagnosticoRegistro(unittest.TestCase):
+    """TRILAN SERVER OLT, 21/12/2026: placa das OLTs sem link, IP 192.168.91.6 sumiu, UnmBus com erro 1."""
+
+    def _ler(self, caminho):
+        self.assertEqual(caminho, r"D:\unm2000\server\etc\ice\defaultgrid\registry.UnmBusIceGrid")
+        return CONFIG_TRILAN
+
+    def test_le_os_ips_dos_endpoints(self):
+        self.assertEqual(u.ips_do_registro(BINPATH_TRILAN, self._ler), ["192.168.91.6"])
+
+    def test_ip_sumiu_com_placa_sem_link(self):
+        msg = u.diagnosticar_registro(BINPATH_TRILAN, self._ler,
+                                      lambda: ({"192.168.75.27", "127.0.0.1"}, ["PLACA UNM2000"]))
+        self.assertIn("192.168.91.6", msg)
+        self.assertIn("PLACA UNM2000", msg)
+
+    def test_ip_presente_nao_acusa(self):
+        self.assertIsNone(u.diagnosticar_registro(BINPATH_TRILAN, self._ler,
+                                                  lambda: ({"192.168.91.6", "192.168.75.27"}, [])))
+
+    def test_sem_config_nao_acusa(self):
+        self.assertIsNone(u.diagnosticar_registro("icegridregistry.exe --service x", self._ler, lambda: (set(), [])))
+
+    def test_reinicio_registra_a_causa_quando_o_registro_nao_sobe(self):
+        servicos = [_Servico("icegridregistry.UnmBusIceGrid", status="stopped", binpath=BINPATH_TRILAN)]
+        with mock.patch.object(u, "diagnosticar_registro", return_value="o UnmBus escuta no IP 192.168.91.6") as diag, \
+                mock.patch.object(u, "_reiniciar", return_value=["icegridregistry.UnmBusIceGrid"]), \
+                self.assertLogs(level="ERROR") as logs:
+            u.reiniciar_unm2000(_lista(*servicos), em_segundo_plano=False, executar=lambda a, n, l: (False, ""))
+        diag.assert_called_once_with(BINPATH_TRILAN)
+        self.assertTrue(any("Provavel causa" in m and "192.168.91.6" in m for m in logs.output))

@@ -9,6 +9,23 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-21] — Reinício da UNM2000 aponta a placa sem link quando o UnmBus não sobe (agente 1.2.12)
+
+**Problema:** na TRILAN SERVER OLT a UNM2000 estava toda parada e o reinício (1.2.10) não resolveu: o UnmBus
+(`icegridregistry.UnmBusIceGrid`) saía com "service specific error 1" e os outros caíam junto (UNMCMService 1067,
+UnmServiceMonitor 1068). Rodando o registro no prompt apareceu `WSAEADDRNOTAVAIL`: ele escuta só em `192.168.91.6`
+(`tcp -h 192.168.91.6 -p 52001-52003` em `registry.UnmBusIceGrid`) e a placa "PLACA UNM2000", que tem esse IP, estava
+com "Media disconnected" (o Windows tira o IP de placa sem link). O PYTHONHOME estava certo.
+
+**Correção:** quando o registro não sobe, `unm_servico.diagnosticar_registro` lê o arquivo do `--Ice.Config` do
+serviço, pega os IPs `-h` das linhas `Endpoints` e compara com os IPs da máquina (`psutil`); faltando algum, o
+histórico mostra "Provavel causa: o UnmBus escuta no IP ..., que nao esta em nenhuma placa" e as placas sem link
+(ignora adaptadores virtuais, túneis e Bluetooth). A correção continua sendo física (cabo, switch ou placa).
+
+**Arquivos:** `agent/src/olt/unm_servico.py`, `agent/tests/test_unm_servico.py`, `PROJECT_SPEC.md`. Versão 1.2.12.
+
+---
+
 ### [2026-12-21] — Galeria e Gravações: janela maior e capturas recolhidas
 
 **Pedido:** a parte de referência ideal, imagem da noite, verificação e importação ocupava o topo da janela; a câmera e

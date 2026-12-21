@@ -45,7 +45,7 @@ def servicos_unm(listar: Optional[Callable] = None, filtrar: bool = True) -> Lis
         texto = " ".join(str(info.get(k) or "") for k in ("name", "display_name", "binpath"))
         if not filtrar or (_RE_UNM.search(texto) and not _RE_EXCLUIR.search(texto)):
             saida.append({"nome": info.get("name"), "exibicao": info.get("display_name"), "status": info.get("status"),
-                          "partida": info.get("start_type")})
+                          "partida": info.get("start_type"), "binpath": info.get("binpath")})
     return saida
 
 
@@ -125,6 +125,64 @@ def _reiniciar(nomes: List[str], executar=_net, estado: Optional[Callable] = Non
     return falhas
 
 
+_RE_ICE_CONFIG = re.compile(r'--Ice\.Config\s*=\s*"?([^"]+?)"?(?:\s+--|\s*$)', re.I)
+_RE_HOST = re.compile(r"-h\s+([0-9]{1,3}(?:\.[0-9]{1,3}){3})")
+
+
+def ips_do_registro(binpath: str, ler: Optional[Callable] = None) -> List[str]:
+    """IPs fixos (`-h`) em que o registro do IceGrid escuta, lidos do arquivo de `--Ice.Config` do servico."""
+    m = _RE_ICE_CONFIG.search(binpath or "")
+    if not m:
+        return []
+    try:
+        texto = ler(m.group(1).strip()) if ler else open(m.group(1).strip(), "rb").read().decode("latin-1")
+    except Exception:
+        return []
+    ips = []
+    for linha in texto.splitlines():
+        if linha.lstrip().startswith("#") or "endpoints" not in linha.lower():
+            continue
+        for ip in _RE_HOST.findall(linha):
+            if ip not in ips and ip not in ("0.0.0.0", "127.0.0.1"):
+                ips.append(ip)
+    return ips
+
+
+def _placas():
+    """({ips da maquina}, [placas sem link]) pelo psutil."""
+    import psutil
+    import socket
+    ips = {a.address for addrs in psutil.net_if_addrs().values() for a in addrs if a.family == socket.AF_INET}
+    sem_link = [nome for nome, st in psutil.net_if_stats().items()
+                if not st.isup and "*" not in nome  # "Conexao Local* 1": adaptadores virtuais do Windows
+                and not any(x in nome.lower() for x in ("loopback", "isatap", "teredo", "bluetooth"))]
+    return ips, sem_link
+
+
+def diagnosticar_registro(binpath: str, ler: Optional[Callable] = None, placas: Optional[Callable] = None) -> Optional[str]:
+    """O UnmBus nao subiu: o IP fixo em que ele escuta ainda esta na maquina? Na TRILAN SERVER OLT (21/12/2026) a placa
+    das OLTs ficou sem link, o Windows tirou o IP 192.168.91.6 e o registro saia com "service specific error 1"
+    (WSAEADDRNOTAVAIL). Devolve a mensagem para o historico ou None (nao e esse o caso / nao deu para ver)."""
+    try:
+        ips = ips_do_registro(binpath, ler)
+        if not ips:
+            return None
+        da_maquina, sem_link = (placas or _placas)()
+        faltando = [ip for ip in ips if ip not in da_maquina]
+        if not faltando:
+            return None
+        texto = (f"o UnmBus escuta no IP {', '.join(faltando)}, que nao esta em nenhuma placa de rede desta maquina; "
+                 "sem ele nenhum servico da UNM2000 sobe.")
+        if sem_link:
+            texto += (f" Placa(s) sem link (cabo desconectado): {', '.join(sem_link)}. Verifique o cabo, o switch e a "
+                      "porta da placa ligada as OLTs; com o link de volta o IP volta e o reinicio funciona.")
+        else:
+            texto += " Confira se o IP da placa ligada as OLTs foi trocado (deve ser IP fixo)."
+        return texto
+    except Exception:
+        return None
+
+
 def reiniciar_unm2000(listar: Optional[Callable] = None, executar=None, em_segundo_plano: bool = True,
                      nomes: Optional[List[str]] = None, estado: Optional[Callable] = None) -> Tuple[bool, str]:
     """Dispara o reinicio dos servicos da UNM2000 em execucao. `nomes`: lista exata vinda do servidor (so os servicos
@@ -152,7 +210,15 @@ def reiniciar_unm2000(listar: Optional[Callable] = None, executar=None, em_segun
                        f"Servicos: {nomes_achados}")
     subir = list(reversed(rodando)) + parados
     subir = [n for n in subir if registro(n)] + [n for n in subir if not registro(n)]
-    alvo = (lambda: _reiniciar(rodando, executar or _net, estado, subir=subir))
+    binpath_registro = next((str(s.get("binpath") or "") for s in achados if registro(str(s["nome"]))), "")
+
+    def alvo():
+        falhas = _reiniciar(rodando, executar or _net, estado, subir=subir)
+        if binpath_registro and any(registro(n) for n in falhas):
+            motivo = diagnosticar_registro(binpath_registro)
+            if motivo:
+                logging.error(f"[UNM2000] Provavel causa: {motivo}")
+        return falhas
     if em_segundo_plano:
         threading.Thread(target=alvo, name="reinicio-unm2000", daemon=True).start()
     else:
