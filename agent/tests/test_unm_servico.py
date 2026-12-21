@@ -12,8 +12,9 @@ from src.olt import unm_servico as u
 
 
 class _Servico:
-    def __init__(self, nome, exibicao="", binpath="", status="running"):
-        self.info = {"name": nome, "display_name": exibicao, "binpath": binpath, "status": status}
+    def __init__(self, nome, exibicao="", binpath="", status="running", partida="automatic"):
+        self.info = {"name": nome, "display_name": exibicao, "binpath": binpath, "status": status,
+                     "start_type": partida}
 
     def as_dict(self):
         return self.info
@@ -60,15 +61,39 @@ class TestServicosUnm(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual([n for a, n in chamadas if a == "stop"], ["UnmServiceMonitor", "Outro"])
 
-    def test_para_e_sobe_em_ordem_inversa_so_os_em_execucao(self):
+    def test_para_os_em_execucao_e_sobe_tambem_os_parados(self):
         chamadas = []
         ok, msg = u.reiniciar_unm2000(
-            _lista(_Servico("A unm"), _Servico("B unm"), _Servico("C unm", status="stopped")),
+            _lista(_Servico("A unm"), _Servico("B unm"), _Servico("C unm", status="stopped"),
+                   _Servico("D unm", status="stopped", partida="disabled")),
             executar=lambda acao, nome, limite: chamadas.append((acao, nome)) or (True, ""),
             em_segundo_plano=False)
         self.assertTrue(ok)
-        self.assertEqual(chamadas, [("stop", "A unm"), ("stop", "B unm"), ("start", "B unm"), ("start", "A unm")])
+        self.assertEqual(chamadas, [("stop", "A unm"), ("stop", "B unm"), ("start", "B unm"), ("start", "A unm"),
+                                    ("start", "C unm")])
         self.assertIn("A unm, B unm", msg)
+        self.assertIn("parados que vao subir: C unm", msg)
+
+    def test_smurfs_unmbus_e_cmagent_parados_sobem(self):
+        """Smurfs, 21/12/2026: UnmBus (registro) e UNMCMAgent ja estavam parados e ficaram fora do reinicio."""
+        servicos = [_Servico("UnmBus", status="stopped"), _Servico("icegridnode.UnmBusIceGrid.PasRpcNode1"),
+                    _Servico("icegridnode.UnmBusIceGrid.UnmRpcNode1"), _Servico("UNMCMService"),
+                    _Servico("UNMCMAgent", status="stopped"), _Servico("UnmServiceMonitor")]
+        chamadas = []
+        ok, _ = u.reiniciar_unm2000(_lista(*servicos), em_segundo_plano=False,
+                                    executar=lambda a, n, l: chamadas.append((a, n)) or (True, ""))
+        self.assertTrue(ok)
+        subidos = [n for a, n in chamadas if a == "start"]
+        self.assertEqual(subidos[0], "UnmBus")
+        self.assertIn("UNMCMAgent", subidos)
+        self.assertNotIn("UnmBus", [n for a, n in chamadas if a == "stop"])
+
+    def test_so_parados_tambem_sobem(self):
+        chamadas = []
+        ok, _ = u.reiniciar_unm2000(_lista(_Servico("X unm", status="stopped")), em_segundo_plano=False,
+                                    executar=lambda a, n, l: chamadas.append((a, n)) or (True, ""))
+        self.assertTrue(ok)
+        self.assertEqual(chamadas, [("start", "X unm")])
 
     def test_sem_servico_ou_com_muitos_nao_reinicia(self):
         nunca = lambda *a: self.fail("nao devia reiniciar")  # noqa: E731

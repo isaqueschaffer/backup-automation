@@ -9,6 +9,23 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-21] — Reinício da UNM2000 sobe também os serviços parados (agente 1.2.10)
+
+**Problema:** no primeiro teste do botão "Reiniciar serviços da UNM2000" (SMURFS SERVER OLT, agente 1.2.9), o agente
+reiniciou os 4 serviços que estavam rodando (UnmPasNode, UnmNode, UNMCMService, UnmServiceMonitor) em 166 s, mas o
+**UNMCMAgent** e o **UnmBus** continuaram parados: a lista do reinício só tinha os serviços em execução no momento do
+pedido, e esses dois já estavam parados.
+
+**Correção:** `unm_servico.reiniciar_unm2000` passa a subir também os serviços da UNM2000 que estavam parados (menos os
+desativados), com o registro (`UnmBus`/`icegridregistry`) primeiro; a lista de serviços traz o tipo de partida
+(`start_type`). O histórico mostra quando um serviço "já está em execução" (subiu junto com o que depende dele) e o
+pedido aparece como "Reinicio dos servicos da UNM2000" em vez de "Provisionamento de ONU".
+
+**Arquivos:** `agent/src/olt/unm_servico.py`, `agent/service.py`, `agent/tests/test_unm_servico.py`, `PROJECT_SPEC.md`.
+Versão 1.2.10.
+
+---
+
 ### [2026-12-21] — Botão "Reiniciar serviços da UNM2000" para o super admin (agente 1.2.9)
 
 **Pedido:** quando a UNM2000 para de exportar o backup automático, o normal é reiniciar os serviços dela; o super
