@@ -861,7 +861,7 @@ Todas as rotas de dados abaixo (máquinas, equipamentos, Clientes/Setores, dashb
 | GET | `/api/v1/backups/public-download/{id}` | Download público por link de e-mail (sem auth; ver riscos abertos) |
 | GET | `/api/v1/backups/public-run-download/{run_id}` | ZIP unificado da rodada pelo link do e-mail do Cliente (mesmo modelo do public-download) |
 | POST | `/api/v1/backups/{id}/resend-email` | Reenviar e-mail do backup |
-| GET/PUT | `/api/v1/settings` | **(plataforma)** Configuracoes do sistema |
+| GET/PUT | `/api/v1/settings` | **(plataforma)** Configuracoes do sistema. Desde 21/12/2026 também o login padrão da API da UNM2000: `unm2000_api_usuario` (padrão `Admin`) e `unm2000_api_senha` (Setting cifrada; o GET só devolve `unm2000_api_senha_definida`; em branco mantém) |
 | POST | `/api/v1/admin/storage/reorganizar` | **(plataforma)** Move as pastas de backup para a estrutura Cliente > Maquina (admin; `aplicar=false` so simula, `true` executa; caminhos relativos ao armazenamento) |
 | POST | `/api/v1/admin/agent-version` | Registrar nova versao OTA (JWT do admin ou `X-Publish-Token`; ver REGRA-003) |
 | GET | `/api/v1/admin/agent-version` | Listar versoes OTA |
@@ -1121,7 +1121,7 @@ Historico: o merge de 06/10 (`538600f`) levou datas com fuso (ADR-006), compose 
 | NVR Hibrido (Hikvision) | NVR | src/nvr/factory.py | HTTP ISAPI |
 | NVR Intelbras | NVR com `config_extra.marca = "Intelbras"` | src/nvr/intelbras/ (câmeras e estado online pelo CGI Dahua, gravações, planilha, telemetria) + src/nvr/hikvision/ (fallback ISAPI) | HTTP CGI Dahua, SNMPv2c (porta 161) e HTTP ISAPI |
 | Motorola (NVMS-9000) | NVR com `config_extra.marca = "Motorola"` (o agente o detecta como `MOTOROLA`) | src/nvr/motorola/ + camera/rtsp_client.py | HTTP + RTSP (`chID=N`); imagem da noite via `queryChlRecLog` |
-| OLT (Huawei, UNM2000, V-SOL) | OLT | src/olt/ (huawei_active, unm2000, vsol) | SSH Paramiko; UNM2000: cópia da pasta de exportação e, no backup manual (`manual` da bandeja ou `manual_dashboard` do painel/fila do Cliente), uma exportação nova pela API local antes de copiar |
+| OLT (Huawei, UNM2000, V-SOL) | OLT | src/olt/ (huawei_active, unm2000, vsol) | SSH Paramiko; UNM2000: cópia da pasta de exportação e, no backup manual (`manual` da bandeja ou `manual_dashboard` do painel/fila do Cliente), uma exportação nova pela API local antes de copiar (só com a opção antiga `exportar_no_manual`). Desde a 1.2.11, em qualquer backup, se o zip mais recente da pasta estiver antigo (`BACKUP_ANTIGO`), pede uma exportação pela API da UNM2000 (`config_extra.api_usuario`/`api_senha`; o servidor completa com o padrão das Configurações) e confere a pasta de novo; sem login ou com falha fica `BACKUP_ANTIGO`. Telnet das OLTs da UNM2000 sem usuário/senha/enable próprios: `GEPON` (`services/padroes_unm2000.py`) |
 | ONU | ONU | — | — |
 | PABX (Issabel) | PABX | src/pabx/ (issabel: backup; issabel_status: leitura) + src/application/status_pabx.py (server: services/pabx.py) | Interface web HTTPS: backup completo (apaga do PABX só o `.tar` que criou, depois de conferido) e, de 30 em 30 s (>= 1.1.86), consultas no menu "Asterisk CLI", painel do sistema, data/hora e backups |
 | Mikrotik | MIKROTIK | src/mikrotik/routeros.py | SSH/SFTP |

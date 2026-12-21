@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, ArrowLeft, Camera, Edit2, FileSpreadsheet, Image, Moon, Plus, RefreshCw, ScanEye, Trash2, Upload, Video } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Camera, ChevronDown, ChevronUp, Edit2, FileSpreadsheet, Image, Moon, Plus, RefreshCw, ScanEye, Trash2, Upload, Video } from "lucide-react";
 import api from "../../../../api/client";
 import { AnaliseImagemPeriodo, NvrCamera, PlanilhaVms, TipoEquipamento } from "../../../../api/types";
 import Modal from "../../../../components/Modal";
@@ -110,6 +110,14 @@ function manterFotos(lista: NvrCamera[], antigas: NvrCamera[]): NvrCamera[] {
   });
 }
 
+// Etiqueta do resumo das capturas na linha de cima (amarela quando falta algo)
+function resumoChip(alerta: boolean): React.CSSProperties {
+  return {
+    display: "inline-flex", alignItems: "center", gap: 5, padding: "3px 9px", borderRadius: 999, fontWeight: 600,
+    border: `1px solid ${alerta ? "var(--warn)" : "var(--border)"}`, color: alerta ? "var(--warn)" : "var(--text-muted)",
+  };
+}
+
 // Verificação diária das imagens: status de um período (dia/noite)
 const COR_ANALISE: Record<string, { bg: string; fg: string; rotulo: string }> = {
   OK: { bg: "var(--ok-bg)", fg: "var(--ok)", rotulo: "OK" },
@@ -200,6 +208,7 @@ export default function NVRCamerasGalleryModal({ machineId, nvrId, nvrName, eqTi
   const [rolarPara, setRolarPara] = useState<number | null>(null);
   const [filtro, setFiltro] = useState<Filtro>("todas");
   const [busca, setBusca] = useState("");
+  const [ferramentas, setFerramentas] = useState(false);
   // Celular: lista e detalhe não cabem lado a lado; mostra a lista e, ao tocar numa câmera, o detalhe (com "Voltar")
   const celular = useCelular();
   const [detalheCelular, setDetalheCelular] = useState(false);
@@ -799,6 +808,9 @@ ${AVISO_FORA_DA_NOITE}` : ""}`
     temImagem(c, "noite") ? "com noite" : "sem noite", c.captura_status === "FALHA" ? "falha captura" : null,
   ]));
   const travado = ocupado !== null || (lote !== null && !lote.fim);
+  const loteAndando = lote !== null && !lote.fim;
+  // Painel de capturas/importação: fechado por padrão; fica aberto enquanto um lote de capturas roda
+  const painelFerramentas = ferramentas || loteAndando;
 
   // Função (não componente): manter o <details> aberto entre as renderizações do lote
   const grupoLote = (tipo: Tipo, icone: React.ReactNode, titulo: string, falta: number, ajuda: string) => {
@@ -893,7 +905,7 @@ ${AVISO_FORA_DA_NOITE}` : ""}`
 
   return (
     <>
-      <Modal title={`Galeria e Gravações: ${nvrName}`} onClose={onClose} width="1200px">
+      <Modal title={`Galeria e Gravações: ${nvrName}`} onClose={onClose} cheia>
         {loading ? (
           <div style={{ padding: 40, textAlign: "center" }}>Carregando galeria...</div>
         ) : cameras.length === 0 ? (
@@ -907,19 +919,33 @@ ${AVISO_FORA_DA_NOITE}` : ""}`
             ) : leitura.emAndamento ? "A lista de câmeras aparece aqui em instantes." : "Nenhuma câmera lida neste NVR ainda."}
           </div>
         ) : (
-          <div style={celular ? { display: "flex", flexDirection: "column", margin: "0 -16px -16px" } : { display: "flex", flexDirection: "column", height: "80vh", margin: "-24px" }}>
-            {mostrarLista && (podeTestar || leitura.emAndamento) && (
-              <div style={{ padding: "10px 16px", borderBottom: "1px solid var(--border)", background: "var(--surface-50)" }}>
-                {barraLeitura}
+          <div style={celular ? { display: "flex", flexDirection: "column", margin: "0 -16px -16px" } : { display: "flex", flexDirection: "column", flex: 1, minHeight: 0, margin: "0 -24px -24px", borderTop: "1px solid var(--border)" }}>
+            {/* Uma linha só: leitura das câmeras, resumo das capturas e o botão que abre capturas/importação (fechado
+                por padrão, para a câmera e a gravação ficarem com o espaço da janela) */}
+            {mostrarLista && (
+              <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", padding: "8px 16px", borderBottom: "1px solid var(--border)", background: "var(--surface-50)" }}>
+                {!somenteLeitura && (
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 12 }}>
+                    <span style={resumoChip(faltaRef > 0)} title="Câmeras com referência ideal"><Image size={12} /> Referência {cameras.length - faltaRef}/{cameras.length}</span>
+                    {podeNoite && <span style={resumoChip(faltaNoite > 0)} title="Câmeras com imagem da noite"><Moon size={12} /> Noite {cameras.length - faltaNoite}/{cameras.length}</span>}
+                    <span style={resumoChip(alertasVerif > 0)} title="Verificação diária das imagens"><ScanEye size={12} /> Verificação {verificacao ? "ligada" : "desligada"}{alertasVerif > 0 ? ` (${alertasVerif} alerta${alertasVerif > 1 ? "s" : ""})` : ""}</span>
+                    {loteAndando && <span style={{ color: "var(--primary)", fontWeight: 600 }}>Capturando {lote!.done + (lote!.atual ? 1 : 0)}/{lote!.total}…</span>}
+                    <button className="btn btn-secondary btn-sm" onClick={() => setFerramentas(v => !v)} aria-expanded={painelFerramentas}
+                      style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                      {painelFerramentas ? <ChevronUp size={13} /> : <ChevronDown size={13} />} Capturas{isVms ? " e importação" : " e verificação"}
+                    </button>
+                  </div>
+                )}
+                {(podeTestar || leitura.emAndamento) && <div style={{ flex: "1 1 260px", minWidth: 0 }}>{barraLeitura}</div>}
               </div>
             )}
-            {isVms && !somenteLeitura && mostrarLista && (
+            {isVms && !somenteLeitura && mostrarLista && painelFerramentas && (
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap", padding: "10px 16px", borderBottom: "1px solid var(--border)", background: "var(--surface-50)" }}>
                 {botoesImportacaoVms}
               </div>
             )}
             {/* Ações em lote */}
-            {!somenteLeitura && mostrarLista && (
+            {!somenteLeitura && mostrarLista && painelFerramentas && (
               <div style={{ display: "flex", gap: 12, flexWrap: "wrap", padding: "14px 16px", borderBottom: "1px solid var(--border)", background: "var(--surface-50)" }}>
                 {grupoLote("ref", <Image size={15} color="#10b981" />, "Referência ideal", faltaRef,
                   "Anexada no e-mail quando a câmera fica offline. Ao vivo; câmera offline usa a gravação mais recente.")}

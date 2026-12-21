@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from fastapi import HTTPException
 
 from schemas import ProvisionarOnuRequest, RenomearOnuRequest
+from services.padroes_unm2000 import com_padroes
 from services.segredos_config import config_extra_para_agente
 
 PORTAS_WAN_PADRAO = ["fe1", "fe2", "fe3", "fe4", "ssid1"]
@@ -214,7 +215,7 @@ def _olt_do_pedido(equipamento, olt_ip: Optional[str]) -> Tuple[dict, Dict[str, 
     """(config para o agente, OLT escolhida). HTTPException se não for OLT FiberHome lida por Telnet."""
     if (equipamento.tipo or "").upper() != "OLT":
         raise HTTPException(status_code=400, detail="O equipamento não é uma OLT.")
-    cfg = config_extra_para_agente(equipamento.config_extra or {}) or {}
+    cfg = com_padroes(equipamento.tipo, config_extra_para_agente(equipamento.config_extra or {}) or {})
     if "unm" not in fabricante_olt(cfg):
         raise HTTPException(status_code=400, detail="Provisionamento de ONU só existe para OLT FiberHome lida por "
                                                     "Telnet (cadastro UNM2000 com a lista de OLTs).")
@@ -315,7 +316,7 @@ def montar_tarefa_reinicio(equipamento) -> Tuple[dict, str]:
     Devolve (tarefa, resumo)."""
     if (equipamento.tipo or "").upper() != "OLT":
         raise HTTPException(status_code=400, detail="O equipamento não é uma OLT.")
-    cfg = config_extra_para_agente(equipamento.config_extra or {}) or {}
+    cfg = com_padroes(equipamento.tipo, config_extra_para_agente(equipamento.config_extra or {}) or {})
     fabricante = fabricante_olt(cfg)
     if fabricante and "unm" not in fabricante:
         raise HTTPException(status_code=400, detail="Só a UNM2000 (FiberHome) tem serviços para reiniciar.")

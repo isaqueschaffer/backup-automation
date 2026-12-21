@@ -207,23 +207,35 @@ export default function EquipamentoFormModal({ machineId, agenteTipo, agendaMaqu
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
                 <div className="form-group" style={{ margin: 0 }}>
                   <label className="form-label">Usuário do Telnet</label>
-                  <input className="form-input" type="text" autoComplete="off"
+                  <input className="form-input" type="text" autoComplete="off" placeholder="GEPON (padrão)"
                     value={eqForm.telnet_usuario || ""}
                     onChange={e => setEqForm({ ...eqForm, telnet_usuario: e.target.value })} />
                 </div>
                 <div className="form-group" style={{ margin: 0 }}>
                   <label className="form-label">Senha do Telnet</label>
                   <input className="form-input" type="password" autoComplete="new-password"
-                    placeholder={eqForm.telnet_senha_definida ? "•••••• (vazio mantém)" : ""}
+                    placeholder={eqForm.telnet_senha_definida ? "•••••• (vazio mantém)" : "GEPON (padrão)"}
                     value={eqForm.telnet_senha || ""}
                     onChange={e => setEqForm({ ...eqForm, telnet_senha: e.target.value })} />
                 </div>
                 <div className="form-group" style={{ margin: 0 }}>
                   <label className="form-label">Senha enable</label>
                   <input className="form-input" type="password" autoComplete="new-password"
-                    placeholder={eqForm.telnet_senha_definida ? "•••••• (vazio mantém)" : "igual à do Telnet"}
+                    placeholder={eqForm.telnet_senha_definida ? "•••••• (vazio mantém)" : "GEPON (padrão)"}
                     value={eqForm.telnet_enable || ""}
                     onChange={e => setEqForm({ ...eqForm, telnet_enable: e.target.value })} />
+                </div>
+              </div>
+              <div className="form-group" style={{ marginTop: 12 }}>
+                <label className="form-label">Login da API da UNM2000 (pede um backup novo quando a cópia está antiga) — opcional</label>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                  <input className="form-input" type="text" autoComplete="off" placeholder="Usuário (padrão: Admin)"
+                    value={eqForm.api_usuario || ""}
+                    onChange={e => setEqForm({ ...eqForm, api_usuario: e.target.value })} />
+                  <input className="form-input" type="password" autoComplete="new-password"
+                    placeholder={eqForm.api_senha_definida ? "•••••• (vazio mantém)" : "Senha (padrão das Configurações)"}
+                    value={eqForm.api_senha || ""}
+                    onChange={e => setEqForm({ ...eqForm, api_senha: e.target.value })} />
                 </div>
               </div>
               <div className="form-group" style={{ marginTop: 12 }}>

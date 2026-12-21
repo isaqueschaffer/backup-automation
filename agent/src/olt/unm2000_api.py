@@ -76,23 +76,43 @@ def _status(url: str, sid: str) -> dict:
     return taskstatus if isinstance(taskstatus, dict) else {}
 
 
-def exportar_configuracao_unm2000(equipamento: dict):
+def _ligado(valor) -> bool:
+    return valor is True or (isinstance(valor, str) and valor.strip().lower() == "true")
+
+
+def exportar_no_manual(equipamento: dict) -> bool:
+    """Opção antiga (1.1.24): o backup manual sempre pede uma exportação antes de copiar."""
+    return _ligado(parse_config_extra(equipamento).get("exportar_no_manual"))
+
+
+def credenciais_api(equipamento: dict):
+    """(usuario, senha) do login na API da UNM2000 ou None. Desde a 1.2.11 vêm em `api_usuario`/`api_senha` do
+    config_extra (o servidor preenche com o padrão das Configurações quando o equipamento não tem os seus); antes,
+    o usuário/senha do equipamento com `exportar_no_manual` ligado."""
+    cfg = parse_config_extra(equipamento)
+    usuario = str(cfg.get("api_usuario") or "").strip()
+    senha = cfg.get("api_senha") or ""
+    if usuario and senha:
+        return usuario, senha
+    if _ligado(cfg.get("exportar_no_manual")):
+        usuario = (equipamento.get("username") or "").strip()
+        senha = equipamento.get("password") or ""
+        if usuario and senha:
+            return usuario, senha
+    return None
+
+
+def exportar_configuracao_unm2000(equipamento: dict, descricao: str = "Backup manual Trilan"):
     """Pede ao UNM2000 uma exportação completa da configuração e espera o zip novo aparecer.
-    Retorna True se gerou, None se a exportação não está configurada para este equipamento,
+    Retorna True se gerou, None se não há usuário/senha da API para este equipamento,
     False se falhou. Nunca levanta exceção."""
     try:
         cfg = parse_config_extra(equipamento)
-        exp_manual = cfg.get("exportar_no_manual")
-        habilitado = exp_manual is True or (isinstance(exp_manual, str) and exp_manual.strip().lower() == "true")
-        if not habilitado:
-            logging.info("  [UNM2000] Exportação manual não habilitada no painel: usando o zip existente.")
+        credenciais = credenciais_api(equipamento)
+        if not credenciais:
+            logging.info("  [UNM2000] Sem usuário/senha da API da UNM2000: não dá para pedir uma exportação.")
             return None
-
-        usuario = (equipamento.get("username") or "").strip()
-        senha = equipamento.get("password") or ""
-        if not usuario or not senha:
-            logging.error("  [UNM2000] Exportação habilitada, mas usuário/senha da API não cadastrados.")
-            return False
+        usuario, senha = credenciais
 
         host = str(cfg.get("host_api") or "").strip() or "127.0.0.1"
         porta = PORTA_PADRAO
@@ -119,7 +139,7 @@ def exportar_configuracao_unm2000(equipamento: dict):
                 return False
             time.sleep(INTERVALO_S)
 
-        _chamar(url, "ExportEMSCfg", sid, {"type": 0, "filedesc": "Backup manual Trilan"})
+        _chamar(url, "ExportEMSCfg", sid, {"type": 0, "filedesc": descricao})
         logging.info("  [UNM2000] Exportação solicitada ao UNM2000.")
 
         inicio_exp = time.monotonic()

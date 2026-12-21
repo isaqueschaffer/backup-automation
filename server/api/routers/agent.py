@@ -12,7 +12,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 from fastapi import APIRouter, Depends, UploadFile, File, HTTPException, Request, Query
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from auth import get_current_machine
 from database import encerrar_transacao, get_db, SessionLocal
@@ -67,6 +67,7 @@ from services.email_service import send_backup_report
 from services.backup_runs import attach_report_to_run, finish_queue_run
 from services.contas import maquina_bloqueada
 from services.segredos_config import config_extra_para_agente
+from services.padroes_unm2000 import com_padroes
 from services.camera_offline import aplicar_presenca, atualizar_presenca
 from services.analise_imagem import HORA_PADRAO_DIA, analisar_camera
 from services import historico
@@ -197,7 +198,7 @@ def equipamento_para_agente(machine: Machine, nvr: NVR) -> AgentEquipamento:
         ip=nvr.ip,
         username=nvr.username,
         password=decrypt(nvr.password),
-        config_extra=config_extra_para_agente(nvr.config_extra),
+        config_extra=com_padroes(nvr.tipo, config_extra_para_agente(nvr.config_extra), object_session(nvr)),
         cameras_config=_build_cameras_config(machine, nvr),
         id=str(nvr.id),
         agenda=agenda_do_equipamento(nvr, machine),
