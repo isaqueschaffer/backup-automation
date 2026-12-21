@@ -9,6 +9,36 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-21] — UNM2000: cópia antiga pede um backup novo; Telnet GEPON e login da API como padrão (agente 1.2.11)
+
+**Pedido:** na TRILAN SERVER OLT o backup (agendado e manual) só marcava `BACKUP_ANTIGO` quando a UNM2000 parava de
+exportar. O agente deve pedir o backup à UNM2000 quando a cópia estiver antiga, e o Telnet da UNM2000 deve vir com
+usuário, senha e enable GEPON, podendo o admin trocar.
+
+**O que mudou:**
+- Agente 1.2.11 (`olt/unm2000.py`, `olt/unm2000_api.py`): em qualquer backup (agendado ou manual), se o zip mais
+  recente da pasta estiver antigo, pede uma exportação pela API local da UNM2000 (a mesma de 23/10/2026: `Logon`,
+  `ExportEMSCfg`, espera o zip novo) e processa a pasta de novo. Sem login ou com falha, fica `BACKUP_ANTIGO` (com o
+  motivo sugerindo reiniciar os serviços). O login vem de `config_extra.api_usuario`/`api_senha`; a opção antiga
+  `exportar_no_manual` (usuário/senha do equipamento, exportação antes de todo backup manual) continua valendo. Não
+  roda no agente do Mikrotik (a API é local ao servidor da UNM2000).
+- Servidor (`services/padroes_unm2000.py`): a config que vai ao agente (e as tarefas de ONU) completa os campos vazios
+  das OLTs da UNM2000 com Telnet `GEPON`/`GEPON`/enable `GEPON` e o login padrão da API: usuário `Admin` e a senha das
+  Configurações (Setting `unm2000_api_senha`, cifrada). A senha padrão **não** fica no código (repositório espelhado em
+  um público): o super admin a grava uma vez em Configurações. Nada é gravado no equipamento: em branco vale o padrão.
+- Painel: Configurações ganhou "UNM2000: login padrão da API"; o formulário da UNM2000 ganhou "Login da API da
+  UNM2000" (opcional) e mostra "GEPON (padrão)" no Telnet, que deixou de ser obrigatório para monitorar as OLTs.
+
+**Arquivos:** `agent/src/olt/unm2000.py`, `agent/src/olt/unm2000_api.py`, `agent/tests/test_unm2000_exportar.py`,
+`server/api/services/padroes_unm2000.py`, `server/api/routers/agent.py`, `server/api/routers/settings_router.py`,
+`server/api/schemas.py`, `server/api/services/provisionamento_onu.py`, `server/api/tests/test_padroes_unm2000.py`,
+`server/dashboard/src/pages/Settings.tsx`, `server/dashboard/src/api/types.ts`,
+`server/dashboard/src/pages/Machines/MachineDetail/utils.ts`,
+`server/dashboard/src/pages/Machines/MachineDetail/components/EquipamentoFormModal.tsx`, `PROJECT_SPEC.md`.
+Versão 1.2.11.
+
+---
+
 ### [2026-12-21] — Reinício da UNM2000 sobe também os serviços parados (agente 1.2.10)
 
 **Problema:** no primeiro teste do botão "Reiniciar serviços da UNM2000" (SMURFS SERVER OLT, agente 1.2.9), o agente

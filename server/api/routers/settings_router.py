@@ -13,6 +13,7 @@ from schemas import SettingsResponse
 from services import senhas
 from services.smtp_segredo import CHAVE as CHAVE_SENHA_SMTP, cifrar_senha_smtp
 from services.email_service import resend_ativo
+from services import padroes_unm2000
 
 router = APIRouter(prefix="/api/v1/settings", tags=["settings"])
 
@@ -32,6 +33,8 @@ def _resposta(db: Session) -> SettingsResponse:
         retention_days=rows.get("retention_days"),
         resend_ativo=resend_ativo(),
         resend_remetente=((settings.RESEND_FROM or "").strip() or rows.get("smtp_email")) if resend_ativo() else None,
+        unm2000_api_usuario=(rows.get(padroes_unm2000.CHAVE_API_USUARIO) or padroes_unm2000.API_USUARIO_PADRAO),
+        unm2000_api_senha_definida=bool(rows.get(padroes_unm2000.CHAVE_API_SENHA)),
     )
 
 
@@ -43,7 +46,7 @@ def get_settings(db: Session = Depends(get_db)):
 
 @router.put("", response_model=SettingsResponse, dependencies=[Depends(verify_admin_token)])
 def update_settings(body: Dict[str, str], db: Session = Depends(get_db)):
-    """Altera as configurações do sistema (SMTP, retenção)."""
+    """Altera as configurações do sistema (SMTP, retenção, login padrão da API da UNM2000)."""
     nova_senha_admin = body.get(CHAVE_SENHA_ADMIN)
     if nova_senha_admin:
         if senhas.eh_hash_bcrypt(nova_senha_admin):
@@ -52,6 +55,9 @@ def update_settings(body: Dict[str, str], db: Session = Depends(get_db)):
             gravar_senha_admin(db, nova_senha_admin)
         except ValueError as e:
             raise HTTPException(status_code=422, detail=str(e))
+    # Padrão do login na API da UNM2000 (exportação quando o backup da pasta está antigo); em branco mantém o atual
+    padroes_unm2000.gravar_api_padrao(db, body.get(padroes_unm2000.CHAVE_API_USUARIO),
+                                      body.get(padroes_unm2000.CHAVE_API_SENHA))
     for key, value in body.items():
         if key not in ALLOWED_KEYS:
             continue

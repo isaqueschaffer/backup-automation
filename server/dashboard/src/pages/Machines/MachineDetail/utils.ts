@@ -247,6 +247,9 @@ export function buildEqPayload(
       // Senhas só vão se digitadas; em branco o servidor mantém a atual
       if (eqForm.telnet_senha) cfg.telnet_senha = eqForm.telnet_senha;
       if (eqForm.telnet_enable) cfg.telnet_enable = eqForm.telnet_enable;
+      // Login da API da UNM2000 (exportação quando a cópia está antiga); em branco = padrão das Configurações
+      cfg.api_usuario = (eqForm.api_usuario || "").trim();
+      if (eqForm.api_senha) cfg.api_senha = eqForm.api_senha;
       cfg.nomes_db_host = (eqForm.nomes_db_host || "").trim();
       cfg.nomes_db_usuario = (eqForm.nomes_db_usuario || "").trim();
       if (eqForm.nomes_db_senha) cfg.nomes_db_senha = eqForm.nomes_db_senha;
@@ -254,10 +257,7 @@ export function buildEqPayload(
       cfg.licenca_fim = eqForm.licenca_fim || "";
       const erroAcesso = aplicarAcessoRemoto(cfg, eqForm, agenteTipo, !!editingEqId);
       if (erroAcesso) return { error: erroAcesso };
-      if (cfg.olts) {
-        if (!cfg.telnet_usuario) return { error: "Para monitorar as OLTs, informe o usuário do Telnet." };
-        if (!eqForm.telnet_senha && !(editingEqId && eqForm.telnet_senha_definida)) return { error: "Para monitorar as OLTs, informe a senha do Telnet." };
-      }
+      // Telnet em branco = padrão GEPON / GEPON / enable GEPON (o servidor completa; desde 21/12/2026)
       payload.username = "unm2000";
       payload.password = "unm2000";
     } else if (eqForm.fabricante_olt === "HUAWEI" || eqForm.fabricante_olt === "VSOL") {

@@ -884,6 +884,9 @@ class SettingsResponse(BaseModel):
     # Envio pelo Resend (variáveis RESEND_API_KEY/RESEND_FROM do servidor; a chave nunca sai daqui)
     resend_ativo: bool = False
     resend_remetente: Optional[str] = None
+    # Login padrão da API da UNM2000 (a senha nunca sai: só se está definida)
+    unm2000_api_usuario: Optional[str] = None
+    unm2000_api_senha_definida: bool = False
 
 
 # ─────────────────────────────────────────────

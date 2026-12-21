@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { fetchSettings, updateSettings } from "../api/client";
 import { useToast } from "../components/Toast";
 import { apiErrorMessage } from "../utils/errors";
-import { Save, Mail, Lock, Database, UploadCloud } from "lucide-react";
+import { Save, Mail, Lock, Database, UploadCloud, Network } from "lucide-react";
 
 // Configurações da plataforma (só administrador da plataforma). Desde 26/11/2026 só o que é configuração:
 // e-mail de envio, retenção e senha. As versões do agente têm página própria (/versoes-agente).
@@ -14,11 +14,13 @@ type Form = {
   smtp_password: string;
   retention_days: string;
   admin_password_hash: string; // nome do campo no contrato da API: recebe a NOVA senha em texto (vira hash lá)
+  unm2000_api_usuario: string;
+  unm2000_api_senha: string; // só vai quando digitada; o GET nunca devolve
 };
 
 const VAZIO: Form = {
   smtp_server: "", smtp_port: "587", smtp_email: "", smtp_password: "",
-  retention_days: "30", admin_password_hash: "",
+  retention_days: "30", admin_password_hash: "", unm2000_api_usuario: "Admin", unm2000_api_senha: "",
 };
 
 export default function Settings() {
@@ -28,6 +30,7 @@ export default function Settings() {
   const [loadFailed, setLoadFailed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [resend, setResend] = useState<{ ativo: boolean; remetente: string | null }>({ ativo: false, remetente: null });
+  const [senhaUnmDefinida, setSenhaUnmDefinida] = useState(false);
   const { toast } = useToast();
 
   const carregar = () => {
@@ -36,7 +39,8 @@ export default function Settings() {
     fetchSettings()
       .then((data: Record<string, string | boolean | null>) => {
         // resend_* só informam (vêm das variáveis do servidor) e ficam fora do formulário
-        const { resend_ativo, resend_remetente, ...campos } = data;
+        const { resend_ativo, resend_remetente, unm2000_api_senha_definida, ...campos } = data;
+        setSenhaUnmDefinida(unm2000_api_senha_definida === true);
         setResend({ ativo: resend_ativo === true, remetente: typeof resend_remetente === "string" ? resend_remetente : null });
         const lido = { ...VAZIO, ...Object.fromEntries(Object.entries(campos).filter(([, v]) => v !== null)) } as Form;
         setForm(lido);
@@ -65,7 +69,8 @@ export default function Settings() {
         if (form[k] && form[k] !== salvo[k]) payload[k] = form[k];
       }
       await updateSettings(payload);
-      const limpo = { ...form, smtp_password: "", admin_password_hash: "" };
+      if (payload.unm2000_api_senha) setSenhaUnmDefinida(true);
+      const limpo = { ...form, smtp_password: "", admin_password_hash: "", unm2000_api_senha: "" };
       setForm(limpo);
       setSalvo(limpo);
       toast("Configurações salvas!", "success");
@@ -92,7 +97,7 @@ export default function Settings() {
       <div className="page-header">
         <div>
           <h1 className="page-title">Configurações</h1>
-          <p className="page-subtitle">E-mail de envio dos relatórios, tempo de guarda dos backups e senha da plataforma</p>
+          <p className="page-subtitle">E-mail de envio dos relatórios, tempo de guarda dos backups, acesso padrão da UNM2000 e senha da plataforma</p>
         </div>
         <div className="flex gap-2" style={{ alignItems: "center" }}>
           {alterado && <span className="text-sm text-muted">Alterações não salvas</span>}
@@ -151,6 +156,28 @@ export default function Settings() {
             de cada máquina e os backups guardados ficam sempre; o mínimo é 7 dias e 0 desliga. A cópia no OneDrive
             não é apagada.
           </p>
+        </section>
+
+        <section className="card" aria-labelledby="cfg-unm2000">
+          <div className="section-title" id="cfg-unm2000"><Network size={15} />UNM2000: login padrão da API</div>
+          <p className="text-sm text-muted" style={{ marginTop: -4, marginBottom: 14 }}>
+            Quando o backup acha a cópia da UNM2000 antiga, o agente (1.2.11 ou mais novo) entra na API da UNM2000 com
+            este login e pede uma exportação nova. Vale para os equipamentos UNM2000 sem login próprio no cadastro.
+            O Telnet das OLTs usa GEPON / GEPON / enable GEPON quando o equipamento não tem os seus.
+          </p>
+          <div className="flex gap-3" style={{ flexWrap: "wrap" }}>
+            <div className="form-group" style={{ flex: "1 1 180px", marginBottom: 0 }}>
+              <label className="form-label" htmlFor="cfg-unm-usuario">Usuário</label>
+              <input id="cfg-unm-usuario" className="form-input" autoComplete="off"
+                value={form.unm2000_api_usuario} onChange={mudar("unm2000_api_usuario")} />
+            </div>
+            <div className="form-group" style={{ flex: "1 1 180px", marginBottom: 0 }}>
+              <label className="form-label" htmlFor="cfg-unm-senha">Senha</label>
+              <input id="cfg-unm-senha" className="form-input" type="password" autoComplete="new-password"
+                placeholder={senhaUnmDefinida ? "•••••• (em branco = manter)" : "Não definida: sem exportação automática"}
+                value={form.unm2000_api_senha} onChange={mudar("unm2000_api_senha")} />
+            </div>
+          </div>
         </section>
 
         <section className="card" aria-labelledby="cfg-seguranca">

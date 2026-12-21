@@ -694,6 +694,8 @@ export interface Settings {
   retention_days: string | null;
   resend_ativo: boolean; // envio pelo Resend ligado (RESEND_API_KEY no servidor)
   resend_remetente: string | null;
+  unm2000_api_usuario?: string | null; // login padrão da API da UNM2000 (desde 21/12/2026)
+  unm2000_api_senha_definida?: boolean;
 }
 
 // Cliente: a empresa atendida (Cliente → Máquinas → Equipamentos)
