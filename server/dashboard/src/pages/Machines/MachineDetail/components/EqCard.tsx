@@ -1,4 +1,4 @@
-import { Activity, Archive, Cable, CalendarClock, CloudLightning, Download, Edit2, FileText, FolderOpen, Image, MonitorCheck, Pause, Phone, PlugZap, RadioTower, RefreshCw, Siren, Trash2 } from "lucide-react";
+import { Activity, Archive, Cable, CalendarClock, CloudLightning, Download, Edit2, FileText, FolderOpen, Image, MonitorCheck, Pause, Phone, PlugZap, RadioTower, RefreshCw, RotateCcw, Siren, Trash2 } from "lucide-react";
 import MenuAcoes from "../../../../components/MenuAcoes";
 import { useState } from "react";
 import { NVR } from "../../../../api/types";
@@ -75,7 +75,14 @@ Testado em ${fmtDate(st.testado_em)}`.trim()
   );
 }
 
-export default function EqCard({ eq, machineId, sobDemandaCliente, agendaMaquina, somenteLeitura, podeBackup = !somenteLeitura, podeTestar = !somenteLeitura, onDelete, onViewCameras, onViewTelemetry, onViewOlt, onTestConexao, onViewAlarmes, onViewAntenas, onViewHikCentral, onViewPabx, onEdit, onToggleActive, onBackupAgora }: {
+/** OLT gerenciada pela UNM2000 (FiberHome): fabricante UNM2000 ou sem fabricante (o padrão do cadastro de OLT). */
+function ehUnm2000(eq: NVR) {
+  if (eq.tipo !== "OLT") return false;
+  const fabricante = String(eq.config_extra?.fabricante_olt || "").toUpperCase();
+  return !fabricante || fabricante.includes("UNM");
+}
+
+export default function EqCard({ eq, destacado = false, machineId, sobDemandaCliente, agendaMaquina, somenteLeitura, podeBackup = !somenteLeitura, podeTestar = !somenteLeitura, onDelete, onViewCameras, onViewTelemetry, onViewOlt, onTestConexao, onViewAlarmes, onViewAntenas, onViewHikCentral, onViewPabx, onEdit, onToggleActive, onBackupAgora, onReiniciarUnm }: {
   eq: NVR;
   machineId?: string;
   sobDemandaCliente?: boolean;
@@ -86,9 +93,13 @@ export default function EqCard({ eq, machineId, sobDemandaCliente, agendaMaquina
   podeBackup?: boolean;
   podeTestar?: boolean;
   onDelete: () => void;
+  /** Veio de uma notificação: o cartão fica destacado por alguns segundos */
+  destacado?: boolean;
   onViewCameras?: () => void;
   onViewTelemetry?: () => void;
   onViewOlt?: () => void;
+  /** Só o super admin, em OLT UNM2000: reinicia os serviços da UNM2000 (quando ela para de exportar o backup) */
+  onReiniciarUnm?: () => void;
   onTestConexao?: () => void;
   onViewAlarmes?: () => void;
   onViewAntenas?: () => void;
@@ -139,7 +150,7 @@ export default function EqCard({ eq, machineId, sobDemandaCliente, agendaMaquina
   };
 
   return (
-    <div style={{
+    <div id={`eq-card-${eq.id}`} className={destacado ? "eq-destacado" : undefined} style={{
       background: "var(--surface-2, rgb(var(--tinta) / 0.03))",
       border: "1px solid var(--border)", borderRadius: "var(--radius)",
       padding: "16px 20px", display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap",
@@ -279,6 +290,11 @@ export default function EqCard({ eq, machineId, sobDemandaCliente, agendaMaquina
                 rotulo: "Fazer backup só deste",
                 icone: <CloudLightning size={14} />,
                 onClick: onBackupAgora,
+              }] : []),
+              ...(onReiniciarUnm && ehUnm2000(eq) ? [{
+                rotulo: "Reiniciar serviços da UNM2000",
+                icone: <RotateCcw size={14} />,
+                onClick: onReiniciarUnm,
               }] : []),
               ...(somenteLeitura ? [] : [
                 {

@@ -399,3 +399,72 @@ def test_reinicio_da_unm2000_so_para_agente_1_2_7_ou_mais():
         assert ajustar_reinicio({"reiniciar_unm2000": True}, versao)["reiniciar_unm2000"] is esperado, versao
     assert ajustar_reinicio({}, "1.2.7").get("reiniciar_unm2000") is None
 
+
+
+# ─── reinício avulso da UNM2000 (botão do super admin, agente 1.2.9) ─────
+
+def test_tarefa_de_reinicio_so_para_unm2000():
+    tarefa, resumo = po.montar_tarefa_reinicio(_olt())
+    assert tarefa["acao"] == "REINICIAR_UNM2000" and tarefa["olt_ip"] == "10.0.0.1"
+    assert "senha" not in tarefa and "usuario" not in tarefa and "comandos" not in tarefa
+    assert resumo == "UNM2000 'UNM'"
+    # cadastro só de backup (sem a lista de OLTs) também reinicia
+    so_backup = _olt(olts="", fabricante_olt="")
+    so_backup.ip = "127.0.0.1"
+    assert po.montar_tarefa_reinicio(so_backup)[0]["olt_ip"] == "127.0.0.1"
+    for errado in (_olt(fabricante_olt="VSOL"), _olt(tipo="NVR")):
+        with pytest.raises(HTTPException) as e:
+            po.montar_tarefa_reinicio(errado)
+        assert e.value.status_code == 400
+
+
+def test_ping_entrega_reinicio_so_ao_agente_1_2_9(monkeypatch):
+    from routers import agent
+    monkeypatch.setattr(agent, "_read_request_flags", lambda mid: (False, False))
+    for recursos, entregue in ((frozenset({"provisionar_onu", "renomear_onu", "reiniciar_unm2000"}), True),
+                               (frozenset({"provisionar_onu", "renomear_onu"}), False)):
+        mid = str(uuid.uuid4())
+        entry = {"task": {"acao": "REINICIAR_UNM2000"}, "event": asyncio.Event(), "result": None, "sent": False}
+        agent.pending_onu_tasks[mid] = entry
+        agent.recursos_do_agente[mid] = recursos
+        try:
+            resp = asyncio.run(agent._pedido_pendente(mid, mid, False, False, False, False, False))
+            if entregue:
+                assert resp.onu_task["acao"] == "REINICIAR_UNM2000"
+            else:
+                # agente antigo trataria como provisionamento: não recebe a tarefa
+                assert resp is None or not getattr(resp, "onu_task", None)
+                assert entry["event"].is_set() and "1.2.9" in entry["result"].mensagem
+        finally:
+            agent.pending_onu_tasks.pop(mid, None)
+            agent.recursos_do_agente.pop(mid, None)
+
+
+def test_rota_reiniciar_unm2000(rota):
+    from routers.agent import pending_onu_tasks
+    equipamentos, registros = rota
+    mid = uuid.uuid4()
+
+    async def cenario():
+        tarefa = asyncio.create_task(equipamentos.reiniciar_unm2000(
+            machine_id=mid, id=uuid.uuid4(), db=SimpleNamespace(close=lambda: None), ctx=_ctx()))
+        for _ in range(500):
+            if str(mid) in pending_onu_tasks:
+                break
+            await asyncio.sleep(0.01)
+        entry = pending_onu_tasks[str(mid)]
+        assert entry["task"]["acao"] == "REINICIAR_UNM2000"
+        entry["result"] = ProvisionarOnuResultado(sucesso=True, mensagem="UNM2000: reinicio disparado.")
+        entry["event"].set()
+        return await tarefa
+
+    resp = asyncio.run(cenario())
+    assert resp.sucesso and resp.modo == "REINICIAR_UNM2000"
+    assert registros and "reinício dos serviços da UNM2000 'UNM'" in registros[0][2]
+
+
+def test_reiniciar_unm2000_so_super_admin_no_mcp():
+    import main
+    from mcp_server.ferramentas import montar_catalogo
+    f = next(f for f in montar_catalogo(main.app) if f.nome == "reiniciar_unm2000")
+    assert f.metodo == "POST" and not f.leitura and f.so_super

@@ -309,6 +309,25 @@ def montar_tarefa_renomear(equipamento, p: RenomearOnuRequest) -> Tuple[dict, st
                     + (f" (antes: \"{anterior}\")" if anterior else ""))
 
 
+def montar_tarefa_reinicio(equipamento) -> Tuple[dict, str]:
+    """Tarefa REINICIAR_UNM2000 (botão do super admin; agente >= 1.2.9): o agente do servidor da UNM2000 só reinicia
+    os serviços dela, sem Telnet nem nome. Serve para quando a UNM2000 para de exportar o backup automático.
+    Devolve (tarefa, resumo)."""
+    if (equipamento.tipo or "").upper() != "OLT":
+        raise HTTPException(status_code=400, detail="O equipamento não é uma OLT.")
+    cfg = config_extra_para_agente(equipamento.config_extra or {}) or {}
+    fabricante = fabricante_olt(cfg)
+    if fabricante and "unm" not in fabricante:
+        raise HTTPException(status_code=400, detail="Só a UNM2000 (FiberHome) tem serviços para reiniciar.")
+    hosts = hosts_da_config(cfg)
+    tarefa = {
+        "acao": "REINICIAR_UNM2000", "equipamento_id": str(equipamento.id), "equipamento": equipamento.name,
+        "olt": "UNM2000", "olt_ip": hosts[0]["ip"] if hosts else (equipamento.ip or ""), "indice": "",
+        "modo": "REINICIAR_UNM2000", "mascarar": [],
+    }
+    return tarefa, f"UNM2000 '{equipamento.name}'"
+
+
 def resumo(dados: dict) -> str:
     """Texto curto (sem senha) para o log da máquina e a Auditoria."""
     extra = "" if dados["modo"] == "SO_AUTORIZAR" else f", VLAN {dados['vlan']}"

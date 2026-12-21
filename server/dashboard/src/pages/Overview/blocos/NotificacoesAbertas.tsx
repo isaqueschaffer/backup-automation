@@ -4,6 +4,7 @@ import { Bell } from "lucide-react";
 import { fetchNotificacoes } from "../../../api/client";
 import { Notificacao, TipoNotificacao } from "../../../api/types";
 import { fmtDate } from "../../../utils/date";
+import { linkNotificacao } from "../../../utils/notificacoes";
 import { useEdicaoWidget } from "../../Dashboards/edicaoWidget";
 import { WidgetInstancia } from "../../Dashboards/types";
 import { useMaquinasVisaoGeral } from "../dados";
@@ -91,12 +92,14 @@ export default function NotificacoesAbertas({ widget }: { widget: WidgetInstanci
                 {fmtDate(n.criado_em, { short: true })}
               </span>
             );
-            return n.machine_id ? (
+            const destino = linkNotificacao(n);
+            return destino ? (
               <button
                 key={n.id}
                 type="button"
                 className={`notif-item ${tom}`}
-                onClick={() => navigate(`/maquinas/${n.machine_id}`)}
+                title="Ir para o equipamento"
+                onClick={() => navigate(destino)}
               >
                 {conteudo}
                 {quando}

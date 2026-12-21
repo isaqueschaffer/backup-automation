@@ -451,15 +451,19 @@ async def _pedido_pendente(machine_id, machine_id_str: str, em_backup: bool, sup
         comando["event"].set()
 
     # Provisionar ONU: leva a senha Telnet da OLT e a senha PPPoE; só vai a quem declara "provisionar_onu" (>= 1.2.2).
-    # Renomear (só o nome na UNM2000, sem Telnet): só a quem declara "renomear_onu" (>= 1.2.4)
+    # Renomear (só o nome na UNM2000, sem Telnet): só a quem declara "renomear_onu" (>= 1.2.4). Reiniciar a UNM2000
+    # (botão do super admin): só a quem declara "reiniciar_unm2000" (>= 1.2.9); um agente anterior trataria a tarefa
+    # como provisionamento
     pedido_onu = pending_onu_tasks.get(machine_id_str)
     if pedido_onu is not None and not pedido_onu.get("sent", False):
         pedido_onu["sent"] = True
-        renomear = pedido_onu["task"].get("acao") == "RENOMEAR"
-        recurso, versao = ("renomear_onu", "1.2.4") if renomear else ("provisionar_onu", "1.2.2")
+        acao = pedido_onu["task"].get("acao")
+        recurso, versao, oque = {
+            "RENOMEAR": ("renomear_onu", "1.2.4", "renomeia ONU"),
+            "REINICIAR_UNM2000": ("reiniciar_unm2000", "1.2.9", "reinicia a UNM2000 pelo painel"),
+        }.get(acao, ("provisionar_onu", "1.2.2", "provisiona ONU"))
         if recurso in recursos_do_agente.get(machine_id_str, frozenset()):
             return PingResponse(status="ok", restart=False, backup=False, onu_task=pedido_onu["task"])
-        oque = "renomeia ONU" if renomear else "provisiona ONU"
         pedido_onu["result"] = ProvisionarOnuResultado(
             sucesso=False, mensagem=f"O agente desta máquina é anterior à {versao} e não {oque}: atualize o agente.")
         pedido_onu["event"].set()

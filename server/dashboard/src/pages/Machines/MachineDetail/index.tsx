@@ -3,7 +3,7 @@ import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import {
   fetchCustomer, fetchMachine, fetchMachineLogs, fetchEquipamentos, createEquipamento, updateEquipamento,
   deleteEquipamento, updateMachine, rotateMachineKey, fetchBackups, restartMachineAgent, triggerMachineBackup,
-  triggerEquipamentoBackup, marcarDiscoVazio,
+  triggerEquipamentoBackup, marcarDiscoVazio, reiniciarUnm2000,
 } from "../../../api/client";
 import { AgentLog, Backup, Machine, EqForm, NVR, NVRTelemetry, TipoEquipamento } from "../../../api/types";
 import { useToast } from "../../../components/Toast";
@@ -36,7 +36,7 @@ import AntenasModal from "./components/AntenasModal";
 import HikCentralModal from "./components/HikCentralModal";
 import PabxModal from "./components/PabxModal";
 import HistoricoAba from "./historico/HistoricoAba";
-import { usePodeTestar, useSomenteLeitura } from "../../../contexts/AuthContext";
+import { usePodeTestar, useSomenteLeitura, useSuperAdmin } from "../../../contexts/AuthContext";
 import AbrirChamadoModal from "../../../components/glpi/AbrirChamadoModal";
 import { useGlpiAtivo } from "../../../components/glpi/useGlpiAtivo";
 
@@ -47,6 +47,7 @@ export default function MachineDetail() {
   const somenteLeitura = useSomenteLeitura("equipamentos");
   const podeBackup = !useSomenteLeitura("backups");
   const podeTestar = usePodeTestar();
+  const superAdmin = useSuperAdmin();
   const glpiAtivo = useGlpiAtivo();
   const [abrirChamado, setAbrirChamado] = useState(false);
   const { id } = useParams<{ id: string }>();
@@ -90,7 +91,7 @@ export default function MachineDetail() {
   const [showEqModal, setShowEqModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   // Galeria e Gravações (fotos e gravação das câmeras); canal/câmera iniciais vêm do link do dashboard
-  const [showNVRCamerasModal, setShowNVRCamerasModal] = useState<{ show: boolean, nvrId: string, nvrName: string, eqTipo: TipoEquipamento, analiseAtiva?: boolean, canalInicial?: number | null, cameraInicial?: string | null }>({ show: false, nvrId: "", nvrName: "", eqTipo: "NVR" });
+  const [showNVRCamerasModal, setShowNVRCamerasModal] = useState<{ show: boolean, nvrId: string, nvrName: string, eqTipo: TipoEquipamento, analiseAtiva?: boolean, canalInicial?: number | null, cameraInicial?: string | null, canalGaleria?: number | null }>({ show: false, nvrId: "", nvrName: "", eqTipo: "NVR" });
   const [showTelemetryModal, setShowTelemetryModal] = useState<{ show: boolean, nvrId: string, nvrName: string, telemetry: NVRTelemetry | null | undefined }>({ show: false, nvrId: "", nvrName: "", telemetry: null });
   const [showOltModal, setShowOltModal] = useState<{ nvrId: string, nvrName: string } | null>(null);
   const [showAlarmesModal, setShowAlarmesModal] = useState<{ nvrId: string, nvrName: string } | null>(null);
@@ -228,25 +229,59 @@ export default function MachineDetail() {
     return () => { cancelled = true; clearInterval(t); };
   }, [fastPoll, id]);
 
-  // Link do widget de câmeras do dashboard (?galeria=<equipamento>&canal=<n>&camera=<nome>): abre a Galeria e
-  // Gravações já na câmera e tira os parâmetros da URL (recarregar a página não reabre a janela)
+  // Links que levam a um equipamento desta máquina; a página abre a janela pedida e tira os parâmetros da URL
+  // (recarregar a página não reabre a janela):
+  // - widget de câmeras do dashboard: ?galeria=<equipamento>&canal=<canal no relatório>&camera=<nome>
+  // - notificações: ?equipamento=<id>&abrir=<galeria|alarmes|onus|antenas|pabx>&canal_galeria=<canal na Galeria>;
+  //   o cartão do equipamento é rolado até a vista e fica destacado por alguns segundos
   const galeriaDaUrl = busca.get("galeria");
+  const equipamentoDaUrl = busca.get("equipamento");
+  const [eqDestacado, setEqDestacado] = useState<string | null>(null);
   useEffect(() => {
-    if (!galeriaDaUrl || loading) return;
-    const eq = equipamentos.find(e => e.id === galeriaDaUrl);
+    const alvo = galeriaDaUrl || equipamentoDaUrl;
+    if (!alvo || loading) return;
+    const eq = equipamentos.find(e => e.id === alvo);
     if (eq) {
-      const canal = Number(busca.get("canal"));
-      setShowNVRCamerasModal({
-        show: true, nvrId: eq.id, nvrName: eq.name, eqTipo: eq.tipo, analiseAtiva: !!eq.analise_imagem_ativa,
-        canalInicial: busca.get("canal") && Number.isFinite(canal) ? canal : null, cameraInicial: busca.get("camera"),
-      });
+      const numero = (chave: string) => {
+        const v = busca.get(chave);
+        return v && Number.isFinite(Number(v)) ? Number(v) : null;
+      };
+      const janela = galeriaDaUrl ? "galeria" : busca.get("abrir");
+      if (!galeriaDaUrl) {
+        setEquipamentosAberto(true);
+        setGruposFechados(prev => { const prox = new Set(prev); prox.delete(eq.tipo); return prox; });
+        setEqDestacado(eq.id);
+      }
+      if (janela === "galeria" && ["NVR", "DIGIFORT", "DEFENSE"].includes(eq.tipo)) {
+        setShowNVRCamerasModal({
+          show: true, nvrId: eq.id, nvrName: eq.name, eqTipo: eq.tipo, analiseAtiva: !!eq.analise_imagem_ativa,
+          canalInicial: numero("canal"), cameraInicial: busca.get("camera"), canalGaleria: numero("canal_galeria"),
+        });
+      } else if (janela === "alarmes") {
+        setShowAlarmesModal({ nvrId: eq.id, nvrName: eq.name });
+      } else if (janela === "onus" && eq.tipo === "OLT") {
+        setShowOltModal({ nvrId: eq.id, nvrName: eq.name });
+      } else if (janela === "antenas") {
+        setShowAntenasModal(eq.id);
+      } else if (janela === "pabx") {
+        setShowPabxModal({ nvrId: eq.id, nvrName: eq.name });
+      }
     } else {
-      toast("Equipamento da câmera não encontrado nesta máquina.", "error");
+      toast("Equipamento não encontrado nesta máquina (pode ter sido removido).", "error");
     }
     const resto = new URLSearchParams(busca);
-    ["galeria", "canal", "camera"].forEach(k => resto.delete(k));
+    ["galeria", "canal", "camera", "equipamento", "abrir", "canal_galeria"].forEach(k => resto.delete(k));
     setBusca(resto, { replace: true });
-  }, [galeriaDaUrl, loading, equipamentos, busca, setBusca, toast]);
+  }, [galeriaDaUrl, equipamentoDaUrl, loading, equipamentos, busca, setBusca, toast]);
+
+  // Cartão do equipamento vindo de uma notificação: rola até ele e tira o destaque depois de alguns segundos
+  useEffect(() => {
+    if (!eqDestacado) return;
+    const quadro = requestAnimationFrame(() =>
+      document.getElementById(`eq-card-${eqDestacado}`)?.scrollIntoView({ behavior: "smooth", block: "center" }));
+    const fim = setTimeout(() => setEqDestacado(null), 6000);
+    return () => { cancelAnimationFrame(quadro); clearTimeout(fim); };
+  }, [eqDestacado]);
 
   // Câmeras avulsas (tipo CAMERA) não aparecem mais na tela: o teste de imagem é feito na Galeria
   const otherEquipamentos = equipamentos.filter(e => e.tipo !== "CAMERA");
@@ -463,6 +498,26 @@ export default function MachineDetail() {
     } catch (e) { toast(apiErrorMessage(e, "Erro ao solicitar o backup do equipamento."), "error"); }
   };
 
+  // Só o super admin: reinicia os serviços da UNM2000 (quando ela para de exportar o backup automático)
+  const handleReiniciarUnm = async (eq: NVR) => {
+    if (!(await confirmar({
+      title: "Reiniciar os serviços da UNM2000",
+      message: `Reiniciar agora os serviços do Windows da UNM2000 "${eq.name}" no servidor dela?\n\n` +
+        "A gerência da UNM2000 fica fora por alguns minutos (a OLT e a internet dos clientes não param). O agente " +
+        "para cada serviço, espera parar e sobe na ordem inversa. Se algum não subir, é preciso iniciá-lo no " +
+        "services.msc do servidor. O andamento aparece no histórico de eventos desta máquina. (Agente 1.2.9 ou mais.)",
+      confirmLabel: "Reiniciar",
+      variant: "danger",
+    }))) return;
+    toast("Pedido enviado: aguardando o agente (até 2 min)...", "info");
+    try {
+      const r = await reiniciarUnm2000(id!, eq.id);
+      toast(r.mensagem || (r.sucesso ? "Reinício da UNM2000 disparado." : "A UNM2000 não foi reiniciada."),
+        r.sucesso ? "success" : "error");
+      load(true);
+    } catch (e) { toast(apiErrorMessage(e, "Erro ao pedir o reinício da UNM2000."), "error"); }
+  };
+
   // is_online calculado no servidor — elimina bugs de fuso horário no navegador
   const isAgentOnline = !!(machine && machine.active && machine.is_online);
 
@@ -575,6 +630,7 @@ export default function MachineDetail() {
                     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                       {g.itens.map(eq => (
                         <EqCard key={eq.id} eq={eq}
+                          destacado={eqDestacado === eq.id}
                           machineId={id}
                           sobDemandaCliente={Boolean(customerSobDemanda)}
                           agendaMaquina={machine ? agendaDosCampos(machine) : undefined}
@@ -586,6 +642,7 @@ export default function MachineDetail() {
                           onViewCameras={() => setShowNVRCamerasModal({ show: true, nvrId: eq.id, nvrName: eq.name, eqTipo: eq.tipo, analiseAtiva: !!eq.analise_imagem_ativa })}
                           onViewTelemetry={() => setShowTelemetryModal({ show: true, nvrId: eq.id, nvrName: eq.name, telemetry: eq.last_telemetry_status })}
                           onViewOlt={() => setShowOltModal({ nvrId: eq.id, nvrName: eq.name })}
+                          onReiniciarUnm={superAdmin ? () => handleReiniciarUnm(eq) : undefined}
                           onTestConexao={() => setTesteConexao({ eqId: eq.id, eqNome: eq.name, eqTipo: eq.tipo, origem: "card" })}
                           onViewAlarmes={() => setShowAlarmesModal({ nvrId: eq.id, nvrName: eq.name })}
                           onViewAntenas={() => setShowAntenasModal(eq.id)}
@@ -672,6 +729,7 @@ export default function MachineDetail() {
           analiseAtiva={showNVRCamerasModal.analiseAtiva}
           canalInicial={showNVRCamerasModal.canalInicial}
           cameraInicial={showNVRCamerasModal.cameraInicial}
+          canalGaleria={showNVRCamerasModal.canalGaleria}
           dataGravacao={(() => {
             const eq = equipamentos.find(e => e.id === showNVRCamerasModal.nvrId);
             return eq?.gravacao_lida_em || eq?.ultimo_backup_em || machine.last_backup_at || null;

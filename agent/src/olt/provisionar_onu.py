@@ -8,7 +8,11 @@ recusar ou nao responder. A senha PPPoE (lista `mascarar`) nunca vai ao log nem 
 Nome da ONU (agente >= 1.2.4, recurso "renomear_onu"): a tarefa com `nome` grava, depois dos comandos, o nome na
 UNM2000 (banco MySQL local, unm_nomes.gravar_nome); a tarefa com `acao` = "RENOMEAR" so grava o nome, sem Telnet.
 Com `reiniciar_unm2000` (>= 1.2.5), depois do nome gravado reinicia os servicos da UNM2000 (unm_servico), que so
-mostra o nome novo na tela depois de recarregar."""
+mostra o nome novo na tela depois de recarregar.
+
+Reinicio avulso (agente >= 1.2.9, recurso "reiniciar_unm2000"): a tarefa com `acao` = "REINICIAR_UNM2000" (botao do
+super admin no painel) so reinicia os servicos da UNM2000, sem Telnet nem nome: usada quando a UNM2000 para de exportar
+o backup automatico."""
 import logging
 import re
 
@@ -82,9 +86,25 @@ def executar_renomeacao(task: dict, gravar=None, reiniciar=None) -> dict:
             "mensagem": (f"ONU {task.get('indice')}: {msg}.{extra}" if ok else f"Nome nao gravado: {msg}.")[:500]}
 
 
+def executar_reinicio(task: dict, reiniciar=None) -> dict:
+    """So o reinicio dos servicos da UNM2000 (`acao` = REINICIAR_UNM2000). O reinicio roda em segundo plano: o
+    resultado diz se foi disparado e quais servicos; o andamento vai ao log. Nunca levanta erro."""
+    from src.olt.unm_servico import reiniciar_unm2000
+    try:
+        nomes = task.get("servicos_unm2000") if isinstance(task.get("servicos_unm2000"), list) else None
+        ok, msg = reiniciar() if reiniciar else reiniciar_unm2000(nomes=nomes)
+    except Exception as e:
+        ok, msg = False, str(e)
+    logging.info(f"[UNM2000] Reinicio pedido pelo painel: {msg}")
+    return {"sucesso": ok, "familia": None, "saida": [], "nome_aplicado": None,
+            "mensagem": (f"UNM2000: {msg}." if ok else f"UNM2000 NAO reiniciada: {msg}.")[:500]}
+
+
 def executar_provisionamento(task: dict, abrir=abrir_sessao, gravar=None, reiniciar=None) -> dict:
     """{'sucesso', 'mensagem', 'familia', 'saida': [{'comando', 'resposta', 'ok'}], 'nome_aplicado'}. Nunca levanta
     erro. Com `nome` na tarefa, grava o nome na UNM2000 depois que a OLT aceitou todos os comandos."""
+    if task.get("acao") == "REINICIAR_UNM2000":
+        return executar_reinicio(task, reiniciar)
     if task.get("acao") == "RENOMEAR":
         return executar_renomeacao(task, gravar, reiniciar)
     resultado = _executar_comandos(task, abrir)

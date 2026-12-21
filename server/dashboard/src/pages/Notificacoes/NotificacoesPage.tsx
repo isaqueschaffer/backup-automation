@@ -1,5 +1,6 @@
 import { useAutoAtualizar } from "../../utils/useAutoAtualizar";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { AlertTriangle, Bell, ChevronDown, ChevronRight, Pencil, Plus, Power, PowerOff, Siren, Trash2, Unplug, VideoOff } from "lucide-react";
 import {
   apagarNotificacaoPersonalizada,
@@ -25,7 +26,7 @@ import { useToast } from "../../components/Toast";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { usePodeTestar, useSomenteLeitura, useSuperAdmin } from "../../contexts/AuthContext";
 import { fmtDate } from "../../utils/date";
-import { COR_NOTIFICACAO, ICONE_NOTIFICACAO, LABEL_NOTIFICACAO } from "../../utils/notificacoes";
+import { COR_NOTIFICACAO, ICONE_NOTIFICACAO, LABEL_NOTIFICACAO, linkNotificacao } from "../../utils/notificacoes";
 import { eqCor, eqIcone, eqRotulo } from "../Machines/MachineDetail/components/eqTipos";
 import NotificacaoPersonalizadaFormModal from "./NotificacaoPersonalizadaFormModal";
 import MinhasNotificacoesCard from "./MinhasNotificacoesCard";
@@ -86,6 +87,7 @@ export default function NotificacoesPage() {
   const podeEscolherEmails = podeTestar && !superAdmin;
 
   const [abertas, setAbertas] = useState<Notificacao[]>([]);
+  const navigate = useNavigate();
   const [config, setConfig] = useState<ConfiguracaoNotificacao[]>([]);
   const [personalizadas, setPersonalizadas] = useState<NotificacaoPersonalizada[]>([]);
   const [cameras, setCameras] = useState<EquipamentoCamerasNotificacao[]>([]);
@@ -283,14 +285,14 @@ export default function NotificacoesPage() {
               {abertas.map((n) => {
                 const Icone = ICONE_NOTIFICACAO[n.tipo];
                 const cor = COR_NOTIFICACAO[n.tipo];
-                return (
-                  <div
-                    key={n.id}
-                    style={{
-                      display: "flex", gap: 10, alignItems: "flex-start", padding: "10px 12px",
-                      border: "1px solid var(--border)", borderLeft: `3px solid ${cor}`, borderRadius: "var(--radius-sm)",
-                    }}
-                  >
+                const destino = linkNotificacao(n);
+                const estilo = {
+                  display: "flex", gap: 10, alignItems: "flex-start", padding: "10px 12px", width: "100%", textAlign: "left",
+                  border: "1px solid var(--border)", borderLeft: `3px solid ${cor}`, borderRadius: "var(--radius-sm)",
+                  background: "transparent", color: "inherit", font: "inherit",
+                } as const;
+                const conteudo = (
+                  <>
                     <Icone size={18} color={cor} style={{ flexShrink: 0, marginTop: 2 }} />
                     <div style={{ flex: 1 }}>
                       <div style={{ fontWeight: 600 }}>{n.titulo}</div>
@@ -299,7 +301,16 @@ export default function NotificacoesPage() {
                     <div style={{ fontSize: 12, color: "var(--text-muted)", whiteSpace: "nowrap" }}>
                       {fmtDate(n.criado_em, { short: true })}
                     </div>
-                  </div>
+                  </>
+                );
+                // Com máquina: o clique leva ao equipamento do alerta (cartão destacado e janela do alerta aberta)
+                return destino ? (
+                  <button key={n.id} type="button" className="notif-clicavel" style={estilo} title="Ir para o equipamento"
+                    onClick={() => navigate(destino)}>
+                    {conteudo}
+                  </button>
+                ) : (
+                  <div key={n.id} style={estilo}>{conteudo}</div>
                 );
               })}
             </div>

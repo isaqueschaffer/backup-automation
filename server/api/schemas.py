@@ -736,6 +736,8 @@ class NotificacaoResponse(BaseModel):
     machine_id: Optional[UUID] = None
     nvr_id: Optional[UUID] = None
     camera_id: Optional[UUID] = None
+    # Canal da câmera na Galeria (CAMERA_OFFLINE): o clique abre a Galeria e Gravações nela
+    camera_canal: Optional[int] = None
     definicao_id: Optional[UUID] = None
     criado_em: datetime
     atualizado_em: datetime

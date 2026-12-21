@@ -154,7 +154,13 @@ function Chip({ ok, label, title }: { ok: boolean; label: string; title: string 
 
 /** Câmera que abre selecionada (link do dashboard): pelo canal do relatório do agente (no Digifort/Defense o canal da
  *  Galeria é outro), pelo canal da Galeria (NVR) e, sem canal que case, pelo nome. */
-function cameraDoLink(cams: NvrCamera[], canal: number | null | undefined, nome: string | null | undefined, isVms: boolean) {
+function cameraDoLink(cams: NvrCamera[], canal: number | null | undefined, nome: string | null | undefined, isVms: boolean,
+  canalGaleria?: number | null) {
+  // Notificação de câmera offline: já vem com o canal da própria Galeria
+  if (canalGaleria != null) {
+    const naGaleria = cams.find(c => c.canal === canalGaleria);
+    if (naGaleria) return naGaleria;
+  }
   if (canal != null) {
     const pelaGravacao = cams.find(c => c.gravacao?.canal === canal);
     if (pelaGravacao) return pelaGravacao;
@@ -165,10 +171,12 @@ function cameraDoLink(cams: NvrCamera[], canal: number | null | undefined, nome:
   return alvo ? cams.find(c => (c.nome || "").trim().toLowerCase() === alvo) : undefined;
 }
 
-export default function NVRCamerasGalleryModal({ machineId, nvrId, nvrName, eqTipo = "NVR", analiseAtiva = false, canalInicial, cameraInicial, dataGravacao = null, onDados, onClose }: {
+export default function NVRCamerasGalleryModal({ machineId, nvrId, nvrName, eqTipo = "NVR", analiseAtiva = false, canalInicial, cameraInicial, canalGaleria, dataGravacao = null, onDados, onClose }: {
   machineId: string, nvrId: string, nvrName: string, eqTipo?: TipoEquipamento, analiseAtiva?: boolean,
   /** Abre já nesta câmera (link do widget de câmeras do dashboard) */
   canalInicial?: number | null, cameraInicial?: string | null,
+  /** Abre já nesta câmera pelo canal da Galeria (notificação de câmera offline) */
+  canalGaleria?: number | null,
   /** Data da última leitura de gravação do equipamento (último dia do mapa de 15 dias) */
   dataGravacao?: string | null,
   onDados?: () => void,
@@ -256,7 +264,7 @@ export default function NVRCamerasGalleryModal({ machineId, nvrId, nvrName, eqTi
         const res = await api.get(`/machines/${machineId}/equipamentos/${nvrId}/cameras`, { params: PARAMS_LISTA });
         if (cancelled) return;
         setCameras(semAvisoDeFoto(res.data));
-        const inicial = cameraDoLink(res.data || [], canalInicial, cameraInicial, eqTipo === "DIGIFORT" || eqTipo === "DEFENSE");
+        const inicial = cameraDoLink(res.data || [], canalInicial, cameraInicial, eqTipo === "DIGIFORT" || eqTipo === "DEFENSE", canalGaleria);
         if (inicial) {
           setSelectedCanal(inicial.canal);
           setDetalheCelular(true);

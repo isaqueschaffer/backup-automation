@@ -63,7 +63,23 @@ def listar_notificacoes(
             Notificacao.nvr_id.in_(db.query(NVR.id).filter(NVR.machine_id.in_(maquinas))),
             and_(Notificacao.machine_id.is_(None), Notificacao.nvr_id.is_(None)),
         ))
-    return consulta.order_by(Notificacao.criado_em.desc()).limit(200).all()
+    return _com_destino(db, consulta.order_by(Notificacao.criado_em.desc()).limit(200).all())
+
+
+def _com_destino(db: Session, notificacoes: list) -> List[NotificacaoResponse]:
+    """Completa o destino do clique: a máquina do equipamento (alertas de equipamento só guardam `nvr_id`) e o canal
+    da câmera na Galeria. Só na resposta: a notificação guardada não muda."""
+    nvr_ids = {n.nvr_id for n in notificacoes if n.nvr_id is not None and n.machine_id is None}
+    camera_ids = {n.camera_id for n in notificacoes if n.camera_id is not None}
+    maquina_do_nvr = dict(db.query(NVR.id, NVR.machine_id).filter(NVR.id.in_(nvr_ids)).all()) if nvr_ids else {}
+    canal_da_camera = dict(db.query(NVRCamera.id, NVRCamera.canal).filter(NVRCamera.id.in_(camera_ids)).all()) if camera_ids else {}
+    return [
+        NotificacaoResponse.model_validate(n).model_copy(update={
+            "machine_id": n.machine_id or maquina_do_nvr.get(n.nvr_id),
+            "camera_canal": canal_da_camera.get(n.camera_id),
+        })
+        for n in notificacoes
+    ]
 
 
 def _usuario_do_contexto(db: Session, ctx: Contexto) -> Usuario:
