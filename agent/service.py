@@ -512,13 +512,20 @@ class TrilanAgentService(win32serviceutil.ServiceFramework):
         task = ping_resp.get("onu_task")
         if not isinstance(task, dict):
             return
-        log(f"Provisionamento de ONU solicitado: {task.get('indice')} modo {task.get('modo')} na OLT "
-            f"{task.get('olt_ip')} ({task.get('equipamento')}).")
+        reinicio = task.get("acao") == "REINICIAR_UNM2000"
+        if reinicio:
+            log(f"Reinicio dos servicos da UNM2000 solicitado ({task.get('equipamento')}).")
+        else:
+            log(f"Provisionamento de ONU solicitado: {task.get('indice')} modo {task.get('modo')} na OLT "
+                f"{task.get('olt_ip')} ({task.get('equipamento')}).")
         from src.olt.provisionar_onu import atender_provisionamento_onu
 
         def executar(task=task):
             sucesso = atender_provisionamento_onu(task, conf)
-            log(f"Provisionamento da ONU {task.get('indice')} concluido: sucesso={sucesso}", is_error=not sucesso)
+            if reinicio:
+                log(f"Pedido de reinicio da UNM2000 atendido: sucesso={sucesso}", is_error=not sucesso)
+            else:
+                log(f"Provisionamento da ONU {task.get('indice')} concluido: sucesso={sucesso}", is_error=not sucesso)
 
         threading.Thread(target=executar, daemon=True).start()
 

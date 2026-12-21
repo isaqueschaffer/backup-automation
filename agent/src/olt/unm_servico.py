@@ -9,7 +9,8 @@ precisa continuar no ar), o proprio agente e o que so mora na pasta da UNM2000 s
 dos backups das OLTs, e Tomcat, a web) ficam de fora. Na Surfland (1.2.5, 17/12/2026) sobram: icegridregistry.
 UnmBusIceGrid, icegridnode.UnmBusIceGrid.UnmRpcNode1/PasRpcNode1, UNMCMService, UNMCMAgent e UnmServiceMonitor. A tarefa
 pode trazer a lista exata (`servicos_unm2000`, >= 1.2.6), que vale no lugar da busca. Por seguranca, com mais de MAX_SERVICOS candidatos nada e
-reiniciado (so listado). O reinicio roda em segundo plano: para cada servico em execucao, `net stop /y` (para tambem
+reiniciado (so listado). Desde a 1.2.10 os servicos da UNM2000 que ja estavam parados (e nao desativados) tambem
+sobem (Smurfs, 21/12/2026: UNMCMAgent e UnmBus parados). O reinicio roda em segundo plano: para cada servico em execucao, `net stop /y` (para tambem
 os dependentes) esperando o estado STOPPED, e depois `net start` na ordem inversa esperando RUNNING, com ate 3 partidas
 por servico (>= 1.2.7; a 1.2.6 nao esperava e deixou 4 servicos parados na Surfland em 18/12/2026). O resultado vai ao
 log do agente. O servidor so pede o reinicio com REINICIAR_UNM2000 ligado (provisionamento_onu.py)."""
@@ -43,7 +44,8 @@ def servicos_unm(listar: Optional[Callable] = None, filtrar: bool = True) -> Lis
             continue
         texto = " ".join(str(info.get(k) or "") for k in ("name", "display_name", "binpath"))
         if not filtrar or (_RE_UNM.search(texto) and not _RE_EXCLUIR.search(texto)):
-            saida.append({"nome": info.get("name"), "exibicao": info.get("display_name"), "status": info.get("status")})
+            saida.append({"nome": info.get("name"), "exibicao": info.get("display_name"), "status": info.get("status"),
+                          "partida": info.get("start_type")})
     return saida
 
 
@@ -80,10 +82,10 @@ TENTATIVAS_SUBIR = 3
 
 
 def _reiniciar(nomes: List[str], executar=_net, estado: Optional[Callable] = None, dormir=time.sleep,
-               relogio=time.monotonic) -> List[str]:
+               relogio=time.monotonic, subir: Optional[List[str]] = None) -> List[str]:
     """Para os servicos e os sobe de novo, ESPERANDO cada um chegar a STOPPED/RUNNING (o `net stop` desiste em ~30 s
-    e o UnmNode leva mais: Surfland, 18/12/2026). Na volta, ate TENTATIVAS_SUBIR partidas por servico. Devolve os que
-    nao subiram."""
+    e o UnmNode leva mais: Surfland, 18/12/2026). Na volta, ate TENTATIVAS_SUBIR partidas por servico. `subir`: ordem
+    de partida (padrao: a inversa da parada); pode trazer servicos que ja estavam parados. Devolve os que nao subiram."""
     if estado is None:
         estado = _estado_real if executar is _net else (lambda _n: None)
     inicio = relogio()
@@ -93,12 +95,13 @@ def _reiniciar(nomes: List[str], executar=_net, estado: Optional[Callable] = Non
         logging.info(f"[UNM2000] Parando o servico '{nome}': {'ok' if ok else 'falhou'} {saida}"
                      + (f" (estado: {final})" if final else ""))
     falhas = []
-    for nome in reversed(nomes):
+    for nome in (subir if subir is not None else list(reversed(nomes))):
         subiu, saida = False, ""
         for tentativa in range(1, TENTATIVAS_SUBIR + 1):
             antes = _aguardar(estado, nome, ("stopped", "running"), ESPERA_PARAR_S, dormir, relogio)
             if antes == "running":
-                subiu, saida = True, "ja estava em execucao"
+                subiu = True
+                logging.info(f"[UNM2000] Servico '{nome}' ja esta em execucao (subiu junto com outro).")
                 break
             ok, saida = executar("start", nome, ESPERA_SUBIR_S)
             depois = _aguardar(estado, nome, ("running", "stopped"), ESPERA_SUBIR_S, dormir, relogio)
@@ -136,17 +139,24 @@ def reiniciar_unm2000(listar: Optional[Callable] = None, executar=None, em_segun
         return False, f"nao foi possivel listar os servicos do Windows: {e}"
     nomes_achados = ", ".join(str(s["nome"]) for s in achados) or "nenhum"
     # O registro do IceGrid (barramento da UNM2000) para por ultimo e sobe primeiro: os nos dependem dele
-    rodando = sorted((str(s["nome"]) for s in achados if s.get("status") == "running"),
-                     key=lambda n: "registry" in n.lower())
-    if not rodando:
-        return False, f"nenhum servico da UNM2000 em execucao (servicos com 'unm': {nomes_achados})"
+    registro = lambda n: "registry" in n.lower() or "unmbus" == n.lower()  # noqa: E731
+    rodando = sorted((str(s["nome"]) for s in achados if s.get("status") == "running"), key=registro)
+    # Os que ja estavam parados (e nao desativados) sobem tambem: na Smurfs (1.2.9, 21/12/2026) o UNMCMAgent e o
+    # UnmBus estavam parados, ficaram fora do reinicio e a UNM2000 continuou sem exportar o backup
+    parados = [str(s["nome"]) for s in achados
+               if s.get("status") != "running" and str(s.get("partida") or "").lower() != "disabled"]
+    if not rodando and not parados:
+        return False, f"nenhum servico da UNM2000 para reiniciar (servicos com 'unm': {nomes_achados})"
     if len(achados) > MAX_SERVICOS:
         return False, (f"{len(achados)} servicos com 'unm' (mais que {MAX_SERVICOS}): nada reiniciado por seguranca. "
                        f"Servicos: {nomes_achados}")
-    alvo = (lambda: _reiniciar(rodando, executar or _net, estado))
+    subir = list(reversed(rodando)) + parados
+    subir = [n for n in subir if registro(n)] + [n for n in subir if not registro(n)]
+    alvo = (lambda: _reiniciar(rodando, executar or _net, estado, subir=subir))
     if em_segundo_plano:
         threading.Thread(target=alvo, name="reinicio-unm2000", daemon=True).start()
     else:
         alvo()
-    return True, (f"reinicio da UNM2000 disparado ({', '.join(rodando)}); cada servico parando e subindo aparece "
-                  "no historico de eventos da maquina")
+    extra = f"; parados que vao subir: {', '.join(parados)}" if parados else ""
+    return True, (f"reinicio da UNM2000 disparado ({', '.join(rodando) or 'nenhum em execucao'}{extra}); cada servico "
+                  "parando e subindo aparece no historico de eventos da maquina")
