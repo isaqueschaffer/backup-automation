@@ -9,6 +9,22 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-21] — Galeria e Gravações: janela maior e capturas recolhidas
+
+**Pedido:** a parte de referência ideal, imagem da noite, verificação e importação ocupava o topo da janela; a câmera e
+a gravação devem ser o foco e a janela pode ocupar mais da tela.
+
+**O que mudou:** a janela passa a ocupar quase a tela toda (até 97% da largura e 96% da altura; `Modal` ganhou a opção
+`cheia`, classe `.modal-cheia`). As três faixas de cima viraram uma linha só: o resumo (Referência 24/24, Noite,
+Verificação ligada/desligada e alertas), o botão "Capturas e importação" (ou "e verificação"), que abre os quadros de
+antes (fechado por padrão; fica aberto enquanto um lote de capturas roda), e o "Atualizar câmeras". O resto da altura
+fica com a lista de câmeras e a câmera escolhida com a gravação.
+
+**Arquivos:** `server/dashboard/src/components/Modal.tsx`, `server/dashboard/src/index.css`,
+`server/dashboard/src/pages/Machines/MachineDetail/components/NVRCamerasGalleryModal.tsx`.
+
+---
+
 ### [2026-12-21] — UNM2000: cópia antiga pede um backup novo; Telnet GEPON e login da API como padrão (agente 1.2.11)
 
 **Pedido:** na TRILAN SERVER OLT o backup (agendado e manual) só marcava `BACKUP_ANTIGO` quando a UNM2000 parava de
