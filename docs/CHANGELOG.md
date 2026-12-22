@@ -9,6 +9,30 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-22] — Galeria do Defense: canais de DVR/NVR voltam a capturar (canal do gravador aprendido do relatório)
+
+**Problema:** no Defense Trilan as câmeras 12 a 19 (DVR-CATANDUVA 10.0.40.47 e ESTOQUE CATANDUVA 10.0.40.41) não
+capturavam: "O IP ... é usado por mais de uma câmera". Em 21/12 a planilha as trouxe para a Galeria sem o canal do
+gravador (`canal_rtsp`, que a planilha não tem) e, a partir daí, o agente parou de mandá-lo: o relatório do Defense só
+levava `canal_rtsp` das câmeras fora da Galeria. A câmera 19, sozinha no IP antes disso, capturava o canal 1 do DVR
+(tela preta "Canal1") como imagem da noite.
+
+**Correção imediata (dados):** canais gravados pelo painel a partir dos backups de 19 e 20/12 (12-16 = canais 1-5 do
+DVR-CATANDUVA, 17-18 = canais 6-7 do ESTOQUE CATANDUVA) e o 19 no canal 8, conferido pela legenda do DVR na imagem;
+os oito capturaram ao vivo.
+
+**Correção (código):** `galeria_vms.aprender_canais_rtsp` grava o canal nas câmeras da Galeria sem ele, pelo relatório
+(mesmo nome sem pontuação e, se os dois têm, mesmo IP; nunca troca canal informado à mão). Roda na importação da
+planilha do Defense (o relatório ainda tem o canal das câmeras que vêm de fora da Galeria), no backup e na leitura das
+câmeras (a etapa lista/status passa a guardar `canal_rtsp`). No agente, o relatório do Defense manda `canal_rtsp` e
+`dispositivo` também das câmeras que já estão na Galeria, casadas com a árvore do Defense pelo nome.
+
+**Arquivos:** `server/api/services/galeria_vms.py`, `server/api/routers/agent.py`, `server/api/routers/equipamentos.py`,
+`server/api/tests/test_galeria_canal_rtsp.py`, `agent/src/vms/defense.py`,
+`agent/tests/test_defense_cameras_fora_da_galeria.py`.
+
+---
+
 ### [2026-12-21] — Reinício da UNM2000 aponta a placa sem link quando o UnmBus não sobe (agente 1.2.12)
 
 **Problema:** na TRILAN SERVER OLT a UNM2000 estava toda parada e o reinício (1.2.10) não resolveu: o UnmBus

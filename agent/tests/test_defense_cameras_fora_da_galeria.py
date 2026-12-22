@@ -92,5 +92,20 @@ class TestCamerasSoNoDefense(unittest.TestCase):
         self.assertNotIn("dispositivo", res[0])
 
 
+    @patch("src.vms.defense.consultar_status_cameras_defense_api")
+    def test_camera_do_dvr_ja_na_galeria_tambem_leva_o_canal(self, mock_api):
+        # A planilha não traz o canal do DVR: sem ele no relatório o painel não captura canal de IP repetido
+        mock_api.return_value = (self.status, self.cameras_api, {})
+        equipamento = {"name": "Defense", "ip": "10.0.0.1", "username": "system", "password": "x",
+                       "cameras_config": [{"canal": 1, "nome": "TERRENO 01", "ip": "192.168.75.10"},
+                                          {"canal": 2, "nome": "DVR-CATANDUVA - FRENTE", "ip": "10.0.40.47"},
+                                          {"canal": 3, "nome": "corredor", "ip": "10.0.40.47"}]}
+        res = _montar_status_cameras_defense(equipamento)
+        self.assertEqual(len(res), 3)
+        self.assertNotIn("canal_rtsp", res[0])
+        self.assertEqual((res[1]["canal_rtsp"], res[1]["dispositivo"]), (1, "DVR-CATANDUVA"))
+        self.assertEqual(res[2]["canal_rtsp"], 5)  # pelo nome do canal, sem o do gravador
+        self.assertNotIn("modelo", res[1])  # modelo só para criar câmera nova na Galeria
+
 if __name__ == "__main__":
     unittest.main()

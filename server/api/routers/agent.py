@@ -59,6 +59,7 @@ from services.crypto_service import decrypt
 from services.galeria_vms import (
     parear_cameras,
     aprender_pastas,
+    aprender_canais_rtsp,
     ips_compartilhados,
     bloqueada_por_ip_compartilhado,
 )
@@ -673,12 +674,14 @@ def _aplicar_leitura(db: Session, nvr: NVR, cameras: list, etapa: str, agora: da
             presenca = {}
             if st.get("online") is not None:
                 presenca = {k: st[k] for k in ("online", "status_comunicacao") if k in st}
-            identificacao = {k: st[k] for k in ("nome", "ip", "canal_guid") if st.get(k)}
+            identificacao = {k: st[k] for k in ("nome", "ip", "canal_guid", "canal_rtsp") if st.get(k)}
             novas.append({**antiga, **identificacao, **presenca})
     else:
         novas = _manter_imagem_noite(anteriores, cameras, por_nome=vms)
     novas = aplicar_presenca(anteriores, novas, agora, por_nome=vms)
     nvr.last_recording_status = novas
+    if vms:
+        aprender_canais_rtsp(list(nvr.cameras_status), novas)
     if etapa == "final":
         nvr.gravacao_lida_em = agora
         if vms:
@@ -1014,6 +1017,7 @@ def receive_backup_report(
                     nvr.gravacao_lida_em = server_finished_at
                 if vms:
                     aprender_pastas(list(nvr.cameras_status), novas)
+                    aprender_canais_rtsp(list(nvr.cameras_status), novas)
                 historico.com_seguranca(db, "câmeras do backup", lambda: historico.registrar_cameras(
                     db, nvr, novas, server_finished_at, gravacao_verificada=True))
                 if isinstance(r_dict.get("cameras"), list):

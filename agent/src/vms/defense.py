@@ -596,6 +596,13 @@ def _casar_cameras_defense(cameras_config: list, status_dict: dict, cameras_api:
     `online` None = API sem resposta (o chamador decide o plano B). Itens: {canal, nome, ip, codigo, online, cam}."""
     casadas = []
     if cameras_config:
+        # Câmera do Defense pelo nome (completo ou do canal), para a da Galeria levar o canal do DVR/NVR no relatório
+        api_por_nome = {}
+        for cam_api in cameras_api:
+            for n in (cam_api.get("nome"), cam_api.get("canal_nome_original")):
+                n = (n or "").strip().lower()
+                if n:
+                    api_por_nome.setdefault(n, cam_api)
         for idx, cam in enumerate(cameras_config, start=1):
             canal = cam.get("canal") or idx
             nome_cam = cam.get("nome") or f"Camera {canal}"
@@ -610,7 +617,8 @@ def _casar_cameras_defense(cameras_config: list, status_dict: dict, cameras_api:
                 if is_ok is None:
                     # A API respondeu com sucesso, mas a câmera não está cadastrada no Defense IA
                     is_ok = False
-            casadas.append({"canal": canal, "nome": nome_cam, "ip": ip_cam, "codigo": "", "online": is_ok, "cam": cam})
+            casadas.append({"canal": canal, "nome": nome_cam, "ip": ip_cam, "codigo": "", "online": is_ok, "cam": cam,
+                            "api": api_por_nome.get(nome_cam.strip().lower())})
         # Câmeras que o Defense lista e a Galeria não tem (ex.: canais de DVR/NVR, que a planilha não traz):
         # entram no relatório para o painel mostrar estado e gravação e o "Sincronizar da Máquina" trazê-las
         nomes_galeria = {(c.get("nome") or "").strip().lower() for c in cameras_config}
@@ -730,10 +738,13 @@ def _montar_status_cameras_defense(equipamento: dict, conf: dict = None) -> list
         if c.get("so_na_api"):
             # Câmera só do Defense (fora da Galeria): modelo e canal do gravador para o painel criá-la na Galeria
             entrada["modelo"] = (c["cam"].get("modelo") or "").strip()
-            if c["cam"].get("canal_rtsp"):
-                entrada["canal_rtsp"] = c["cam"]["canal_rtsp"]
-                # Gravador de origem: o painel o liga à linha DVR/NVR da planilha (nome e IP do gravador)
-                entrada["dispositivo"] = (c["cam"].get("dev_name") or "").strip()
+        # Canal do DVR/NVR, também para a câmera que já está na Galeria: a planilha não o traz, e sem ele o painel
+        # não captura canal de IP repetido (ou captura sempre o canal 1 do gravador)
+        origem = c["cam"] if c.get("so_na_api") else (c.get("api") or {})
+        if origem.get("canal_rtsp"):
+            entrada["canal_rtsp"] = origem["canal_rtsp"]
+            # Gravador de origem: o painel o liga à linha DVR/NVR da planilha (nome e IP do gravador)
+            entrada["dispositivo"] = (origem.get("dev_name") or "").strip()
         status_cameras.append(entrada)
 
     return status_cameras

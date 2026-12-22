@@ -89,6 +89,47 @@ def gravador_do_canal(st: dict, gravadores: Optional[list]) -> Optional[dict]:
     return None
 
 
+def canal_rtsp_valido(valor) -> Optional[int]:
+    """Canal de DVR/NVR utilizável (1 a 512) ou None."""
+    canal = canal_int(valor)
+    return canal if canal and 1 <= canal <= 512 else None
+
+
+def canal_do_relatorio(nome, ip, relatorio: list) -> Optional[int]:
+    """Canal de DVR/NVR que o relatório do agente informa para a câmera de mesmo nome (sem pontuação nem maiúsculas)
+    e, quando os dois lados têm IP, de mesmo IP. None se o relatório não traz o canal dela."""
+    alvo = _norm(nome)
+    if not alvo:
+        return None
+    ip = ip_valido(ip)
+    for st in relatorio or []:
+        if not isinstance(st, dict) or _norm(st.get("nome")) != alvo:
+            continue
+        ip_st = ip_valido(st.get("ip"))
+        if ip and ip_st and ip != ip_st:
+            continue
+        canal = canal_rtsp_valido(st.get("canal_rtsp"))
+        if canal:
+            return canal
+    return None
+
+
+def aprender_canais_rtsp(cameras_db: list, relatorio: list) -> int:
+    """Grava `canal_rtsp` nas câmeras da Galeria que estão sem ele, com o canal que o relatório informa para a câmera
+    de mesmo nome. Sem o canal, câmera de DVR/NVR com IP repetido não captura (bloqueada_por_ip_compartilhado) e a
+    de IP único captura sempre o canal 1 do gravador: a planilha não traz o canal, então a importação e a leitura
+    das câmeras o completam pelo relatório. Só preenche: canal informado à mão nunca é trocado."""
+    gravadas = 0
+    for c in cameras_db or []:
+        if getattr(c, "canal_rtsp", None):
+            continue
+        canal = canal_do_relatorio(getattr(c, "nome", None), getattr(c, "ip", None), relatorio)
+        if canal:
+            c.canal_rtsp = canal
+            gravadas += 1
+    return gravadas
+
+
 def cameras_do_relatorio_sem_par(cameras_db: list, relatorio: list, gravadores: Optional[list] = None) -> List[dict]:
     """Câmeras do relatório do agente que não casam com nenhuma da Galeria e têm IP: {nome, ip, modelo, canal_rtsp}.
     São as que o Defense lista e a planilha não trouxe (ex.: canais de DVR/NVR); o "Sincronizar da Máquina" as cria.
@@ -104,8 +145,7 @@ def cameras_do_relatorio_sem_par(cameras_db: list, relatorio: list, gravadores: 
         ip = ip_valido(st.get("ip")) or (ip_valido(gravador.get("ip")) if gravador else "")
         if not nome or not ip:
             continue
-        canal_rtsp = canal_int(st.get("canal_rtsp"))
-        canal_rtsp = canal_rtsp if canal_rtsp and 1 <= canal_rtsp <= 512 else None
+        canal_rtsp = canal_rtsp_valido(st.get("canal_rtsp"))
         eh_canal_de_gravador = canal_rtsp is not None or gravador is not None
         item = {
             "nome": nome, "ip": ip,

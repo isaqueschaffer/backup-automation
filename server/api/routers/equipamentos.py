@@ -45,6 +45,7 @@ from services.licenca_unm import licenca_da_config
 from services.dashboards.status_equipamentos import hikcentral_publico
 from services.galeria_vms import (
     cameras_do_relatorio_sem_par,
+    aprender_canais_rtsp,
     credenciais_dos_gravadores,
     canal_int as _canal_int,
     ip_valido,
@@ -1437,6 +1438,10 @@ def import_cameras(
         elif not camera.password:
             camera.password = encrypt(SENHA_CAMERA_PADRAO)
         atualizadas.append(camera)
+
+    if (nvr.tipo or "").upper() == "DEFENSE":
+        # A planilha não traz o canal do DVR/NVR: vale o que o relatório do agente informa para a câmera de mesmo nome
+        aprender_canais_rtsp(atualizadas, nvr.last_recording_status or [])
 
     removidas = 0
     if payload.replace_existing:
