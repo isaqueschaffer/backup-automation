@@ -285,3 +285,59 @@ def test_super_admin_troca_email_usuario_de_conta_e_super_admin(cenario):
             db=db,
         )
     assert erro_409.value.status_code == 409
+
+
+def test_so_visao_geral_vale_para_visualizador_e_leitura_e_nunca_para_admin(cenario):
+    """Opção "Só a Visão Geral" (22/12/2026): gravada no cadastro, devolvida no /auth/me e sempre falsa para o ADMIN."""
+    from routers.auth_router import get_me
+
+    db, _, _, _, admin_a, leitor_a, vis_a, _ = cenario
+    ctx = exigir_admin_conta(_ctx_usuario(db, admin_a))
+
+    assert atualizar_usuario(vis_a.id, UsuarioUpdate(so_visao_geral=True), ctx=ctx, db=db).so_visao_geral is True
+    me = get_me(ctx=get_contexto_sem_bloqueio(
+        credentials=_Credenciais(create_access_token_usuario(vis_a)), x_conta_id=None, db=db), db=db)
+    assert me.so_visao_geral is True
+
+    # Ausente no PUT = não mexe; virar ADMIN desliga
+    assert atualizar_usuario(vis_a.id, UsuarioUpdate(nome="Vis A2"), ctx=ctx, db=db).so_visao_geral is True
+    assert atualizar_usuario(vis_a.id, UsuarioUpdate(papel="ADMIN", so_visao_geral=True), ctx=ctx, db=db).so_visao_geral is False
+
+    criado = criar_usuario(UsuarioCreate(nome="Só VG", email="sovg@a.com.br", papel="LEITURA", so_visao_geral=True), ctx=ctx, db=db)
+    assert criado.so_visao_geral is True
+    admin_novo = criar_usuario(UsuarioCreate(nome="Adm", email="adm2@a.com.br", papel="ADMIN", so_visao_geral=True), ctx=ctx, db=db)
+    assert admin_novo.so_visao_geral is False
+
+    # O admin que tinha o campo marcado no banco por engano continua vendo tudo
+    admin_a.so_visao_geral = True
+    db.commit()
+    me_admin = get_me(ctx=_ctx_usuario(db, admin_a), db=db)
+    assert me_admin.so_visao_geral is False
+    assert leitor_a.so_visao_geral is False
+
+
+def test_personalizar_opcional_para_visualizador_e_bloqueado_no_servidor(cenario):
+    """"Personalizar" a Visão Geral opcional por usuário (22/12/2026): começa ligado; desligado, o /auth/me avisa e o
+    servidor recusa salvar ou restaurar a Visão Geral dele. O ADMIN sempre pode."""
+    from routers.auth_router import get_me
+    from routers.visao_geral import _exigir_personalizar
+
+    db, _, _, _, admin_a, _, vis_a, _ = cenario
+    ctx = exigir_admin_conta(_ctx_usuario(db, admin_a))
+    ctx_vis = lambda: get_contexto_sem_bloqueio(  # noqa: E731
+        credentials=_Credenciais(create_access_token_usuario(vis_a)), x_conta_id=None, db=db)
+
+    assert get_me(ctx=ctx_vis(), db=db).pode_personalizar is True
+    _exigir_personalizar(db, ctx_vis())
+
+    assert atualizar_usuario(vis_a.id, UsuarioUpdate(pode_personalizar=False), ctx=ctx, db=db).pode_personalizar is False
+    assert get_me(ctx=ctx_vis(), db=db).pode_personalizar is False
+    with pytest.raises(HTTPException) as recusa:
+        _exigir_personalizar(db, ctx_vis())
+    assert recusa.value.status_code == 403
+
+    novo = criar_usuario(UsuarioCreate(nome="Sem P", email="semp@a.com.br", papel="VISUALIZADOR", pode_personalizar=False), ctx=ctx, db=db)
+    assert novo.pode_personalizar is False
+    adm = criar_usuario(UsuarioCreate(nome="Adm P", email="admp@a.com.br", papel="ADMIN", pode_personalizar=False), ctx=ctx, db=db)
+    assert adm.pode_personalizar is True
+    _exigir_personalizar(db, ctx)

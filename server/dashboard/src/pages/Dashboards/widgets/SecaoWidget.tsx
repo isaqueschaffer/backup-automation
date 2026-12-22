@@ -1,4 +1,4 @@
-import { Link } from "react-router-dom";
+import { LinkEquipamento } from "../../../components/JanelaEquipamento";
 import { DadosSecao, LinkObjetoSecao, NivelStatus, WidgetInstancia } from "../types";
 import { COR_NIVEL, Linha, Vazio } from "./statusComum";
 
@@ -80,10 +80,10 @@ export default function SecaoWidget({ dados }: Props) {
         <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
           {objetos.map((o, i) => {
             const nome = o.link ? (
-              <Link to={linkDoObjeto(o.link)} className="link-sublinha" style={{ color: "inherit", textDecoration: "none" }}
+              <LinkEquipamento to={linkDoObjeto(o.link)} className="link-sublinha" style={{ color: "inherit", textDecoration: "none" }}
                 title={`${o.nome}: abrir os detalhes`}>
                 {o.nome}
-              </Link>
+              </LinkEquipamento>
             ) : (
               o.nome
             );

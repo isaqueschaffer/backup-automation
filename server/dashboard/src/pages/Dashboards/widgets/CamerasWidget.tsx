@@ -1,4 +1,4 @@
-import { Link } from "react-router-dom";
+import { LinkEquipamento } from "../../../components/JanelaEquipamento";
 import StatusBadge from "../../../components/StatusBadge";
 import { fmtOfflineHa } from "../../../utils/date";
 import { DadosCameras, WidgetInstancia } from "../types";
@@ -84,7 +84,7 @@ export default function CamerasWidget({ dados }: Props) {
                   }}
                   title={linkEq ? `${eq.nome}: abrir a Galeria e Gravações` : eq.nome}
                 >
-                  {linkEq ? <Link to={linkEq} className="link-sublinha" style={ESTILO_LINK}>{eq.nome}</Link> : eq.nome}
+                  {linkEq ? <LinkEquipamento to={linkEq} className="link-sublinha" style={ESTILO_LINK}>{eq.nome}</LinkEquipamento> : eq.nome}
                 </span>
                 <span
                   style={{
@@ -210,7 +210,7 @@ export default function CamerasWidget({ dados }: Props) {
                         }}
                         title={linkCam ? `${cam.nome}: abrir a Galeria e Gravações desta câmera` : cam.nome}
                       >
-                        {linkCam ? <Link to={linkCam} className="link-sublinha" style={ESTILO_LINK}>{cam.nome}</Link> : cam.nome}
+                        {linkCam ? <LinkEquipamento to={linkCam} className="link-sublinha" style={ESTILO_LINK}>{cam.nome}</LinkEquipamento> : cam.nome}
                       </span>
                       <div
                         style={{

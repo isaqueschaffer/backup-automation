@@ -8,6 +8,7 @@ import { WidgetInstancia } from "../../Dashboards/types";
 import { useDadosVisaoGeral } from "../dados";
 import { fmtAtraso } from "../gravidade";
 import { maquinasDoRecorte } from "./recorte";
+import { useSoVisaoGeral } from "../../../components/JanelaEquipamento";
 
 // Esperado × realizado: máquinas que não fizeram o backup do último horário agendado
 export default function SemBackup({ widget }: { widget: WidgetInstancia }) {
@@ -15,7 +16,11 @@ export default function SemBackup({ widget }: { widget: WidgetInstancia }) {
   const { stats, machines } = useDadosVisaoGeral();
   const { editando } = useEdicaoWidget();
   const navigate = useNavigate();
-  const abrirMaquina = (id: string) => navigate(`/maquinas/${id}`);
+  // "Só a Visão Geral": a página da máquina não abre
+  const soVisaoGeral = useSoVisaoGeral();
+  const abrirMaquina = (id: string) => {
+    if (!soVisaoGeral) navigate(`/maquinas/${id}`);
+  };
   const doRecorte = new Set(maquinasDoRecorte(machines, widget).map((m) => m.id));
   const semBackupLista = (stats?.sem_backup ?? []).filter(
     (s) => !widget.clientes?.length || doRecorte.has(s.machine_id)
@@ -47,15 +52,19 @@ export default function SemBackup({ widget }: { widget: WidgetInstancia }) {
           </thead>
           <tbody>
             {semBackupLista.map(item => (
-              <tr key={item.machine_id} className="linha-clicavel" onClick={() => abrirMaquina(item.machine_id)}>
+              <tr key={item.machine_id} className={soVisaoGeral ? undefined : "linha-clicavel"} onClick={() => abrirMaquina(item.machine_id)}>
                 <td data-label="">
-                  <button
-                    type="button"
-                    className="link-botao"
-                    onClick={(e) => { e.stopPropagation(); abrirMaquina(item.machine_id); }}
-                  >
-                    {item.machine_name}
-                  </button>
+                  {soVisaoGeral ? (
+                    <strong>{item.machine_name}</strong>
+                  ) : (
+                    <button
+                      type="button"
+                      className="link-botao"
+                      onClick={(e) => { e.stopPropagation(); abrirMaquina(item.machine_id); }}
+                    >
+                      {item.machine_name}
+                    </button>
+                  )}
                   {item.equipamentos && item.equipamentos.length > 0 && (
                     <div className="text-xs text-muted" title="Equipamentos sem o backup da agenda deles">
                       {item.equipamentos.join(", ")}

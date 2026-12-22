@@ -517,6 +517,8 @@ mostrada no Dashboard por Cliente e na Visão Geral pelo widget `secao`.
 | ativo | BOOLEAN | bool | NOT NULL | TRUE |
 | token_versao | INTEGER | int | NOT NULL | 1 (incrementa ao trocar senha/e-mail/papel/ativo) |
 | senha_provisoria | BOOLEAN | bool | NOT NULL | FALSE (TRUE = senha gerada pelo sistema; a pessoa troca no primeiro login. Desde 17/12/2026) |
+| so_visao_geral | BOOLEAN | bool | NOT NULL | FALSE (VISUALIZADOR/LEITURA: o painel mostra só Visão Geral e Minha conta; ADMIN sempre FALSE. Desde 22/12/2026) |
+| pode_personalizar | BOOLEAN | bool | NOT NULL | TRUE (VISUALIZADOR/LEITURA: pode montar a própria Visão Geral; FALSE = PUT e restore da Visão Geral dão 403; ADMIN sempre TRUE. Desde 22/12/2026) |
 | ultimo_login | TIMESTAMP WITHOUT TIME ZONE | datetime naive | NULL | — |
 | criado_em | TIMESTAMP WITHOUT TIME ZONE | datetime naive | NOT NULL | utcnow() |
 
@@ -709,7 +711,7 @@ POST /api/v1/auth/login { "password": "..." }                   # administrador 
 Requisicoes protegidas:
     Authorization: Bearer <access_token>
     X-Conta-ID: <uuid>      # opcional, só o super admin: conta em uso
-GET /api/v1/auth/me -> { usuario, conta (status, validade, dias_restantes), somente_leitura, rotulos, trocar_senha }
+GET /api/v1/auth/me -> { usuario, conta (status, validade, dias_restantes), somente_leitura, rotulos, trocar_senha, so_visao_geral, pode_personalizar }
 ```
 
 Senhas de usuários: bcrypt (`services/senhas.py`, `bcrypt==4.2.1` direto, sem `passlib`), de 10 a 72 bytes. Conta vencida pode entrar (fica somente leitura). Validade da conta e avisos: ADR-009.
@@ -778,10 +780,10 @@ Todas as rotas de dados abaixo (máquinas, equipamentos, Clientes/Setores, dashb
 | Metodo | Path | Descricao |
 |---|---|---|
 | POST | `/api/v1/auth/login` | Login — retorna JWT (`{email, password}` ou só `{password}` para o administrador da plataforma) |
-| GET | `/api/v1/auth/me` | Usuário, conta (status, validade), `somente_leitura` e rótulos ("Cliente" ou "Setor") |
+| GET | `/api/v1/auth/me` | Usuário, conta (status, validade), `somente_leitura` e rótulos ("Cliente" ou "Setor"); desde 22/12/2026 também `so_visao_geral` e `pode_personalizar` (do cadastro do VISUALIZADOR/LEITURA; ADMIN e super admin: `false`/`true`) |
 | POST | `/api/v1/auth/trocar-senha` | Troca a própria senha (devolve token novo; vale com a conta bloqueada e com a senha provisória; 400 se a nova for igual à atual; desliga `senha_provisoria`) |
 | GET | `/api/v1/conta` | Minha conta: plano, validade e histórico de renovações |
-| GET/POST/PUT | `/api/v1/conta/usuarios` · `/{id}` | Usuários da conta (só ADMIN da conta ou super admin com `X-Conta-ID`; 409 ao tirar o último ADMIN ativo ou e-mail duplicado). O POST não recebe senha: gera uma provisória e devolve `senha_gerada` e `email_enviado`; o PUT aceita `redefinir_senha: true`, e trocar o e-mail também gera senha provisória (devolve os mesmos campos) |
+| GET/POST/PUT | `/api/v1/conta/usuarios` · `/{id}` | Usuários da conta (só ADMIN da conta ou super admin com `X-Conta-ID`; 409 ao tirar o último ADMIN ativo ou e-mail duplicado). O POST não recebe senha: gera uma provisória e devolve `senha_gerada` e `email_enviado`; o PUT aceita `redefinir_senha: true`, e trocar o e-mail também gera senha provisória (devolve os mesmos campos). Desde 22/12/2026, `so_visao_geral` e `pode_personalizar` (só valem para VISUALIZADOR/LEITURA; no PUT, ausente = não mexe) |
 | GET/POST/PUT | `/api/v1/admin/planos` · `/{id}` | **(plataforma)** Planos (nome + dias); sem DELETE, desativar com `ativo=false` |
 | GET/POST | `/api/v1/admin/contas` | **(plataforma)** Listar contas (com status e totais) / criar conta com o primeiro ADMIN (validade = hoje + dias do plano) |
 | GET/PUT | `/api/v1/admin/contas/{id}` | **(plataforma)** Detalhe com histórico / editar dados e ajustar `expira_em` à mão; `operacoes_bloqueadas` (lista de grupos, `[]` = tudo liberado) define o que o ADMIN e os demais usuários da conta podem fazer (409 se bloquear algo na conta da plataforma) |
@@ -857,8 +859,8 @@ Todas as rotas de dados abaixo (máquinas, equipamentos, Clientes/Setores, dashb
 | GET | `/api/v1/clients/{id}/chamados?limite=50&so_abertos=false` | Chamados do GLPI da entidade ligada, do mais novo ao mais antigo (datas em UTC sem fuso; `link` abre o chamado no GLPI); sem vínculo, lista vazia |
 | GET | `/api/v1/clients/{id}/glpi-automatico?atualizar=false` | Chamados automáticos do Cliente: `{ativo, desde, janela_dias, minimo_chamados, tipos: [{tipo: CAMERA, rotulo, modo, quantidade, abre, ultimo}], historico_erro, recentes, backup_ativo, backup_desde, backup_ultimo_em, backup_ultimo_id, backup_ultimo_link}`. `quantidade` = chamados de câmera feitos pela equipe na entidade nos últimos 180 dias (título/categoria com palavras do tipo; os ids em `glpi_auto_chamados` não contam); `abre` = um alerta novo viraria chamado; `ultimo` = chamado de câmera mais recente feito pela equipe. Histórico em cache de 30 min (`atualizar=true` relê). GLPI fora do ar = `historico_erro`, o resto vem |
 | PUT | `/api/v1/clients/{id}/glpi-automatico` | `{ativo, tipos: {CAMERA: HISTORICO\|SEMPRE\|NUNCA}, backup_ativo?}`; 409 se ligar sem entidade; ligar grava o `..._desde` = agora. A tarefa de notificações (10 min) faz o resto. Todo chamado: título `<Cliente> POP`, urgência/impacto/prioridade 3 (média), atribuído a `controller` (grupo, senão usuário com esse login), categoria `Manutenção` (pelo nome). Câmera offline: máx. 10 por rodada; imagem de referência da câmera no texto (data URI: a API v2 não tem upload); mesmo equipamento com chamado aberto (da automação, ou manual com o nome do equipamento no título) vira acompanhamento; câmera que volta escreve "Problema normalizado" (não soluciona). Backup: primeira rodada OK depois de 7 dias do último registro abre uma requisição com o resumo e as câmeras offline (imagens de até 6); sem câmera offline já sai solucionado. Cada ação fica nos Eventos da máquina como "GLPI automático" |
-| GET/PUT | `/api/v1/visao-geral/dashboard` | Visão Geral do usuário conectado (layout e versão; 409 em conflito); o super admin numa conta de cliente lê e grava o padrão da conta (`padrao_da_conta`, `editando_padrao_da_conta` na resposta) |
-| POST | `/api/v1/visao-geral/dashboard/restore-default` | Volta a Visão Geral ao padrão da conta (ou ao geral; o super admin, no padrão da conta, ao geral) |
+| GET/PUT | `/api/v1/visao-geral/dashboard` | Visão Geral do usuário conectado (layout e versão; 409 em conflito); o super admin numa conta de cliente lê e grava o padrão da conta (`padrao_da_conta`, `editando_padrao_da_conta` na resposta). PUT: 403 para usuário com `pode_personalizar` desligado (desde 22/12/2026) |
+| POST | `/api/v1/visao-geral/dashboard/restore-default` | Volta a Visão Geral ao padrão da conta (ou ao geral; o super admin, no padrão da conta, ao geral). 403 com `pode_personalizar` desligado |
 | GET/POST | `/api/v1/visao-geral/dashboard/data`, `/preview` | Dados dos widgets (salvos ou em rascunho), no escopo do usuário |
 | GET | `/api/v1/visao-geral/dashboard/opcoes` | Clientes, máquinas e equipamentos para configurar widgets |
 | GET | `/api/v1/visao-geral/dashboard/usuarios-da-conta` | **Só o super admin, numa conta de cliente** (desde 22/12/2026): usuários da conta com `personalizada` (tem Visão Geral própria, então não vê o padrão da conta); 400 fora de uma conta de cliente |

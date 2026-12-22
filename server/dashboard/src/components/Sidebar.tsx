@@ -62,7 +62,9 @@ export default function Sidebar({ aberta = false, onFechar, onOcultar }: Sidebar
     navigate("/login");
   };
 
-  const navItems = [
+  // "Só a Visão Geral" (cadastro do usuário): o menu fica só com a Visão Geral, a Minha conta e o Sair
+  const soVisaoGeral = !!me?.so_visao_geral;
+  const todosItens = [
     { to: "/", icon: LayoutDashboard, label: "Visão Geral" },
     { to: "/clientes", icon: Users, label: plural },
     { to: "/maquinas", icon: Server, label: "Máquinas" },
@@ -71,6 +73,7 @@ export default function Sidebar({ aberta = false, onFechar, onOcultar }: Sidebar
     // Quem alterou o quê: perfil somente leitura não vê
     ...(me?.usuario.papel === "LEITURA" || me?.usuario.papel === "VISUALIZADOR" ? [] : [{ to: "/auditoria", icon: History, label: "Auditoria" }]),
   ];
+  const navItems = soVisaoGeral ? todosItens.filter((i) => i.to === "/") : todosItens;
 
   const plataformaItems = [
     { to: "/contas", icon: Building2, label: "Contas" },

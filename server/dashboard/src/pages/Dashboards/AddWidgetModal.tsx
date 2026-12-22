@@ -1,17 +1,36 @@
 import type { ReactNode } from "react";
 import Modal from "../../components/Modal";
 import { DEFINICOES, DefinicaoWidget } from "./widgets/registry";
+import type { OpcoesDashboard } from "./types";
 
 interface Props {
   onEscolher: (def: DefinicaoWidget) => void;
   onClose: () => void;
   visaoGeral?: boolean;
   extra?: ReactNode;
+  // Máquinas, equipamentos e seções do dashboard: o catálogo mostra só o que tem dado (null = ainda carregando)
+  opcoes?: OpcoesDashboard | null;
+}
+
+/** O componente tem o que mostrar: os que dependem de um tipo de equipamento (campo "equipamentos" com `tipos`) só
+ *  aparecem se houver um equipamento desses tipos, e o "Seção" só com alguma seção. Sem as opções, mostra todos. */
+export function temOQueMostrar(def: DefinicaoWidget, opcoes?: OpcoesDashboard | null): boolean {
+  if (!opcoes) return true;
+  for (const campo of def.campos) {
+    if (campo.tipo === "equipamentos" && campo.tipos?.length) {
+      const tipos = campo.tipos;
+      if (!opcoes.equipamentos.some((e) => tipos.includes(e.tipo))) return false;
+    }
+    if (campo.tipo === "secao" && opcoes.secoes && opcoes.secoes.length === 0) return false;
+  }
+  return true;
 }
 
 // Modal de seleção para adicionar um novo componente ao dashboard
-export default function AddWidgetModal({ onEscolher, onClose, visaoGeral, extra }: Props) {
-  const lista = Object.values(DEFINICOES).filter((d) => !d.foraDoCatalogo && (visaoGeral || !d.soVisaoGeral));
+export default function AddWidgetModal({ onEscolher, onClose, visaoGeral, extra, opcoes }: Props) {
+  const lista = Object.values(DEFINICOES).filter(
+    (d) => !d.foraDoCatalogo && (visaoGeral || !d.soVisaoGeral) && temOQueMostrar(d, opcoes)
+  );
 
   return (
     <Modal title="Adicionar componente" onClose={onClose} width={640}>

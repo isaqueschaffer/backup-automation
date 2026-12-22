@@ -599,6 +599,7 @@ export default function DashboardWorkspace({
       {modalAdicionar && (
         <AddWidgetModal
           visaoGeral={visaoGeral}
+          opcoes={opcoes}
           extra={
             visaoGeral && draft.maquinas_ocultas?.length ? (
               <MaquinasOcultas

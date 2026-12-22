@@ -72,8 +72,12 @@ export default function Topbar() {
   const nome = me?.usuario.nome ?? "";
   const subtitulo = me?.usuario.email ?? me?.conta?.nome ?? "";
 
+  // "Só a Visão Geral": sem a busca de máquinas/clientes e sem o atalho das Notificações (telas que ele não abre)
+  const soVisaoGeral = !!me?.so_visao_geral;
+
   return (
     <header className="topbar">
+      {soVisaoGeral ? <div className="topbar-busca" aria-hidden="true" style={{ visibility: "hidden" }} /> : (
       <div className="topbar-busca">
         <Search size={17} className="topbar-busca-lupa" aria-hidden="true" />
         <input
@@ -130,6 +134,7 @@ export default function Topbar() {
           </div>
         )}
       </div>
+      )}
 
       <div className="topbar-acoes">
         <button
@@ -141,9 +146,11 @@ export default function Topbar() {
         >
           {tema === "escuro" ? <Sun size={18} /> : <Moon size={18} />}
         </button>
-        <button type="button" className="topbar-icone" title="Notificações" aria-label="Notificações" onClick={() => navigate("/notificacoes")}>
-          <Bell size={18} />
-        </button>
+        {!soVisaoGeral && (
+          <button type="button" className="topbar-icone" title="Notificações" aria-label="Notificações" onClick={() => navigate("/notificacoes")}>
+            <Bell size={18} />
+          </button>
+        )}
         {me && (
           <button type="button" className="topbar-usuario" onClick={() => navigate("/minha-conta")} title="Minha conta">
             <span className="topbar-avatar" aria-hidden="true">

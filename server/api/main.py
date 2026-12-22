@@ -258,6 +258,10 @@ _MIGRACOES_COLUNAS = [
     ("usuarios", "notif_email", "ALTER TABLE usuarios ADD COLUMN notif_email BOOLEAN NOT NULL DEFAULT FALSE;"),
     ("usuarios", "notif_tipos", "ALTER TABLE usuarios ADD COLUMN notif_tipos JSON;"),
     ("usuarios", "senha_provisoria", "ALTER TABLE usuarios ADD COLUMN senha_provisoria BOOLEAN NOT NULL DEFAULT FALSE;"),
+    # Usuário que vê só a Visão Geral e a Minha conta (22/12/2026)
+    ("usuarios", "so_visao_geral", "ALTER TABLE usuarios ADD COLUMN so_visao_geral BOOLEAN NOT NULL DEFAULT FALSE;"),
+    # "Personalizar" a Visão Geral opcional por usuário (22/12/2026); todos começam podendo, como antes
+    ("usuarios", "pode_personalizar", "ALTER TABLE usuarios ADD COLUMN pode_personalizar BOOLEAN NOT NULL DEFAULT TRUE;"),
     # Agenda do backup diária/semanal/mensal no Cliente, na Máquina e no Equipamento (30/11/2026)
     ("client_groups", "agenda_frequencia", "ALTER TABLE client_groups ADD COLUMN agenda_frequencia VARCHAR(10) NOT NULL DEFAULT 'DIARIA';"),
     ("client_groups", "agenda_dia_semana", "ALTER TABLE client_groups ADD COLUMN agenda_dia_semana INTEGER;"),

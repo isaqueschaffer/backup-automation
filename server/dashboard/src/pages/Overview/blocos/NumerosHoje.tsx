@@ -3,20 +3,26 @@ import { AlertCircle, AlertTriangle, Archive, CheckCircle, Clock, Users } from "
 import { useRotulos } from "../../../contexts/AuthContext";
 import { useDadosVisaoGeral } from "../dados";
 import Contador from "../../../components/Contador";
+import { useSoVisaoGeral } from "../../../components/JanelaEquipamento";
 
 // Números de hoje (dia de Brasília)
 export default function NumerosHoje() {
   const { plural } = useRotulos();
   const { stats } = useDadosVisaoGeral();
   const navigate = useNavigate();
+  // "Só a Visão Geral": os números ficam só para leitura (Clientes, Máquinas e Backups não abrem)
+  const soVisaoGeral = useSoVisaoGeral();
+  const ir = (destino: string) => {
+    if (!soVisaoGeral) navigate(destino);
+  };
   // Os números abrem a lista de backups já filtrada (o dia padrão da lista é hoje)
-  const abrirBackups = (status: string) => navigate(`/backups?status=${status}`);
+  const abrirBackups = (status: string) => ir(`/backups?status=${status}`);
   const semBackupLista = stats?.sem_backup ?? []; // API anterior a 26/11/2026 não manda o campo
   const temSemBackup = semBackupLista.length > 0;
 
   return (
       <div className="stats-grid">
-        <button type="button" className="stat-card purple" onClick={() => navigate("/clientes")}>
+        <button type="button" className="stat-card purple" onClick={() => ir("/clientes")}>
           <div className="stat-label">{plural}</div>
           <div className="stat-value purple">{stats ? <Contador valor={stats.customers_total} /> : "—"}</div>
           <Users size={28} className="stat-icon" color="var(--accent)" />
@@ -24,7 +30,7 @@ export default function NumerosHoje() {
         <button
           type="button"
           className="stat-card cyan"
-          onClick={() => navigate("/maquinas")}
+          onClick={() => ir("/maquinas")}
           title={stats ? `${stats.machines_online} online de ${stats.machines_active} ativas (${stats.machines_total} no total)` : undefined}
         >
           <div className="stat-label">Máquinas online</div>

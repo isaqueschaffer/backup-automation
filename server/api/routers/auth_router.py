@@ -111,6 +111,17 @@ def login(body: LoginRequest, request: Request, db: Session = Depends(get_db)):
     return TokenResponse(access_token=token, trocar_senha=bool(usuario.senha_provisoria))
 
 
+def preferencias_de_tela(db: Session, ctx: Contexto) -> tuple:
+    """(só a Visão Geral, pode personalizar) do usuário: valem só para VISUALIZADOR/LEITURA; o ADMIN e o super admin
+    veem tudo e sempre personalizam."""
+    if ctx.usuario_id is None or ctx.papel not in ("VISUALIZADOR", "LEITURA"):
+        return False, True
+    linha = db.query(Usuario.so_visao_geral, Usuario.pode_personalizar).filter(Usuario.id == ctx.usuario_id).first()
+    if linha is None:
+        return False, True
+    return bool(linha[0]), bool(linha[1])
+
+
 @router.get("/me", response_model=MeResponse)
 def get_me(
     ctx: Contexto = Depends(get_contexto_sem_bloqueio),
@@ -129,6 +140,7 @@ def get_me(
         conta_resumo = ContaResumo(**resumo_da_conta(ctx.conta, plataforma_id))
 
     rotulos = Rotulos(**rotulos_da_conta(ctx.conta))
+    so_visao_geral, pode_personalizar = preferencias_de_tela(db, ctx)
 
     return MeResponse(
         usuario=usuario_me,
@@ -138,6 +150,8 @@ def get_me(
         rotulos=rotulos,
         operacoes_bloqueadas=[g for g in GRUPOS_OPERACAO if g in ctx.operacoes_bloqueadas],
         trocar_senha=ctx.senha_provisoria,
+        so_visao_geral=so_visao_geral,
+        pode_personalizar=pode_personalizar,
     )
 
 

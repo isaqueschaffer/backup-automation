@@ -102,6 +102,13 @@ class Usuario(Base):
     # as máquinas do usuário (vazio = todas; ADMIN sempre todas).
     notif_email = Column(Boolean, default=False, nullable=False)
     notif_tipos = Column(JSON, nullable=True)
+    # VISUALIZADOR/LEITURA: o painel mostra só a Visão Geral e a Minha conta (o menu esconde o resto e um equipamento
+    # clicado abre a janela dele ali mesmo, sem ir à página da máquina). Só a interface: a API segue as permissões do
+    # papel. Desde 22/12/2026.
+    so_visao_geral = Column(Boolean, default=False, nullable=False)
+    # VISUALIZADOR/LEITURA: pode montar a própria Visão Geral ("Personalizar"); desligado, vê a da conta sem mexer.
+    # Começa ligado (era o comportamento de todos). Desde 22/12/2026.
+    pode_personalizar = Column(Boolean, default=True, nullable=False)
 
     conta = relationship("Conta", back_populates="usuarios")
     # VISUALIZADOR/LEITURA: máquinas que o usuário vê (vazio = todas as da conta); o ADMIN sempre vê todas
