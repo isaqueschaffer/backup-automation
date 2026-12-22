@@ -90,7 +90,7 @@ def listar_secoes(machine_id: UUID, id: UUID, db: Session = Depends(get_db), ctx
 
 
 @router.post("", response_model=SecaoResposta, status_code=status.HTTP_201_CREATED,
-             dependencies=[operacao("equipamentos")])
+             dependencies=[operacao("secoes")])
 def criar_secao(machine_id: UUID, id: UUID, body: SecaoEntrada, db: Session = Depends(get_db),
                 ctx: Contexto = Depends(get_contexto)):
     """Cria uma seção no equipamento com nome e objetos escolhidos."""
@@ -107,7 +107,7 @@ def criar_secao(machine_id: UUID, id: UUID, body: SecaoEntrada, db: Session = De
     return _resposta(secao)
 
 
-@router.put("/{secao_id}", response_model=SecaoResposta, dependencies=[operacao("equipamentos")])
+@router.put("/{secao_id}", response_model=SecaoResposta, dependencies=[operacao("secoes")])
 def atualizar_secao(machine_id: UUID, id: UUID, secao_id: UUID, body: SecaoEntrada, db: Session = Depends(get_db),
                     ctx: Contexto = Depends(get_contexto)):
     """Altera o nome e os objetos de uma seção do equipamento."""
@@ -125,7 +125,7 @@ def atualizar_secao(machine_id: UUID, id: UUID, secao_id: UUID, body: SecaoEntra
     return _resposta(secao)
 
 
-@router.delete("/{secao_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[operacao("equipamentos")])
+@router.delete("/{secao_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[operacao("secoes")])
 def apagar_secao(machine_id: UUID, id: UUID, secao_id: UUID, db: Session = Depends(get_db),
                  ctx: Contexto = Depends(get_contexto)):
     """Apaga uma seção do equipamento (os componentes "Seção" que a usavam ficam vazios)."""

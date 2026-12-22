@@ -21,7 +21,7 @@ export default function SecoesModal({ machineId, eqId, eqNome, onClose }: {
   eqNome: string;
   onClose: () => void;
 }) {
-  const somenteLeitura = useSomenteLeitura("equipamentos");
+  const somenteLeitura = useSomenteLeitura("secoes");
   const confirmar = useConfirm();
   const { toast } = useToast();
   const [secoes, setSecoes] = useState<SecaoEquipamento[] | null>(null);

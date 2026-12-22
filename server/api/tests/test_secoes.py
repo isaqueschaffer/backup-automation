@@ -155,3 +155,43 @@ def test_componente_secao_conta_lista_e_link(db):
 
     opcoes = listar_opcoes(db, cliente)
     assert [(s["nome"], s["total"]) for s in opcoes["secoes"]] == [("Bloco A", 3)]
+
+
+def test_secoes_tem_grupo_proprio_que_nasce_bloqueado():
+    """O admin da conta só mexe nas seções se o super admin liberar o grupo "secoes" (22/12/2026)."""
+    import main
+    from fastapi.routing import APIRoute
+    from services.permissoes import GRUPOS_BLOQUEADOS_DE_INICIO
+    assert "secoes" in GRUPOS_BLOQUEADOS_DE_INICIO
+    grupos = {}
+    for rota in main.app.routes:
+        if isinstance(rota, APIRoute) and rota.path.startswith("/api/v1/machines/{machine_id}/equipamentos/{id}/secoes"):
+            for metodo in rota.methods:
+                grupos[metodo] = next((getattr(d.call, "grupo_operacao", None) for d in rota.dependant.dependencies
+                                       if getattr(d.call, "grupo_operacao", None)), None)
+    assert grupos == {"GET": None, "POST": "secoes", "PUT": "secoes", "DELETE": "secoes"}
+
+
+def test_bloqueio_de_inicio_vale_uma_vez_e_poupa_a_plataforma(monkeypatch):
+    import main
+    from models import Setting
+    from services.contas import SETTING_CONTA_PLATAFORMA
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    fabrica = sessionmaker(bind=engine)
+    monkeypatch.setattr(main, "SessionLocal", fabrica)
+    plataforma, cliente, outra = (Conta(id=uuid4(), nome=n, tipo="CLIENTE_FINAL", operacoes_bloqueadas=b)
+                                  for n, b in (("Trilan", []), ("Cliente", ["backups"]), ("Outra", [])))
+    with fabrica() as s:
+        s.add_all([plataforma, cliente, outra, Setting(key=SETTING_CONTA_PLATAFORMA, value=str(plataforma.id))])
+        s.commit()
+    main._bloquear_grupos_de_inicio()
+    with fabrica() as s:
+        por_nome = {c.nome: c.operacoes_bloqueadas for c in s.query(Conta).all()}
+        assert por_nome == {"Trilan": [], "Cliente": ["backups", "secoes"], "Outra": ["secoes"]}
+        # O super admin libera numa conta: o próximo startup não bloqueia de novo
+        s.query(Conta).filter(Conta.nome == "Outra").one().operacoes_bloqueadas = []
+        s.commit()
+    main._bloquear_grupos_de_inicio()
+    with fabrica() as s:
+        assert s.query(Conta).filter(Conta.nome == "Outra").one().operacoes_bloqueadas == []

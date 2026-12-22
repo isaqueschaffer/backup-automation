@@ -431,6 +431,48 @@ def _semear_multicontas() -> None:
 _semear_multicontas()
 
 
+def _bloquear_grupos_de_inicio() -> None:
+    """Idempotente: grupo de operação que nasce bloqueado (permissoes.GRUPOS_BLOQUEADOS_DE_INICIO) entra uma vez só na
+    lista de bloqueados das contas que já existiam (menos a da plataforma). O Setting guarda os grupos já aplicados, para
+    a liberação feita depois pelo super admin não ser desfeita no próximo startup."""
+    import json
+    from models import Conta, Setting
+    from services.contas import obter_conta_plataforma_id
+    from services.permissoes import GRUPOS_BLOQUEADOS_DE_INICIO, SETTING_BLOQUEIOS_DE_INICIO
+    try:
+        with SessionLocal() as db:
+            marca = db.query(Setting).filter(Setting.key == SETTING_BLOQUEIOS_DE_INICIO).first()
+            try:
+                feitos = set(json.loads(marca.value or "[]")) if marca else set()
+            except (TypeError, ValueError):
+                feitos = set()
+            novos = [g for g in GRUPOS_BLOQUEADOS_DE_INICIO if g not in feitos]
+            if not novos:
+                return
+            plataforma_id = obter_conta_plataforma_id(db)
+            alteradas = 0
+            for conta in db.query(Conta).all():
+                if conta.id == plataforma_id:
+                    continue
+                atual = list(conta.operacoes_bloqueadas or []) if isinstance(conta.operacoes_bloqueadas, list) else []
+                faltam = [g for g in novos if g not in atual]
+                if faltam:
+                    conta.operacoes_bloqueadas = atual + faltam
+                    alteradas += 1
+            valor = json.dumps(sorted(feitos | set(novos)))
+            if marca:
+                marca.value = valor
+            else:
+                db.add(Setting(key=SETTING_BLOQUEIOS_DE_INICIO, value=valor))
+            db.commit()
+            logger.info("Migração: grupos %s bloqueados de início em %s contas", novos, alteradas)
+    except Exception:
+        logger.exception("Falha ao bloquear os grupos de operação que nascem bloqueados")
+
+
+_bloquear_grupos_de_inicio()
+
+
 def _conta_id_obrigatorio() -> None:
     """Depois do backfill, torna conta_id NOT NULL em client_groups e clients (idempotente)."""
     for tabela in ("client_groups", "clients"):
