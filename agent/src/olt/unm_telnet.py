@@ -28,7 +28,9 @@ SLOT_CONTROLADORA = 9          # placa HSUB/HSCA/HSCP; o software dela (RPxxxx) 
 LIMITE_SINAL_BOM_DBM = -25.5       # acima disso = Bom (verde)
 LIMITE_SINAL_CRITICO_DBM = -27.0   # a partir daqui (igual ou abaixo) = Ruim (vermelho); entre os dois = Atencao (amarelo)
 
-ESTADOS_ONU = {"active": "ONLINE", "inactive": "OFFLINE", "power down": "SEM_ENERGIA"}
+# "link loss" (perda do link optico, ex.: fibra) = FALHA, igual a familia config; conferido no AN5516 V104 da Hot Beach
+# You em 22/12/2026, que saia como DESCONHECIDO
+ESTADOS_ONU = {"active": "ONLINE", "inactive": "OFFLINE", "power down": "SEM_ENERGIA", "link loss": "FALHA"}
 CONTADOR = {"ONLINE": "online", "FALHA": "falha", "OFFLINE": "offline", "SEM_ENERGIA": "sem_energia"}
 
 _PADRAO_HOST = re.compile(r"^\s*(?:(?P<nome>[^=]+?)\s*=\s*)?(?P<ip>[A-Za-z0-9][A-Za-z0-9.\-_]*)\s*$")

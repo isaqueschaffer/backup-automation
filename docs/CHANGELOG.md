@@ -9,6 +9,15 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-22] — ONU em "link loss" (AN5516) aparecia como "Desconhecido"
+
+**Problema:** na OLT da Hot Beach You (AN5516, V104R002, família clássica), algumas ONUs apareciam como "Desconhecido" e
+ficavam fora dos contadores. Lido direto na OLT (`show onu_state`): 292 active, 50 inactive, 4 power down e 2 link
+loss. O agente só traduzia os três primeiros na família clássica; na família `config` (AN6000) o link loss já era Falha.
+
+**Correção:** `agent/src/olt/unm_telnet.py` traduz `link loss` como `FALHA` (Falha/fibra no painel, ONU fora do ar
+nas notificações e no histórico, como já acontecia na família `config`). Teste em `agent/tests/test_unm_telnet.py`.
+
 ### [2026-12-22] — Seções dos objetos de cada equipamento, para o dashboard
 
 **Pedido:** separar os objetos de um equipamento em grupos com o nome que o usuário escolher (ex.: numa OLT, um bloco

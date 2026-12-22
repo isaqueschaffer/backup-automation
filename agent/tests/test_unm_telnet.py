@@ -173,6 +173,13 @@ class TestUnmTelnet(unittest.TestCase):
                          [(1, "SEM_ENERGIA"), (2, "ONLINE"), (8, "OFFLINE"), (99, "DESCONHECIDO")])
         self.assertEqual(u.parse_onu_state("Admin\\onu# "), [])
 
+    def test_link_loss_da_familia_classica_e_falha(self):
+        # AN5516 V104 (Hot Beach You, 22/12/2026): saia como DESCONHECIDO e ficava fora dos contadores
+        r = u.parse_onu_state("SLOT 12 PON  7 ONU  21 status : link loss. \nSLOT 12 PON  7 ONU  23 status : inactive. ")
+        self.assertEqual([(o["onu"], o["estado"]) for o in r], [(21, "FALHA"), (23, "OFFLINE")])
+        totais, _ = u.resumir_onus(r)
+        self.assertEqual((totais["falha"], totais["offline"]), (1, 1))
+
     def test_parse_authorization(self):
         r = u.parse_authorization(AUTORIZACAO)
         self.assertEqual(r[(2, 1, 2)], {"tipo": "HG6145E", "serial": "FHTTc093e009"})
