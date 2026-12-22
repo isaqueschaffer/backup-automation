@@ -106,10 +106,57 @@ export interface OpcaoEquipamento {
   discos?: string[];
 }
 
+export interface OpcaoSecao {
+  id: string;
+  nome: string;
+  equipamento_id: string;
+  equipamento: string;
+  maquina: string;
+  total: number;
+}
+
 export interface OpcoesDashboard {
   maquinas: OpcaoMaquina[];
   equipamentos: OpcaoEquipamento[];
   clientes?: OpcaoMaquina[];
+  // Seções dos equipamentos (componente "Seção"); servidor antigo não manda
+  secoes?: OpcaoSecao[];
+}
+
+// Componente "Seção": objetos escolhidos de um equipamento. O link (só no painel logado) leva aos detalhes do objeto.
+export interface LinkObjetoSecao {
+  maquina_id: string;
+  equipamento_id: string;
+  abrir: "galeria" | "onus" | "antenas" | "pabx" | "alarmes";
+  canal?: number;
+  camera?: string;
+  olt?: string;
+  busca?: string;
+}
+
+export interface ObjetoSecao {
+  tipo: string;
+  nome: string;
+  grupo: string;
+  estado: string;
+  nivel: NivelStatus;
+  detalhe: string | null;
+  link?: LinkObjetoSecao;
+}
+
+export interface DadosSecao {
+  vazia?: boolean;
+  nao_encontrada?: boolean;
+  secao?: string;
+  equipamento?: string;
+  equipamento_tipo?: string;
+  maquina?: string;
+  total?: number;
+  ok?: number;
+  atencao?: number;
+  critico?: number;
+  sem_dados?: number;
+  objetos?: ObjetoSecao[];
 }
 
 export interface Compartilhamento {

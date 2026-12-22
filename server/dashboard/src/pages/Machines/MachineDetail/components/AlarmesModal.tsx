@@ -12,11 +12,13 @@ import { fmtDate } from "../../../../utils/date";
 
 const RECARREGAR_APOS_COMANDO_MS = 12_000; // o agente reenvia o status ~8s depois do comando
 
-export default function AlarmesModal({ machineId, nvrId, nvrName, onClose }: {
+export default function AlarmesModal({ machineId, nvrId, nvrName, onClose, buscaInicial }: {
   machineId: string;
   nvrId: string;
   nvrName: string;
   onClose: () => void;
+  /** Veio de uma central do componente "Seção": a busca já começa nela */
+  buscaInicial?: string;
 }) {
   const [dados, setDados] = useState<AlarmeStatusResponse | null>(null);
   const [carregando, setCarregando] = useState(true);
@@ -45,7 +47,7 @@ export default function AlarmesModal({ machineId, nvrId, nvrName, onClose }: {
   const confirmar = useConfirm();
   const somenteLeitura = useSomenteLeitura("alarmes");
   const [enviando, setEnviando] = useState<string | null>(null);
-  const [busca, setBusca] = useState("");
+  const [busca, setBusca] = useState(buscaInicial ?? "");
 
   const comandar = async (central: AlarmCentral, acao: "ARMAR" | "DESARMAR") => {
     const verbo = acao === "ARMAR" ? "Armar" : "Desarmar";

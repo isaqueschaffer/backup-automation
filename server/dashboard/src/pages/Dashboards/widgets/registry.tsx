@@ -5,6 +5,7 @@ import {
   BarChart3,
   Bell,
   Clock,
+  FolderTree,
   HardDrive,
   LayoutGrid,
   List,
@@ -31,6 +32,7 @@ import {
   DadosPabx,
   DadosResumo,
   DadosSaudeServidor,
+  DadosSecao,
   DadosStatusBackups,
   DadosStatusNvr,
   DadosTelemetriaEquipamentos,
@@ -62,6 +64,7 @@ import StatusOltWidget from "./StatusOltWidget";
 import AlarmesDefenseWidget from "./AlarmesDefenseWidget";
 import HikCentralWidget from "./HikCentralWidget";
 import PabxWidget from "./PabxWidget";
+import SecaoWidget from "./SecaoWidget";
 
 export type CampoWidget =
   | { chave: string; tipo: "maquinas"; rotulo: string }
@@ -71,7 +74,8 @@ export type CampoWidget =
   | { chave: string; tipo: "opcao"; rotulo: string; opcoes: { valor: string; rotulo: string }[] }
   | { chave: string; tipo: "booleano"; rotulo: string }
   | { chave: string; tipo: "texto"; rotulo: string; max: number }
-  | { chave: string; tipo: "telemetria"; rotulo: string };
+  | { chave: string; tipo: "telemetria"; rotulo: string }
+  | { chave: string; tipo: "secao"; rotulo: string };
 
 function ehAuto(def: DefinicaoWidget, config: Record<string, unknown>): boolean {
   const a = def.alturaAutomatica;
@@ -431,6 +435,19 @@ export const DEFINICOES: Record<string, DefinicaoWidget> = {
       const d = (dados || { mostrar_latencia: true, total: { total: 0, online: 0, offline: 0, sem_registro: 0, erro: 0 }, equipamentos: [] }) as DadosAntenas;
       return <AntenasWidget dados={d} widget={widget} />;
     },
+  },
+  secao: {
+    tipo: "secao",
+    rotulo: "Seção de equipamento",
+    descricao: "Uma seção criada no equipamento (ex.: as ONUs do Bloco A): contagem e lista dos objetos, cada um com o estado",
+    icone: FolderTree,
+    larguraPadrao: 8,
+    alturaPadrao: 12,
+    larguraMin: 3,
+    alturaMin: 3,
+    configPadrao: { secao: null },
+    campos: [{ chave: "secao", tipo: "secao", rotulo: "Seção exibida" }],
+    renderizar: (dados, widget) => <SecaoWidget dados={(dados || { vazia: true }) as DadosSecao} widget={widget} />,
   },
   status_olt: {
     tipo: "status_olt",

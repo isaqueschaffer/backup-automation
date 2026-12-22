@@ -94,12 +94,14 @@ const titulo = { fontWeight: 600, margin: "16px 0 6px" } as const;
 const apagado = { fontSize: 13, color: "var(--text-muted)" } as const;
 
 // Telefonia de um PABX Issabel: o que o agente lê na interface web dele (só consultas) e quais ramais/troncos avisam
-export default function PabxModal({ machineId, nvrId, nvrName, onAlterado, onClose }: {
+export default function PabxModal({ machineId, nvrId, nvrName, onAlterado, onClose, buscaInicial }: {
   machineId: string;
   nvrId: string;
   nvrName: string;
   onAlterado: () => void;
   onClose: () => void;
+  /** Veio de um ramal/tronco do componente "Seção": a busca já começa nele */
+  buscaInicial?: string;
 }) {
   const { toast } = useToast();
   const somenteLeitura = useSomenteLeitura("equipamentos");
@@ -107,7 +109,7 @@ export default function PabxModal({ machineId, nvrId, nvrName, onAlterado, onClo
   const [carregando, setCarregando] = useState(true);
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState("");
-  const [busca, setBusca] = useState("");
+  const [busca, setBusca] = useState(buscaInicial ?? "");
   const base = `/machines/${machineId}/equipamentos/${nvrId}`;
 
   const carregar = useCallback(async () => {

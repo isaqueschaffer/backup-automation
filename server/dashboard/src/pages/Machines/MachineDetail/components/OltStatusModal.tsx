@@ -43,9 +43,9 @@ function Tile({ titulo, valor, cor }: { titulo: string; valor: number | string; 
   );
 }
 
-function OltPainel({ olt, licenca }: { olt: OltStatus; licenca?: OltStatusResponse["licenca"] }) {
+function OltPainel({ olt, licenca, buscaInicial }: { olt: OltStatus; licenca?: OltStatusResponse["licenca"]; buscaInicial?: string }) {
   const [filtro, setFiltro] = useState<string>("");
-  const [busca, setBusca] = useState("");
+  const [busca, setBusca] = useState(buscaInicial ?? "");
 
   if (olt.erro) {
     return <div className="empty-state" style={{ color: "var(--err)" }}>Sem resposta da OLT {olt.nome} ({olt.ip}): {olt.erro}</div>;
@@ -217,11 +217,14 @@ function OltPainel({ olt, licenca }: { olt: OltStatus; licenca?: OltStatusRespon
   );
 }
 
-export default function OltStatusModal({ machineId, nvrId, nvrName, onClose }: {
+export default function OltStatusModal({ machineId, nvrId, nvrName, onClose, buscaInicial, oltInicial }: {
   machineId: string;
   nvrId: string;
   nvrName: string;
   onClose: () => void;
+  /** Veio de uma ONU do componente "Seção": abre a OLT dela, já pesquisando pela ONU */
+  buscaInicial?: string;
+  oltInicial?: string;
 }) {
   const [dados, setDados] = useState<OltStatusResponse | null>(null);
   const [carregando, setCarregando] = useState(true);
@@ -270,6 +273,14 @@ export default function OltStatusModal({ machineId, nvrId, nvrName, onClose }: {
   const rotuloLeitura = leitura.teste?.etapas.find(e => e.estado === "andamento")?.rotulo || "Pedindo ao agente da máquina...";
 
   const olts = dados?.olts || [];
+  // Na primeira leitura, abre a OLT pedida pelo link (uma vez só: depois vale a aba que o usuário escolher)
+  const [oltAplicada, setOltAplicada] = useState(!oltInicial);
+  useEffect(() => {
+    if (oltAplicada || olts.length === 0) return;
+    const i = olts.findIndex((o) => o.nome === oltInicial);
+    if (i >= 0) setAtiva(i);
+    setOltAplicada(true);
+  }, [oltAplicada, olts, oltInicial]);
   const olt = olts[Math.min(ativa, olts.length - 1)];
 
   return (
@@ -322,7 +333,8 @@ export default function OltStatusModal({ machineId, nvrId, nvrName, onClose }: {
           {carregando ? "Carregando..." : "Ainda sem dados. O agente envia o status de 30 s em 30 s (5 min nos agentes até 1.1.81); para ler agora e ver onde a conexão falha, use \"Testar\" no card do equipamento."}
         </div>
       ) : (
-        <OltPainel key={olt.ip} olt={olt} licenca={dados?.licenca} />
+        <OltPainel key={olt.ip} olt={olt} licenca={dados?.licenca}
+          buscaInicial={oltAplicada && (!oltInicial || olt.nome === oltInicial) ? buscaInicial : undefined} />
       )}
     </Modal>
   );

@@ -61,7 +61,7 @@ export function Linha({
   direita,
 }: {
   nivel: NivelStatus;
-  nome: string;
+  nome: ReactNode;
   detalhe?: string | null;
   direita?: ReactNode;
 }) {

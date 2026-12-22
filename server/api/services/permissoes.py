@@ -4,7 +4,11 @@ acesso a tudo em qualquer conta. Fica em `contas.operacoes_bloqueadas` (lista do
 liberado). Ver, consultar, testar conexão e escolher os próprios e-mails não entram: são sempre liberados.
 
 Cada rota de escrita do grupo recebe `dependencies=[operacao("<grupo>")]` (ou `operacao(grupo, base)` quando a rota
-usa outra dependência de contexto, como o get_contexto_visualizador)."""
+usa outra dependência de contexto, como o get_contexto_visualizador).
+
+Exceção: os grupos de GRUPOS_BLOQUEADOS_DE_INICIO nascem BLOQUEADOS (o super admin libera conta a conta). A conta nova
+já é criada com eles na lista, e as contas que existiam quando o grupo entrou recebem o bloqueio uma vez só, no startup
+(main._bloquear_grupos_de_inicio); depois disso, liberar pela tela vale para sempre. A conta da plataforma não recebe."""
 from typing import Dict, Iterable, List
 
 # chave -> (rótulo, o que inclui). A ordem é a da tela da conta.
@@ -20,7 +24,13 @@ GRUPOS_OPERACAO: Dict[str, tuple] = {
     "glpi": ("Chamados GLPI", "Ligar a entidade, abrir chamados, lançar horas e configurar os chamados automáticos"),
     "alarmes": ("Comandos de alarme", "Armar e desarmar as centrais de alarme"),
     "onus": ("Provisionar ONUs", "Autorizar e configurar ONUs nas OLTs FiberHome (WAN PPPoE/DHCP ou bridge)"),
+    "secoes": ("Seções dos equipamentos", "Criar, editar e apagar as seções que separam ONUs, câmeras, antenas, ramais e centrais para o dashboard (começa bloqueado)"),
 }
+
+# Grupos que só valem para a conta depois que o super admin libera (22/12/2026: seções, a pedido do usuário)
+GRUPOS_BLOQUEADOS_DE_INICIO = ("secoes",)
+# Setting com os grupos de GRUPOS_BLOQUEADOS_DE_INICIO já aplicados às contas existentes
+SETTING_BLOQUEIOS_DE_INICIO = "operacoes_bloqueadas_de_inicio"
 
 
 def validar_grupos(grupos: Iterable[str]) -> List[str]:

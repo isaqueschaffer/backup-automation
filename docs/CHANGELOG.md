@@ -9,6 +9,47 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-22] — Seções dos objetos de cada equipamento, para o dashboard
+
+**Pedido:** separar os objetos de um equipamento em grupos com o nome que o usuário escolher (ex.: numa OLT, um bloco
+só com as ONUs daquele bloco), para qualquer equipamento, e mostrar no dashboard; ao clicar num objeto, abrir os
+detalhes dele. Sem mudar backup nem coleta.
+
+**Mudança:** tabela `secoes_equipamento` e rotas `/machines/{id}/equipamentos/{eq}/secoes` (listar, criar, salvar,
+apagar; REGRA-010 por `obter_maquina`). Objetos: ONUs (OLT), câmeras (NVR, Digifort, Defense, Mixed), antenas, ramais
+e troncos (PABX) e centrais de alarme (Defense). Botão "Seções" no cartão do equipamento abre a janela que cria e edita
+(nome + marcar objetos, com busca e "marcar todos" por grupo). Edita o super admin e, só com permissão, o admin da
+conta: grupo de operação novo `secoes` ("Seções dos equipamentos"), que nasce bloqueado (contas novas já criadas com
+ele; as existentes recebem o bloqueio uma vez no startup, sem desfazer liberações depois; a conta da plataforma fica
+livre). O super admin libera na tela da conta. Sem permissão e no somente leitura, a janela só mostra. Widget novo `secao` ("Seção de equipamento") no Dashboard por Cliente e na Visão Geral: contadores e a
+lista com estado, problemas primeiro; o nome leva à tela da máquina com a janela do objeto aberta e já pesquisando por
+ele (ONU abre na aba da OLT dela; câmera abre a Galeria nela). As janelas de ONUs, antenas, PABX e alarmes aceitam a
+busca inicial (`busca`/`olt` na URL, tirados depois do uso).
+
+**Arquivos:** `server/api/models.py`, `services/secoes.py`, `routers/secoes.py`, `main.py`,
+`services/dashboards/{widgets,dados,esquemas}.py`, `services/permissoes.py`, `routers/contas_admin.py`, `tests/test_secoes.py`; no painel `api/secoes.ts`,
+`MachineDetail/components/SecoesModal.tsx`, `EqCard.tsx`, as janelas de ONUs/antenas/PABX/alarmes, `MachineDetail/index.tsx`,
+`Dashboards/widgets/SecaoWidget.tsx`, `registry.tsx`, `statusComum.tsx`, `WidgetConfigModal.tsx`, `types.ts`.
+
+---
+
+### [2026-12-22] — Visão Geral padrão da conta, montada pelo super admin
+
+**Pedido:** o super admin queria deixar a Visão Geral pronta antes de entregar a conta ao cliente. Ela era só por
+usuário: o que o super admin salvava numa conta ficava para ele mesmo, e o usuário novo abria o layout padrão.
+
+**Mudança:** numa conta de cliente (não a da plataforma), a Visão Geral que o super admin vê e salva é o padrão da conta
+(linha `conta:<conta>` em `visao_geral_dashboards`). Quem ainda não salvou a sua abre esse padrão (`padrao_da_conta` na
+resposta; a versão continua a da linha do usuário, então ele salva a dele a partir da 1 sem mexer no padrão) e o
+"Restaurar padrão" volta a ele. O super admin restaurando no padrão da conta volta ao padrão geral. A tela avisa o
+super admin que está editando o padrão da conta. Quem já tinha a sua continua com ela.
+
+**Arquivos:** `server/api/routers/visao_geral.py`, `server/api/services/dashboards/esquemas.py`,
+`server/api/tests/test_visao_geral.py`, `server/dashboard/src/api/dashboards.ts`,
+`server/dashboard/src/pages/Overview/index.tsx`, `PROJECT_SPEC.md`.
+
+---
+
 ### [2026-12-22] — Galeria do Defense: canais de DVR/NVR voltam a capturar (canal do gravador aprendido do relatório; agente 1.2.13)
 
 **Problema:** no Defense Trilan as câmeras 12 a 19 (DVR-CATANDUVA 10.0.40.47 e ESTOQUE CATANDUVA 10.0.40.41) não

@@ -249,6 +249,48 @@ export default function WidgetConfigModal({
       );
     }
 
+    if (campo.tipo === "secao") {
+      if (!opcoes) {
+        return (
+          <div style={{ padding: 14, textAlign: "center" }}>
+            <span className="spinner" />
+          </div>
+        );
+      }
+      const secoes = opcoes.secoes ?? [];
+      const valor = (config[campo.chave] as string | null) ?? "";
+      const porEquipamento = new Map<string, typeof secoes>();
+      for (const s of secoes) {
+        const chave = `${s.maquina} · ${s.equipamento}`;
+        porEquipamento.set(chave, [...(porEquipamento.get(chave) ?? []), s]);
+      }
+      return (
+        <div>
+          <select
+            className="form-input"
+            value={valor}
+            onChange={(e) => setConfig((c) => ({ ...c, [campo.chave]: e.target.value || null }))}
+          >
+            <option value="">Escolha uma seção...</option>
+            {Array.from(porEquipamento.entries()).map(([grupo, lista]) => (
+              <optgroup key={grupo} label={grupo}>
+                {lista.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.nome} ({s.total})
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+          <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 4 }}>
+            {secoes.length === 0
+              ? "Nenhuma seção criada. Crie no botão \"Seções\" do equipamento, na tela da máquina."
+              : "As seções são criadas no botão \"Seções\" do equipamento, na tela da máquina."}
+          </div>
+        </div>
+      );
+    }
+
     if (campo.tipo === "tipos") {
       if (!opcoes) {
         return (

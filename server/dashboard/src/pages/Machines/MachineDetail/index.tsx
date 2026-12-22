@@ -35,6 +35,7 @@ import AlarmesModal from "./components/AlarmesModal";
 import AntenasModal from "./components/AntenasModal";
 import HikCentralModal from "./components/HikCentralModal";
 import PabxModal from "./components/PabxModal";
+import SecoesModal from "./components/SecoesModal";
 import HistoricoAba from "./historico/HistoricoAba";
 import { usePodeTestar, useSomenteLeitura, useSuperAdmin } from "../../../contexts/AuthContext";
 import AbrirChamadoModal from "../../../components/glpi/AbrirChamadoModal";
@@ -98,6 +99,9 @@ export default function MachineDetail() {
   const [showAntenasModal, setShowAntenasModal] = useState<string | null>(null); // id do equipamento ANTENA
   const [showHikCentralModal, setShowHikCentralModal] = useState<{ nvrId: string, nvrName: string } | null>(null);
   const [showPabxModal, setShowPabxModal] = useState<{ nvrId: string, nvrName: string } | null>(null);
+  const [showSecoesModal, setShowSecoesModal] = useState<{ nvrId: string, nvrName: string } | null>(null);
+  // Objeto aberto pelo componente "Seção" do dashboard: a janela do equipamento começa pesquisando por ele
+  const [buscaDaUrl, setBuscaDaUrl] = useState<{ busca?: string; olt?: string }>({});
   const [rotatedKey, setRotatedKey] = useState<string | null>(null);
   const [eqForm, setEqForm] = useState<EqForm>(emptyEqForm());
   // "Testar conexão" aberto (depois de salvar o equipamento ou pelo botão do card)
@@ -234,6 +238,8 @@ export default function MachineDetail() {
   // - widget de câmeras do dashboard: ?galeria=<equipamento>&canal=<canal no relatório>&camera=<nome>
   // - notificações: ?equipamento=<id>&abrir=<galeria|alarmes|onus|antenas|pabx>&canal_galeria=<canal na Galeria>;
   //   o cartão do equipamento é rolado até a vista e fica destacado por alguns segundos
+  // - componente "Seção" do dashboard: os mesmos links, mais &busca=<objeto> (e &olt=<nome> nas ONUs), para a
+  //   janela já abrir pesquisando pelo objeto clicado
   const galeriaDaUrl = busca.get("galeria");
   const equipamentoDaUrl = busca.get("equipamento");
   const [eqDestacado, setEqDestacado] = useState<string | null>(null);
@@ -247,6 +253,7 @@ export default function MachineDetail() {
         return v && Number.isFinite(Number(v)) ? Number(v) : null;
       };
       const janela = galeriaDaUrl ? "galeria" : busca.get("abrir");
+      setBuscaDaUrl({ busca: busca.get("busca") ?? undefined, olt: busca.get("olt") ?? undefined });
       if (!galeriaDaUrl) {
         setEquipamentosAberto(true);
         setGruposFechados(prev => { const prox = new Set(prev); prox.delete(eq.tipo); return prox; });
@@ -270,7 +277,7 @@ export default function MachineDetail() {
       toast("Equipamento não encontrado nesta máquina (pode ter sido removido).", "error");
     }
     const resto = new URLSearchParams(busca);
-    ["galeria", "canal", "camera", "equipamento", "abrir", "canal_galeria"].forEach(k => resto.delete(k));
+    ["galeria", "canal", "camera", "equipamento", "abrir", "canal_galeria", "busca", "olt"].forEach(k => resto.delete(k));
     setBusca(resto, { replace: true });
   }, [galeriaDaUrl, equipamentoDaUrl, loading, equipamentos, busca, setBusca, toast]);
 
@@ -648,6 +655,7 @@ export default function MachineDetail() {
                           onViewAntenas={() => setShowAntenasModal(eq.id)}
                           onViewHikCentral={() => setShowHikCentralModal({ nvrId: eq.id, nvrName: eq.name })}
                           onViewPabx={() => setShowPabxModal({ nvrId: eq.id, nvrName: eq.name })}
+                          onViewSecoes={() => setShowSecoesModal({ nvrId: eq.id, nvrName: eq.name })}
                           onEdit={() => openEqModal(eqToForm(eq), eq.id)}
                           onToggleActive={() => handleToggleEquipamento(eq)}
                         />
@@ -768,7 +776,9 @@ export default function MachineDetail() {
           machineId={id!}
           nvrId={showOltModal.nvrId}
           nvrName={showOltModal.nvrName}
-          onClose={() => setShowOltModal(null)}
+          buscaInicial={buscaDaUrl.busca}
+          oltInicial={buscaDaUrl.olt}
+          onClose={() => { setShowOltModal(null); setBuscaDaUrl({}); }}
         />
       )}
 
@@ -777,7 +787,8 @@ export default function MachineDetail() {
           machineId={id!}
           eq={equipamentos.find(e => e.id === showAntenasModal)!}
           onAlterado={() => load(true)}
-          onClose={() => setShowAntenasModal(null)}
+          buscaInicial={buscaDaUrl.busca}
+          onClose={() => { setShowAntenasModal(null); setBuscaDaUrl({}); }}
         />
       )}
 
@@ -796,7 +807,8 @@ export default function MachineDetail() {
           nvrId={showPabxModal.nvrId}
           nvrName={showPabxModal.nvrName}
           onAlterado={() => load(true)}
-          onClose={() => setShowPabxModal(null)}
+          buscaInicial={buscaDaUrl.busca}
+          onClose={() => { setShowPabxModal(null); setBuscaDaUrl({}); }}
         />
       )}
 
@@ -805,7 +817,17 @@ export default function MachineDetail() {
           machineId={id!}
           nvrId={showAlarmesModal.nvrId}
           nvrName={showAlarmesModal.nvrName}
-          onClose={() => setShowAlarmesModal(null)}
+          buscaInicial={buscaDaUrl.busca}
+          onClose={() => { setShowAlarmesModal(null); setBuscaDaUrl({}); }}
+        />
+      )}
+
+      {showSecoesModal && (
+        <SecoesModal
+          machineId={id!}
+          eqId={showSecoesModal.nvrId}
+          eqNome={showSecoesModal.nvrName}
+          onClose={() => setShowSecoesModal(null)}
         />
       )}
 

@@ -28,7 +28,7 @@ from schemas import (
 )
 from routers.conta import montar_conta_detalhe as _montar_conta_detalhe, resposta_com_senha
 from services.senha_provisoria import enviar_senha_provisoria
-from services.permissoes import GRUPOS_OPERACAO
+from services.permissoes import GRUPOS_BLOQUEADOS_DE_INICIO, GRUPOS_OPERACAO
 from services.contas import (
     ajustar_validade,
     aplicar_senha_provisoria,
@@ -197,6 +197,7 @@ def criar_conta(
         plano_id=body.plano_id,
         expira_em=None,
         avisos_enviados=[],
+        operacoes_bloqueadas=list(GRUPOS_BLOQUEADOS_DE_INICIO),
     )
     db.add(conta)
     db.flush()
