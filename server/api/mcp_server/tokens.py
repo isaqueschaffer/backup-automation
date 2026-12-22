@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from config import settings
 from models import McpToken, Usuario
+from services.permissoes import bloqueadas_da_conta
 
 # Quem pode conectar uma IA (decisão de 24/11/2026): administradores da plataforma e das contas
 PAPEIS_MCP = ("SUPER_ADMIN", "ADMIN")
@@ -31,8 +32,15 @@ def gerar(prefixo: str) -> Tuple[str, str]:
     return bruto, hash_token(bruto)
 
 
+def mcp_bloqueado_na_conta(usuario: Optional[Usuario]) -> bool:
+    """O super admin bloqueou o grupo "mcp" na conta do usuário ("O que o administrador da conta pode fazer"; desde
+    22/12/2026). Nunca vale para o super admin."""
+    return bool(usuario and usuario.papel != "SUPER_ADMIN"
+                and "mcp" in bloqueadas_da_conta(getattr(usuario, "conta", None)))
+
+
 def usuario_pode_usar_mcp(usuario: Optional[Usuario]) -> bool:
-    return bool(usuario and usuario.ativo and usuario.papel in PAPEIS_MCP)
+    return bool(usuario and usuario.ativo and usuario.papel in PAPEIS_MCP and not mcp_bloqueado_na_conta(usuario))
 
 
 def validar_access(db: Session, bruto: str) -> Optional[Tuple[McpToken, Usuario]]:

@@ -33,8 +33,10 @@ from services.dashboards.compartilhamento import LimitadorJanela, chave_limite_i
 
 from .tokens import (
     ACCESS_VALIDADE, PREFIXO_ACCESS, PREFIXO_REFRESH, REFRESH_VALIDADE,
-    base_url, gerar, hash_token, usuario_pode_usar_mcp,
+    base_url, gerar, hash_token, mcp_bloqueado_na_conta, usuario_pode_usar_mcp,
 )
+
+MSG_BLOQUEADO = "A conexão com IA não está liberada para esta conta. Fale com a Trilan."
 
 router = APIRouter(include_in_schema=False)
 
@@ -332,6 +334,8 @@ def _autorizar_login(request: Request, db: Session, form) -> HTMLResponse | Redi
     if not senhas.conferir(senha, usuario.senha_hash if usuario else None) or not usuario or not usuario.ativo:
         limite_login.registrar(ip)
         return _tela_login(cliente, campos, "E-mail ou senha incorretos.", email)
+    if mcp_bloqueado_na_conta(usuario):
+        return _tela_login(cliente, campos, MSG_BLOQUEADO, email)
     if not usuario_pode_usar_mcp(usuario):
         return _tela_login(cliente, campos, "Só administradores podem conectar uma IA ao sistema.", email)
 
@@ -430,6 +434,9 @@ def _token(request: Request, db: Session, form) -> JSONResponse:
                 not registro.refresh_expira_em or registro.refresh_expira_em < agora:
             return _erro_oauth("invalid_grant", "Conexão expirada ou desconectada. Conecte de novo.")
         usuario = db.query(Usuario).filter(Usuario.id == registro.usuario_id).first()
+        if mcp_bloqueado_na_conta(usuario):
+            # Sem revogar: se o super admin liberar de novo, a conexão volta a renovar sem conectar outra vez
+            return _erro_oauth("invalid_grant", MSG_BLOQUEADO)
         if not usuario_pode_usar_mcp(usuario) or usuario.token_versao != registro.token_versao:
             registro.revogado = True
             db.commit()

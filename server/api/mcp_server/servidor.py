@@ -304,6 +304,13 @@ def _exigir_admin_com_usuario(ctx: Contexto) -> None:
                             detail="Só administradores podem conectar uma IA ao sistema.")
 
 
+def _exigir_mcp_liberado(ctx: Contexto) -> None:
+    """Gerar acesso novo depende do grupo "mcp" da conta; listar e revogar os que existem continuam liberados."""
+    if not ctx.pode_operacao("mcp"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="A conexão com IA não está liberada para esta conta. Fale com a Trilan.")
+
+
 def _resumo(t: McpToken) -> dict:
     return {
         "id": str(t.id), "tipo": t.tipo, "nome": t.nome, "criado_em": t.criado_em,
@@ -315,7 +322,8 @@ def _resumo(t: McpToken) -> dict:
 def info_mcp(request: Request, ctx: Contexto = Depends(get_contexto_sem_bloqueio)):
     return {
         "url": f"{base_url(request)}/mcp",
-        "pode_usar": ctx.usuario_id is not None and ctx.papel in PAPEIS_MCP,
+        "pode_usar": ctx.usuario_id is not None and ctx.papel in PAPEIS_MCP and ctx.pode_operacao("mcp"),
+        "bloqueado_na_conta": not ctx.pode_operacao("mcp"),
     }
 
 
@@ -335,6 +343,7 @@ def listar_tokens(ctx: Contexto = Depends(get_contexto_sem_bloqueio), db: Sessio
 @tokens_router.post("/tokens", status_code=201)
 def criar_token(body: NovoToken, ctx: Contexto = Depends(get_contexto_sem_bloqueio), db: Session = Depends(get_db)):
     _exigir_admin_com_usuario(ctx)
+    _exigir_mcp_liberado(ctx)
     usuario = db.query(Usuario).filter(Usuario.id == ctx.usuario_id).first()
     bruto, h = gerar(PREFIXO_PESSOAL)
     t = McpToken(usuario_id=usuario.id, tipo="PESSOAL", nome=body.nome.strip(), token_hash=h,
