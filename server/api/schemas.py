@@ -1414,6 +1414,10 @@ class MeResponse(BaseModel):
     operacoes_bloqueadas: List[str] = []
     # Senha provisória ainda não trocada: o painel só mostra a troca obrigatória (e o servidor recusa o resto)
     trocar_senha: bool = False
+    # O painel mostra só a Visão Geral e a Minha conta (VISUALIZADOR/LEITURA marcado no cadastro do usuário)
+    so_visao_geral: bool = False
+    # Pode montar a própria Visão Geral ("Personalizar"); desmarcado no cadastro, o botão some
+    pode_personalizar: bool = True
 
 
 class PlanoCreate(BaseModel):
@@ -1487,6 +1491,10 @@ class UsuarioCreate(BaseModel):
     notif_tipos: Optional[List[str]] = None  # None = todos os tipos
     # VISUALIZADOR/LEITURA: máquinas que o usuário vê (vazio ou ausente = todas); ignorado para ADMIN
     maquinas: Optional[List[UUID]] = Field(default=None, max_length=2000)
+    # VISUALIZADOR/LEITURA: o painel mostra só a Visão Geral e a Minha conta; ignorado para ADMIN
+    so_visao_geral: bool = False
+    # VISUALIZADOR/LEITURA: pode montar a própria Visão Geral ("Personalizar"); o ADMIN sempre pode
+    pode_personalizar: bool = True
 
     @field_validator("notif_tipos")
     @classmethod
@@ -1520,6 +1528,10 @@ class UsuarioUpdate(BaseModel):
     notif_tipos: Optional[List[str]] = None  # enviado como null = todos os tipos; ausente = não mexe
     # None = não mexe; [] = volta a ver todas as máquinas
     maquinas: Optional[List[UUID]] = Field(default=None, max_length=2000)
+    # None = não mexe; o ADMIN sempre fica com False
+    so_visao_geral: Optional[bool] = None
+    # None = não mexe; o ADMIN sempre fica com True
+    pode_personalizar: Optional[bool] = None
 
     @field_validator("notif_tipos")
     @classmethod
@@ -1554,6 +1566,8 @@ class UsuarioResponse(BaseModel):
     maquinas: List[UUID] = []  # vazio = vê todas as máquinas da conta
     notif_email: bool = False
     notif_tipos: Optional[List[str]] = None
+    so_visao_geral: bool = False  # o painel mostra só a Visão Geral e a Minha conta
+    pode_personalizar: bool = True  # pode montar a própria Visão Geral ("Personalizar")
     ultimo_login: Optional[datetime] = None
     criado_em: datetime
     senha_provisoria: bool = False  # ainda não trocou a senha gerada pelo sistema

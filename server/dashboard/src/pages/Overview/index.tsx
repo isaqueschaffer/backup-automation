@@ -113,7 +113,11 @@ const preparar = (r: Salva & { salvo: boolean }): Salva => ({
 // Visão Geral: a mesma grade do Dashboard por Cliente, montada por cada usuário
 export default function Overview() {
   const { plural } = useRotulos();
-  const { contaSelecionadaId } = useAuth();
+  const { contaSelecionadaId, me } = useAuth();
+  // Cadastro do usuário (Visualizador / Somente leitura): "Personalizar" pode estar desligado, e o "Só a Visão Geral"
+  // tira os atalhos para Clientes e Máquinas
+  const podePersonalizar = me?.pode_personalizar ?? true;
+  const soVisaoGeral = !!me?.so_visao_geral;
   const { toast } = useToast();
   const navigate = useNavigate();
   const [salva, setSalva] = useState<Salva | null>(null);
@@ -181,7 +185,9 @@ export default function Overview() {
           <p className="page-subtitle">
             {editaPadraoDaConta
               ? "Visão Geral padrão desta conta: o que você salvar em “Personalizar” é o que os usuários dela veem até montarem a deles."
-              : "Status em tempo real. Monte do seu jeito em “Personalizar”."}
+              : podePersonalizar
+                ? "Status em tempo real. Monte do seu jeito em “Personalizar”."
+                : "Status em tempo real."}
           </p>
         </div>
         <div className="flex gap-2">
@@ -191,12 +197,16 @@ export default function Overview() {
               <UserCheck size={15} /> Aplicar aos usuários
             </button>
           )}
-          <button type="button" className="btn btn-secondary so-computador" onClick={() => navigate("/clientes")}>
-            <Users size={15} /> {plural}
-          </button>
-          <button type="button" className="btn btn-primary so-computador" onClick={() => navigate("/maquinas")}>
-            <Server size={15} /> Máquinas
-          </button>
+          {!soVisaoGeral && (
+            <>
+              <button type="button" className="btn btn-secondary so-computador" onClick={() => navigate("/clientes")}>
+                <Users size={15} /> {plural}
+              </button>
+              <button type="button" className="btn btn-primary so-computador" onClick={() => navigate("/maquinas")}>
+                <Server size={15} /> Máquinas
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -218,8 +228,8 @@ export default function Overview() {
             layout={salva.layout}
             version={salva.version}
             dadosVivos={dados}
-            // É a tela do próprio usuário: o somente leitura também monta a dele
-            podeEditar
+            // É a tela do próprio usuário: o somente leitura também monta a dele, se o cadastro deixar
+            podeEditar={podePersonalizar}
             carregarOpcoes={fetchVisaoGeralOptions}
             previa={fetchVisaoGeralPreview}
             salvar={saveVisaoGeral}

@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { fetchNotificacoes, NOTIF_POPUP_KEY } from "../api/client";
 import { Notificacao } from "../api/types";
 import { useAuth } from "../contexts/AuthContext";
 import { COR_NOTIFICACAO, ICONE_NOTIFICACAO, linkNotificacao } from "../utils/notificacoes";
 import Modal from "./Modal";
+import { useAbrirDestino } from "./JanelaEquipamento";
 
 // NOTIF_POPUP_KEY (sessionStorage): marca "já mostrei o pop-up nesta sessão" para não repetir a cada troca de
 // página (o Layout remonta por rota); o AuthContext limpa essa chave a cada login, então o pop-up volta a aparecer.
@@ -12,7 +12,8 @@ import Modal from "./Modal";
 export default function NotificacoesPopup() {
   const { me } = useAuth();
   const [abertas, setAbertas] = useState<Notificacao[] | null>(null);
-  const navigate = useNavigate();
+  // "Só a Visão Geral": o alerta de equipamento abre a janela dele aqui; o que levaria a outra tela não é clicável
+  const { abrir, podeAbrir } = useAbrirDestino();
 
   useEffect(() => {
     if (!me) return;
@@ -45,7 +46,8 @@ export default function NotificacoesPopup() {
         {abertas.map((n) => {
           const Icone = ICONE_NOTIFICACAO[n.tipo];
           const cor = COR_NOTIFICACAO[n.tipo];
-          const destino = linkNotificacao(n);
+          const link = linkNotificacao(n);
+          const destino = link && podeAbrir(link) ? link : null;
           const estilo = {
             display: "flex", gap: 10, alignItems: "flex-start", padding: "10px 12px", width: "100%", textAlign: "left",
             border: "1px solid var(--border)", borderLeft: `3px solid ${cor}`,
@@ -63,7 +65,7 @@ export default function NotificacoesPopup() {
           // Com máquina: o clique fecha o pop-up e leva ao equipamento do alerta
           return destino ? (
             <button key={n.id} type="button" className="notif-clicavel" style={estilo} title="Ir para o equipamento"
-              onClick={() => { setAbertas([]); navigate(destino); }}>
+              onClick={() => { setAbertas([]); abrir(destino); }}>
               {conteudo}
             </button>
           ) : (

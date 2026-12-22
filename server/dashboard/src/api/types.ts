@@ -793,6 +793,10 @@ export interface Me {
   operacoes_bloqueadas?: GrupoOperacao[];
   // Senha provisória ainda não trocada: só a tela de troca obrigatória abre
   trocar_senha?: boolean;
+  // VISUALIZADOR/LEITURA marcado no cadastro: o menu mostra só a Visão Geral e a Minha conta
+  so_visao_geral?: boolean;
+  // Pode montar a própria Visão Geral ("Personalizar"); servidor antigo não manda = pode
+  pode_personalizar?: boolean;
 }
 
 // Grupos de operação que o super admin libera ou bloqueia por conta (server/api/services/permissoes.py)
@@ -853,6 +857,10 @@ export interface Usuario {
   notif_tipos?: string[] | null;
   // Ainda não trocou a senha provisória gerada pelo sistema
   senha_provisoria?: boolean;
+  // Visualizador / Somente leitura: vê só a Visão Geral e a Minha conta
+  so_visao_geral?: boolean;
+  // Visualizador / Somente leitura: pode personalizar a própria Visão Geral (ausente = pode)
+  pode_personalizar?: boolean;
 }
 
 // Cadastro/alteração de usuário: com senha gerada pelo servidor, ela vem uma vez só (e se saiu por e-mail)

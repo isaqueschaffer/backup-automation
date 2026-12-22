@@ -16,6 +16,7 @@ import { fmtDate } from "../../utils/date";
 import { apiErrorMessage } from "../../utils/errors";
 import { PAPEL_LABEL } from "./contaUi";
 import MaquinasUsuarioCampo from "./MaquinasUsuarioCampo";
+import TelasUsuarioCampo from "./TelasUsuarioCampo";
 import NotificacoesUsuarioCampo from "./NotificacoesUsuarioCampo";
 
 interface UsuariosSectionProps {
@@ -42,6 +43,8 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
   const [novoMaquinas, setNovoMaquinas] = useState<string[]>([]);
   const [novoNotif, setNovoNotif] = useState(true);
   const [novoNotifTipos, setNovoNotifTipos] = useState<string[] | null>(null);
+  const [novoSoVisaoGeral, setNovoSoVisaoGeral] = useState(false);
+  const [novoPodePersonalizar, setNovoPodePersonalizar] = useState(true);
   const [novoSaving, setNovoSaving] = useState(false);
 
   // Modal Editar Usuário
@@ -54,6 +57,8 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
   const [editMaquinas, setEditMaquinas] = useState<string[]>([]);
   const [editNotif, setEditNotif] = useState(false);
   const [editNotifTipos, setEditNotifTipos] = useState<string[] | null>(null);
+  const [editSoVisaoGeral, setEditSoVisaoGeral] = useState(false);
+  const [editPodePersonalizar, setEditPodePersonalizar] = useState(true);
   const [editSaving, setEditSaving] = useState(false);
 
   // Senha provisória gerada pelo servidor (mostrada uma vez); `sair` = era o próprio usuário: sai ao fechar
@@ -89,6 +94,8 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
     setNovoMaquinas([]);
     setNovoNotif(true);
     setNovoNotifTipos(null);
+    setNovoSoVisaoGeral(false);
+    setNovoPodePersonalizar(true);
     setShowNovoModal(true);
   };
 
@@ -124,6 +131,8 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
           maquinas: novoPapel !== "ADMIN" && novoRestringir ? novoMaquinas : [],
           notif_email: novoNotif,
           notif_tipos: novoNotif ? novoNotifTipos : null,
+          so_visao_geral: novoPapel !== "ADMIN" && novoSoVisaoGeral,
+          pode_personalizar: novoPapel === "ADMIN" || novoPodePersonalizar,
         },
         contaId
       );
@@ -148,6 +157,8 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
     setEditMaquinas(u.maquinas || []);
     setEditNotif(!!u.notif_email);
     setEditNotifTipos(u.notif_tipos ?? null);
+    setEditSoVisaoGeral(!!u.so_visao_geral);
+    setEditPodePersonalizar(u.pode_personalizar ?? true);
   };
 
   const handleEditarUsuario = async (e: FormEvent) => {
@@ -190,6 +201,8 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
           maquinas: editPapel !== "ADMIN" && editRestringir ? editMaquinas : [],
           notif_email: editNotif,
           notif_tipos: editNotif ? editNotifTipos : null,
+          so_visao_geral: editPapel !== "ADMIN" && editSoVisaoGeral,
+          pode_personalizar: editPapel === "ADMIN" || editPodePersonalizar,
         },
         contaId
       );
@@ -471,8 +484,12 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
               </select>
             </div>
             {novoPapel !== "ADMIN" && (
-              <MaquinasUsuarioCampo contaId={contaId} restringir={novoRestringir} onRestringir={setNovoRestringir}
-                selecionadas={novoMaquinas} onSelecionadas={setNovoMaquinas} />
+              <>
+                <MaquinasUsuarioCampo contaId={contaId} restringir={novoRestringir} onRestringir={setNovoRestringir}
+                  selecionadas={novoMaquinas} onSelecionadas={setNovoMaquinas} />
+                <TelasUsuarioCampo soVisaoGeral={novoSoVisaoGeral} onSoVisaoGeral={setNovoSoVisaoGeral}
+                  podePersonalizar={novoPodePersonalizar} onPodePersonalizar={setNovoPodePersonalizar} />
+              </>
             )}
             <NotificacoesUsuarioCampo ativo={novoNotif} onAtivo={setNovoNotif} tipos={novoNotifTipos} onTipos={setNovoNotifTipos} />
             <div
@@ -553,8 +570,12 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
               </select>
             </div>
             {editPapel !== "ADMIN" && (
-              <MaquinasUsuarioCampo contaId={contaId} restringir={editRestringir} onRestringir={setEditRestringir}
-                selecionadas={editMaquinas} onSelecionadas={setEditMaquinas} />
+              <>
+                <MaquinasUsuarioCampo contaId={contaId} restringir={editRestringir} onRestringir={setEditRestringir}
+                  selecionadas={editMaquinas} onSelecionadas={setEditMaquinas} />
+                <TelasUsuarioCampo soVisaoGeral={editSoVisaoGeral} onSoVisaoGeral={setEditSoVisaoGeral}
+                  podePersonalizar={editPodePersonalizar} onPodePersonalizar={setEditPodePersonalizar} />
+              </>
             )}
             <NotificacoesUsuarioCampo ativo={editNotif} onAtivo={setEditNotif} tipos={editNotifTipos} onTipos={setEditNotifTipos} />
             <div className="form-group">

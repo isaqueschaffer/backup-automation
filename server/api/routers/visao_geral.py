@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from auth import Contexto, exigir_super_admin, get_contexto, get_contexto_preferencia
 from database import get_db
 from models import Customer, Machine, Usuario, VisaoGeralDashboard
+from routers.auth_router import preferencias_de_tela
 from services import consultas
 from services.dashboards.dados import listar_opcoes_visao_geral, montar_dados_visao_geral
 from services.dashboards.esquemas import (
@@ -113,11 +114,18 @@ def get_visao_geral_dashboard(response: Response, db: Session = Depends(get_db),
     )
 
 
+def _exigir_personalizar(db: Session, ctx: Contexto) -> None:
+    """VISUALIZADOR/LEITURA com o "Personalizar" desligado no cadastro não muda a própria Visão Geral (403)."""
+    if not preferencias_de_tela(db, ctx)[1]:
+        raise HTTPException(status_code=403, detail="Seu usuário não pode personalizar a Visão Geral. Fale com o administrador da conta.")
+
+
 @router.put("/dashboard", response_model=LayoutSalvoResposta)
 def save_visao_geral_dashboard(
     body: SalvarLayoutEntrada, db: Session = Depends(get_db), ctx: Contexto = Depends(get_contexto_preferencia)
 ):
     """Salva a Visão Geral do usuário conectado (só a dele), com controle de versão."""
+    _exigir_personalizar(db, ctx)
     linha = _salva(db, ctx)
     if body.version != (linha.version if linha else 1):
         raise HTTPException(status_code=409, detail="A Visão Geral foi alterada em outro lugar. Recarregue antes de salvar.")
@@ -181,6 +189,7 @@ def aplicar_padrao_visao_geral(body: AplicarPadraoEntrada, db: Session = Depends
 def restore_visao_geral_default(db: Session = Depends(get_db), ctx: Contexto = Depends(get_contexto_preferencia)):
     """Volta a Visão Geral do usuário conectado ao padrão da conta (ou ao geral, se a conta não tiver um). O super
     admin, no padrão da conta, volta ao padrão geral."""
+    _exigir_personalizar(db, ctx)
     padrao = None if _edita_padrao_da_conta(db, ctx) else _padrao_da_conta(db, ctx)
     layout = layout_do_banco(padrao, layout_padrao_visao_geral) if padrao else layout_padrao_visao_geral()
     return _gravar(db, ctx, _salva(db, ctx), layout)

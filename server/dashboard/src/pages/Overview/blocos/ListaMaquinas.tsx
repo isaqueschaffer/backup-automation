@@ -9,6 +9,7 @@ import { WidgetInstancia } from "../../Dashboards/types";
 import { useDadosVisaoGeral } from "../dados";
 import { fmtAtraso, gravidadeDa } from "../gravidade";
 import { maquinasDoRecorte } from "./recorte";
+import { useSoVisaoGeral } from "../../../components/JanelaEquipamento";
 
 // Máquinas em tabela, com os problemas primeiro
 export default function ListaMaquinas({ widget }: { widget: WidgetInstancia }) {
@@ -16,7 +17,11 @@ export default function ListaMaquinas({ widget }: { widget: WidgetInstancia }) {
   const { machines, semBackup } = useDadosVisaoGeral();
   const { editando } = useEdicaoWidget();
   const navigate = useNavigate();
-  const abrirMaquina = (id: string) => navigate(`/maquinas/${id}`);
+  // "Só a Visão Geral": a página da máquina não abre
+  const soVisaoGeral = useSoVisaoGeral();
+  const abrirMaquina = (id: string) => {
+    if (!soVisaoGeral) navigate(`/maquinas/${id}`);
+  };
   const ordenadas = useMemo(
     () =>
       [...maquinasDoRecorte(machines, widget)].sort((a, b) => {
@@ -54,15 +59,19 @@ export default function ListaMaquinas({ widget }: { widget: WidgetInstancia }) {
               const g = gravidadeDa(m, semBackup);
               const sb = semBackup.get(m.id);
               return (
-                <tr key={m.id} className="linha-clicavel" onClick={() => abrirMaquina(m.id)}>
+                <tr key={m.id} className={soVisaoGeral ? undefined : "linha-clicavel"} onClick={() => abrirMaquina(m.id)}>
                   <td data-label="">
-                    <button
-                      type="button"
-                      className="link-botao"
-                      onClick={(e) => { e.stopPropagation(); abrirMaquina(m.id); }}
-                    >
-                      {m.name}
-                    </button>
+                    {soVisaoGeral ? (
+                      <strong>{m.name}</strong>
+                    ) : (
+                      <button
+                        type="button"
+                        className="link-botao"
+                        onClick={(e) => { e.stopPropagation(); abrirMaquina(m.id); }}
+                      >
+                        {m.name}
+                      </button>
+                    )}
                   </td>
                   <td data-label="Situação">
                     <span

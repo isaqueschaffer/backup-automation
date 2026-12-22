@@ -129,6 +129,8 @@ def criar_usuario(
         ativo=True,
         notif_email=body.notif_email if body.notif_email is not None else body.papel == "ADMIN",
         notif_tipos=body.notif_tipos,
+        so_visao_geral=body.so_visao_geral and body.papel != "ADMIN",
+        pode_personalizar=body.pode_personalizar or body.papel == "ADMIN",
     )
     senha = aplicar_senha_provisoria(usuario)
     _definir_maquinas(db, ctx, usuario, body.maquinas)
@@ -197,6 +199,14 @@ def atualizar_usuario(
         usuario.notif_email = body.notif_email
     if "notif_tipos" in body.model_fields_set:
         usuario.notif_tipos = body.notif_tipos
+
+    if body.so_visao_geral is not None:
+        usuario.so_visao_geral = body.so_visao_geral
+    if body.pode_personalizar is not None:
+        usuario.pode_personalizar = body.pode_personalizar
+    if usuario.papel == "ADMIN":
+        usuario.so_visao_geral = False
+        usuario.pode_personalizar = True
 
     if body.maquinas is not None or usuario.papel == "ADMIN":
         _definir_maquinas(db, ctx, usuario, body.maquinas if body.maquinas is not None else usuario.maquinas)

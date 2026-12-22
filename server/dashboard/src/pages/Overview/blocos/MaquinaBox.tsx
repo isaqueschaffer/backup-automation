@@ -7,12 +7,14 @@ import { useDadosVisaoGeral } from "../dados";
 import MachineHealthCard from "../MachineHealthCard";
 import MaquinaLinha from "../MaquinaLinha";
 import MaquinaResumida from "../MaquinaResumida";
+import { useSoVisaoGeral } from "../../../components/JanelaEquipamento";
 
 // Box de uma máquina na grade da Visão Geral
 export default function MaquinaBox({ widget, acoes }: { widget: WidgetInstancia; acoes?: ReactNode }) {
   const { machines, semBackup, nowMs, loadError } = useDadosVisaoGeral();
   const { editando } = useEdicaoWidget();
   const navigate = useNavigate();
+  const soVisaoGeral = useSoVisaoGeral();
   const barra = acoes ? <div className="maquina-barra">{acoes}</div> : null;
   const maquina = machines.find((m) => m.id === widget.config.maquina);
 
@@ -33,7 +35,7 @@ export default function MaquinaBox({ widget, acoes }: { widget: WidgetInstancia;
   return (
     <div
       style={{ height: "100%" }}
-      {...(editando || acoes ? {} : propsClicavel(() => navigate(`/maquinas/${maquina.id}`), "link"))}
+      {...(editando || acoes || soVisaoGeral ? {} : propsClicavel(() => navigate(`/maquinas/${maquina.id}`), "link"))}
     >
       {estilo === "linha" ? (
         <MaquinaLinha machine={maquina} semBackup={semBackup.get(maquina.id)} nowMs={nowMs} barra={barra} />

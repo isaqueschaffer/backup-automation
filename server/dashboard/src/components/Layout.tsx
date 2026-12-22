@@ -8,6 +8,7 @@ import Topbar from "./Topbar";
 import AvisoConta from "./AvisoConta";
 import NotificacoesPopup from "./NotificacoesPopup";
 import SemConexao from "./SemConexao";
+import { JanelaEquipamentoProvider } from "./JanelaEquipamento";
 
 const CHAVE_MENU = "trilan.menu.oculto";
 
@@ -77,11 +78,13 @@ export default function Layout({ children }: { children: ReactNode }) {
       />
       <Sidebar aberta={menuAberto} onFechar={() => setMenuAberto(false)} onOcultar={() => ocultar(true)} />
       <main className="main-content" ref={mainRef}>
-        <Topbar />
-        <AvisoConta />
-        <NotificacoesPopup />
-        {children}
-        <SemConexao />
+        <JanelaEquipamentoProvider>
+          <Topbar />
+          <AvisoConta />
+          <NotificacoesPopup />
+          {children}
+          <SemConexao />
+        </JanelaEquipamentoProvider>
       </main>
     </div>
   );

@@ -1,5 +1,5 @@
 import { lazy, Suspense, type ReactNode } from "react";
-import { Routes, Route, Navigate, useParams } from "react-router-dom";
+import { Routes, Route, Navigate, useLocation, useParams } from "react-router-dom";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
 import { ToastProvider } from "./components/Toast";
 import { ConfirmProvider } from "./components/ConfirmDialog";
@@ -25,8 +25,12 @@ const MinhaConta = lazy(() => import("./pages/MinhaConta"));
 const NotificacoesPage = lazy(() => import("./pages/Notificacoes/NotificacoesPage"));
 const AuditoriaPage = lazy(() => import("./pages/Auditoria/AuditoriaPage"));
 
+// "Só a Visão Geral" (cadastro do usuário): as únicas telas que abrem
+const TELAS_SO_VISAO_GERAL = ["/", "/minha-conta"];
+
 function ProtectedRoute({ children }: { children: ReactNode }) {
   const { isAuthenticated, me } = useAuth();
+  const { pathname } = useLocation();
 
   if (!isAuthenticated) {
     return <Navigate to="/login" replace />;
@@ -43,6 +47,10 @@ function ProtectedRoute({ children }: { children: ReactNode }) {
   // Senha provisória (1º acesso ou redefinida): nenhuma tela abre antes da troca
   if (me.trocar_senha) {
     return <TrocaSenhaObrigatoria />;
+  }
+
+  if (me.so_visao_geral && !TELAS_SO_VISAO_GERAL.includes(pathname)) {
+    return <Navigate to="/" replace />;
   }
 
   return <>{children}</>;

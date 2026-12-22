@@ -9,6 +9,7 @@ import { useEdicaoWidget } from "../../Dashboards/edicaoWidget";
 import { WidgetInstancia } from "../../Dashboards/types";
 import { useMaquinasVisaoGeral } from "../dados";
 import { maquinasDoRecorte } from "./recorte";
+import { useAbrirDestino } from "../../../components/JanelaEquipamento";
 
 // Notificações ainda não resolvidas, as mais recentes primeiro (as mesmas da aba Notificações)
 const LIMITE = 8;
@@ -26,6 +27,8 @@ export default function NotificacoesAbertas({ widget }: { widget: WidgetInstanci
   const { machines } = useMaquinasVisaoGeral();
   const { editando } = useEdicaoWidget();
   const navigate = useNavigate();
+  // "Só a Visão Geral": a notificação de equipamento abre a janela dele aqui, e o "Ver todas" some
+  const { soVisaoGeral, abrir, podeAbrir } = useAbrirDestino();
   const [lista, setLista] = useState<Notificacao[] | null>(null);
   const [erro, setErro] = useState(false);
 
@@ -62,7 +65,7 @@ export default function NotificacoesAbertas({ widget }: { widget: WidgetInstanci
             <Bell size={15} /> {widget.titulo || "Notificações abertas"}
             {lista && ` (${filtradas.length})`}
           </span>
-          {filtradas.length > LIMITE && (
+          {filtradas.length > LIMITE && !soVisaoGeral && (
             <button type="button" className="link-botao text-xs" onClick={() => navigate("/notificacoes")}>
               Ver todas
             </button>
@@ -92,14 +95,15 @@ export default function NotificacoesAbertas({ widget }: { widget: WidgetInstanci
                 {fmtDate(n.criado_em, { short: true })}
               </span>
             );
-            const destino = linkNotificacao(n);
+            const link = linkNotificacao(n);
+            const destino = link && podeAbrir(link) ? link : null;
             return destino ? (
               <button
                 key={n.id}
                 type="button"
                 className={`notif-item ${tom}`}
                 title="Ir para o equipamento"
-                onClick={() => navigate(destino)}
+                onClick={() => abrir(destino)}
               >
                 {conteudo}
                 {quando}

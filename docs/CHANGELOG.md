@@ -9,6 +9,38 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-22] — Visualizador "Só a Visão Geral", "Personalizar" opcional e catálogo só com o que a conta tem
+
+**Pedido:** no cadastro do visualizador, uma opção para a barra lateral ficar só com Visão Geral, Minha conta e Sair;
+nesse modo, clicar num equipamento da Visão Geral abre a janela do equipamento sem ir à página da máquina. Também:
+"Personalizar" opcional para o visualizador, o "Adicionar componente" mostrar só o que existe na conta e tirar a faixa
+"Seu acesso é de visualizador...".
+
+**Mudança:**
+- Duas colunas em `usuarios` (migração inline): `so_visao_geral` (FALSE) e `pode_personalizar` (TRUE, que era o
+  comportamento de todos). Valem só para VISUALIZADOR/LEITURA; ADMIN fica sempre com FALSE/TRUE. Entram no
+  `/conta/usuarios` (POST/PUT/GET) e no `/auth/me`. Com `pode_personalizar` desligado, o PUT e o restore da Visão
+  Geral dão 403 (a prévia e a leitura seguem). Cadastro do usuário (Contas > Usuários): caixas "Só a Visão Geral" e
+  "Pode personalizar a Visão Geral".
+- "Só a Visão Geral" é só de interface (a API segue as permissões do papel): menu com Visão Geral, Minha conta e Sair;
+  sem a busca e o sino no topo; outro endereço volta para a Visão Geral; os botões Clientes/Máquinas, os números de
+  hoje, o "Ver todas" das notificações e os cliques nas máquinas deixam de levar a outras telas. Câmera do widget de
+  câmeras, objeto do componente "Seção" e notificação de equipamento (bloco e pop-up de alertas) abrem a janela do
+  equipamento (Galeria, ONUs, alarmes, antenas ou PABX) por cima da Visão Geral (`components/JanelaEquipamento.tsx`,
+  que lê os mesmos links da página da máquina; janelas carregadas sob demanda).
+- "Adicionar componente" (Visão Geral e Dashboard por Cliente): componente que depende de um tipo de equipamento
+  (campo de equipamentos com `tipos`) só aparece se houver equipamento desse tipo; "Seção" só com alguma seção.
+- A faixa do VISUALIZADOR saiu; a do somente leitura ("Seu acesso é somente leitura.") continua.
+
+**Arquivos:** `server/api/{models,main,schemas}.py`, `routers/{conta,auth_router,visao_geral}.py`,
+`tests/test_usuario_troca_email.py`; `server/dashboard/src/{App.tsx,api/types.ts,api/contas.ts}`,
+`components/{JanelaEquipamento,Layout,Sidebar,Topbar,AvisoConta,NotificacoesPopup}.tsx`,
+`pages/Contas/{UsuariosSection,TelasUsuarioCampo}.tsx`, `pages/Overview/{index.tsx,blocos/*}`,
+`pages/Dashboards/{AddWidgetModal,DashboardWorkspace}.tsx`, `widgets/{CamerasWidget,SecaoWidget}.tsx`; `PROJECT_SPEC.md`.
+**Breaking change:** nenhum. **Ramo:** `helena`.
+
+---
+
 ### [2026-12-22] — "Conectar IA (MCP)" em "O que o administrador da conta pode fazer"
 
 **Pedido:** o super admin poder habilitar ou não o MCP de cada conta.
