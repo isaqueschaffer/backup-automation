@@ -9,6 +9,7 @@ import {
   Search,
   ShieldAlert,
   SlidersHorizontal,
+  Trash2,
   UserCheck,
   UserX,
 } from "lucide-react";
@@ -19,6 +20,7 @@ import {
   fetchSuperAdmins,
   createSuperAdmin,
   updateSuperAdmin,
+  excluirUsuario,
   NovaContaPayload,
   EditarContaPayload,
 } from "../../api/contas";
@@ -57,6 +59,7 @@ function SuperAdminsSection() {
   const [editSaving, setEditSaving] = useState(false);
 
   const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [excluindoId, setExcluindoId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -124,6 +127,26 @@ function SuperAdminsSection() {
       toast(apiErrorMessage(err, `Erro ao ${acao} administrador.`), "error");
     } finally {
       setTogglingId(null);
+    }
+  };
+
+  const handleExcluir = async (u: Usuario) => {
+    if (!(await confirmar({
+      title: "Excluir administrador",
+      message: `Excluir o administrador "${u.nome}" (${u.email})? Ele perde o acesso à plataforma e o cadastro some de vez. Para só bloquear o acesso, use Desativar.`,
+      confirmLabel: "Excluir",
+      variant: "danger",
+    }))) return;
+
+    setExcluindoId(u.id);
+    try {
+      await excluirUsuario(u.id);
+      toast("Administrador excluído.", "success");
+      await load();
+    } catch (err) {
+      toast(apiErrorMessage(err, "Erro ao excluir administrador."), "error");
+    } finally {
+      setExcluindoId(null);
     }
   };
 
@@ -245,7 +268,7 @@ function SuperAdminsSection() {
                 <th>E-mail</th>
                 <th>Situação</th>
                 <th>Último acesso</th>
-                <th style={{ width: 96 }}>Ações</th>
+                <th style={{ width: 132 }}>Ações</th>
               </tr>
             </thead>
             <tbody>
@@ -293,6 +316,19 @@ function SuperAdminsSection() {
                           <UserCheck size={15} style={{ flexShrink: 0 }} />
                         )}
                       </button>
+                      {u.id !== me?.usuario.id && (
+                        <button
+                          type="button"
+                          className="btn-icon"
+                          title="Excluir administrador"
+                          aria-label={`Excluir administrador ${u.nome}`}
+                          disabled={excluindoId === u.id}
+                          onClick={() => handleExcluir(u)}
+                          style={{ color: "var(--err)" }}
+                        >
+                          <Trash2 size={15} style={{ flexShrink: 0 }} />
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>

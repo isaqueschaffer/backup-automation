@@ -787,6 +787,8 @@ Todas as rotas de dados abaixo (máquinas, equipamentos, Clientes/Setores, dashb
 | GET/PUT | `/api/v1/admin/contas/{id}` | **(plataforma)** Detalhe com histórico / editar dados e ajustar `expira_em` à mão; `operacoes_bloqueadas` (lista de grupos, `[]` = tudo liberado) define o que o ADMIN e os demais usuários da conta podem fazer (409 se bloquear algo na conta da plataforma) |
 | GET | `/api/v1/admin/operacoes` | **(plataforma)** Grupos de operação liberáveis por conta (`chave`, `rotulo`, `descricao`) |
 | POST | `/api/v1/admin/contas/{id}/renovar` · `/suspender` · `/reativar` | **(plataforma)** Renovar (maior entre agora e a validade atual + dias do plano) / suspender / reativar; 409 na conta da plataforma |
+| DELETE | `/api/v1/admin/contas/{id}?mover_para=` | **(plataforma)** Exclui a conta e os usuários dela (409 na conta da plataforma). Com Clientes ou máquinas, `mover_para` (outra conta) é obrigatório: eles vão para lá com equipamentos, backups e alertas em aberto antes da exclusão (sem ele, 409 com as contagens; 409 com fila ativa) |
+| DELETE | `/api/v1/admin/usuarios/{id}` | **(plataforma)** Exclui um usuário de qualquer conta ou um super admin; 409 para o próprio usuário, o último super admin ativo e o último ADMIN ativo da conta |
 | POST | `/api/v1/admin/clientes/{id}/mover-conta` | **(plataforma)** Move o Cliente/Setor e as máquinas dele para outra conta (409 com fila ativa) |
 | GET/POST/PUT | `/api/v1/admin/super-admins` · `/{id}` | **(plataforma)** Administradores da plataforma com e-mail e senha (mesmas regras de senha provisória de `/conta/usuarios`) |
 | GET/POST | `/api/v1/machines` | Listar (filtros `customer_id`, `unassigned`) / criar máquina (`customer_id` opcional) |

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, FormEvent } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import { ArrowLeft, LogIn, Edit2, RefreshCw } from "lucide-react";
+import { ArrowLeft, LogIn, Edit2, RefreshCw, Trash2 } from "lucide-react";
 import {
   fetchConta,
   fetchPlanos,
@@ -23,13 +23,14 @@ import ContaFormModal from "./ContaFormModal";
 import UsuariosSection from "./UsuariosSection";
 import OperacoesContaSection from "./OperacoesContaSection";
 import HistoricoValidade from "./HistoricoValidade";
+import ExcluirContaModal from "./ExcluirContaModal";
 
 export default function ContaDetalhePage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { toast } = useToast();
   const confirmar = useConfirm();
-  const { escolherConta } = useAuth();
+  const { escolherConta, contaSelecionadaId } = useAuth();
 
   const [conta, setConta] = useState<ContaDetalhe | null>(null);
   const [planos, setPlanos] = useState<Plano[]>([]);
@@ -47,6 +48,9 @@ export default function ContaDetalhePage() {
 
   // Suspender / Reativar
   const [alterandoStatus, setAlterandoStatus] = useState(false);
+
+  // Excluir conta
+  const [showExcluirModal, setShowExcluirModal] = useState(false);
 
   const loadDados = useCallback(async () => {
     if (!id) return;
@@ -167,6 +171,13 @@ export default function ContaDetalhePage() {
     }
   };
 
+  const handleExcluida = () => {
+    setShowExcluirModal(false);
+    // Se o super admin estava "dentro" da conta excluída, volta para a conta da plataforma
+    if (contaSelecionadaId === id) escolherConta(null);
+    else navigate("/contas");
+  };
+
   if (loading) {
     return (
       <div className="loading-state">
@@ -238,6 +249,15 @@ export default function ContaDetalhePage() {
           >
             <Edit2 size={15} style={{ flexShrink: 0 }} /> Editar
           </button>
+          {!conta.plataforma && (
+            <button
+              type="button"
+              className="btn btn-danger"
+              onClick={() => setShowExcluirModal(true)}
+            >
+              <Trash2 size={15} style={{ flexShrink: 0 }} /> Excluir
+            </button>
+          )}
         </div>
       </div>
 
@@ -482,6 +502,14 @@ export default function ContaDetalhePage() {
           saving={savingEdit}
           onSave={handleUpdateConta}
           onClose={() => setShowEditModal(false)}
+        />
+      )}
+
+      {showExcluirModal && (
+        <ExcluirContaModal
+          conta={conta}
+          onClose={() => setShowExcluirModal(false)}
+          onExcluida={handleExcluida}
         />
       )}
 

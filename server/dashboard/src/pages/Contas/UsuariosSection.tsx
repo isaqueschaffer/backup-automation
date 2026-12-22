@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useState, FormEvent } from "react";
-import { Plus, Edit2, UserX, UserCheck } from "lucide-react";
+import { Plus, Edit2, UserX, UserCheck, Trash2 } from "lucide-react";
 import {
   fetchUsuariosConta,
   createUsuarioConta,
   updateUsuarioConta,
+  excluirUsuario,
 } from "../../api/contas";
 import { Usuario, UsuarioComSenha } from "../../api/types";
 import Modal from "../../components/Modal";
 import SenhaGeradaModal from "../../components/SenhaGeradaModal";
 import { useToast } from "../../components/Toast";
 import { useConfirm } from "../../components/ConfirmDialog";
-import { useAuth } from "../../contexts/AuthContext";
+import { useAuth, useSuperAdmin } from "../../contexts/AuthContext";
 import { fmtDate } from "../../utils/date";
 import { apiErrorMessage } from "../../utils/errors";
 import { PAPEL_LABEL } from "./contaUi";
@@ -26,6 +27,7 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
   const { toast } = useToast();
   const confirmar = useConfirm();
   const { me, logout, recarregarMe } = useAuth();
+  const superAdmin = useSuperAdmin();
 
   const [usuarios, setUsuarios] = useState<Usuario[]>([]);
   const [loading, setLoading] = useState(true);
@@ -59,6 +61,8 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
 
   // Ação Ativar/Desativar
   const [toggleBusyId, setToggleBusyId] = useState<string | null>(null);
+  // Exclusão (só o super admin)
+  const [excluindoId, setExcluindoId] = useState<string | null>(null);
 
   const loadUsuarios = useCallback(async () => {
     try {
@@ -236,6 +240,26 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
     }
   };
 
+  const handleExcluir = async (u: Usuario) => {
+    if (!(await confirmar({
+      title: "Excluir usuário",
+      message: `Excluir o usuário "${u.nome}" (${u.email})? Ele perde o acesso e o cadastro some de vez. Para só bloquear o acesso, use Desativar.`,
+      confirmLabel: "Excluir",
+      variant: "danger",
+    }))) return;
+
+    setExcluindoId(u.id);
+    try {
+      await excluirUsuario(u.id);
+      toast("Usuário excluído.", "success");
+      await loadUsuarios();
+    } catch (err) {
+      toast(apiErrorMessage(err, "Erro ao excluir usuário."), "error");
+    } finally {
+      setExcluindoId(null);
+    }
+  };
+
   return (
     <div className="card">
       <div
@@ -373,6 +397,19 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
                             <UserCheck size={15} style={{ flexShrink: 0 }} />
                           )}
                         </button>
+                        {superAdmin && u.id !== me?.usuario.id && (
+                          <button
+                            type="button"
+                            className="btn-icon"
+                            title="Excluir usuário"
+                            aria-label={`Excluir usuário ${u.nome}`}
+                            onClick={() => handleExcluir(u)}
+                            disabled={excluindoId === u.id}
+                            style={{ color: "var(--err)" }}
+                          >
+                            <Trash2 size={15} style={{ flexShrink: 0 }} />
+                          </button>
+                        )}
                       </div>
                     </td>
                   )}
