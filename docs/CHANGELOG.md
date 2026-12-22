@@ -9,6 +9,23 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-22] — Super admin exclui contas e usuários
+
+**Pedido:** o super admin precisava excluir usuários e contas ("licenças"); antes só dava para desativar o usuário e
+suspender a conta. Conta com Clientes e máquinas deve oferecer movê-los para outra conta antes de excluir.
+
+**Mudança:** `DELETE /api/v1/admin/contas/{id}?mover_para=<conta>` exclui a conta, os usuários e o histórico de validade
+(nunca a conta da plataforma). Se ela tiver Clientes ou máquinas, `mover_para` é obrigatório: Clientes e máquinas (inclusive
+sem Cliente) passam para a outra conta, levando os alertas em aberto das máquinas (sem isso o CASCADE da conta os apagaria);
+recusa com fila de backup ativa. `DELETE /api/v1/admin/usuarios/{id}` exclui usuário de qualquer conta ou super admin,
+menos o próprio, o último super admin ativo e o último ADMIN ativo da conta. No painel: botão "Excluir" no detalhe da
+conta (janela que pede a conta de destino quando há dados e o nome da conta para confirmar) e lixeira na lista de usuários
+da conta e na de administradores da plataforma, só para o super admin. Arquivos: `server/api/routers/contas_admin.py`,
+`tests/test_excluir_conta_usuario.py`, `server/dashboard/src/api/contas.ts`,
+`pages/Contas/{ContaDetalhePage,ContasPage,UsuariosSection,ExcluirContaModal}.tsx`, `PROJECT_SPEC.md`.
+
+---
+
 ### [2026-12-22] — Seção: ONUs fora do ar primeiro e sinal crítico em roxo
 
 **Pedido:** no componente de seção, as ONUs fora do ar devem vir primeiro, e as online com sinal crítico precisam de

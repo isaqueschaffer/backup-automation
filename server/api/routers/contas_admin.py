@@ -1,14 +1,14 @@
 """Rotas administrativas de Contas (inquilinos), Planos e Super Admins (só SUPER_ADMIN)."""
-from typing import List
+from typing import List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import func
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from auth import Contexto, exigir_super_admin
 from database import get_db
-from models import Conta, Customer, Plano, Usuario
+from models import NVR, Conta, Customer, Machine, Notificacao, Plano, Usuario
 from schemas import (
     ContaCreate,
     ContaCriadaResponse,
@@ -335,6 +335,111 @@ def reativar_conta(
     db.commit()
     db.refresh(conta)
     return _montar_conta_detalhe(conta, db, plataforma_id)
+
+
+@router.delete("/contas/{id}")
+def excluir_conta(
+    id: UUID,
+    mover_para: Optional[UUID] = Query(
+        None,
+        description="Conta que recebe os Clientes e as máquinas antes da exclusão. Obrigatória quando a conta tem "
+                    "Clientes ou máquinas.",
+    ),
+    ctx: Contexto = Depends(exigir_super_admin),
+    db: Session = Depends(get_db),
+):
+    """Só administrador da plataforma: exclui uma conta e os usuários dela (a conta da plataforma, nunca). Com
+    Clientes ou máquinas, `mover_para` é obrigatório: eles passam para essa conta (com equipamentos, backups e alertas
+    em aberto) e só então a conta é excluída; sem ele, 409 com as contagens."""
+    conta = _conta_ou_404(db, id)
+    plataforma_id = obter_conta_plataforma_id(db)
+    _recusar_conta_plataforma(conta, plataforma_id, "A conta da plataforma não pode ser excluída.")
+
+    clientes = db.query(Customer).filter(Customer.conta_id == conta.id).all()
+    maquinas = db.query(Machine).filter(Machine.conta_id == conta.id).all()
+    if clientes or maquinas:
+        if mover_para is None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"A conta tem {len(clientes)} Cliente(s) e {len(maquinas)} máquina(s): escolha outra conta "
+                       "para movê-los antes de excluir.",
+            )
+        if mover_para == conta.id:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Escolha uma conta diferente da que será excluída.",
+            )
+        destino = db.query(Conta).filter(Conta.id == mover_para).first()
+        if not destino:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conta de destino não encontrada.")
+        if any(c.queue_active for c in clientes):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Aguarde a fila de backup dos Clientes terminar.",
+            )
+        for c in clientes:
+            c.conta_id = destino.id
+        ids_maquinas = [m.id for m in maquinas]
+        for m in maquinas:
+            m.conta_id = destino.id
+        if ids_maquinas:
+            # Os alertas das máquinas vão junto; sem isso sumiriam com a conta (CASCADE)
+            ids_equipamentos = db.query(NVR.id).filter(NVR.machine_id.in_(ids_maquinas))
+            db.query(Notificacao).filter(
+                Notificacao.conta_id == conta.id,
+                or_(Notificacao.machine_id.in_(ids_maquinas), Notificacao.nvr_id.in_(ids_equipamentos)),
+            ).update({Notificacao.conta_id: destino.id}, synchronize_session=False)
+
+    # Usuários antes da conta: sem cascade no ORM, ele tentaria anular conta_id (barrado pelo CHECK do papel)
+    usuarios = list(conta.usuarios)
+    for u in usuarios:
+        db.delete(u)
+    db.flush()
+    db.delete(conta)
+    db.commit()
+    return {
+        "status": "ok",
+        "clientes_movidos": len(clientes),
+        "maquinas_movidas": len(maquinas),
+        "usuarios_excluidos": len(usuarios),
+    }
+
+
+# ─── Usuários ─────────────────────────────────────────────────────────────────
+
+@router.delete("/usuarios/{id}")
+def excluir_usuario(
+    id: UUID,
+    ctx: Contexto = Depends(exigir_super_admin),
+    db: Session = Depends(get_db),
+):
+    """Só administrador da plataforma: exclui um usuário de qualquer conta ou outro administrador da plataforma.
+    Recusa o próprio usuário, o último administrador da plataforma ativo e o último administrador ativo de uma conta
+    (promova outro antes, ou exclua a conta)."""
+    usuario = db.query(Usuario).filter(Usuario.id == id).first()
+    if not usuario:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Usuário não encontrado.")
+    if usuario.id == ctx.usuario_id:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Você não pode excluir o próprio usuário.")
+
+    if usuario.ativo and usuario.papel in ("SUPER_ADMIN", "ADMIN"):
+        restantes = db.query(Usuario).filter(
+            Usuario.papel == usuario.papel,
+            Usuario.conta_id == usuario.conta_id if usuario.conta_id else Usuario.conta_id.is_(None),
+            Usuario.ativo == True,  # noqa: E712
+            Usuario.id != usuario.id,
+        ).count()
+        if restantes == 0:
+            detail = (
+                "É preciso manter pelo menos um administrador da plataforma ativo."
+                if usuario.papel == "SUPER_ADMIN"
+                else "A conta precisa de pelo menos um administrador ativo: promova outro usuário antes, ou exclua a conta."
+            )
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
+
+    db.delete(usuario)
+    db.commit()
+    return {"status": "ok"}
 
 
 # ─── Clientes ─────────────────────────────────────────────────────────────────

@@ -97,6 +97,18 @@ export const suspenderConta = (id: string): Promise<ContaDetalhe> =>
 export const reativarConta = (id: string): Promise<ContaDetalhe> =>
   api.post(`/admin/contas/${id}/reativar`).then((r) => r.data);
 
+// Exclui a conta e os usuários dela. Com Clientes ou máquinas, `moverPara` (outra conta) é obrigatório: eles
+// passam para lá antes da exclusão.
+export const excluirConta = (
+  id: string,
+  moverPara?: string | null
+): Promise<{ status: string; clientes_movidos: number; maquinas_movidas: number; usuarios_excluidos: number }> =>
+  api.delete(`/admin/contas/${id}`, { params: moverPara ? { mover_para: moverPara } : undefined }).then((r) => r.data);
+
+// Exclui um usuário de qualquer conta ou um super admin (só o super admin)
+export const excluirUsuario = (id: string): Promise<{ status: string }> =>
+  api.delete(`/admin/usuarios/${id}`).then((r) => r.data);
+
 export const moverClienteDeConta = (
   customerId: string,
   conta_id: string
