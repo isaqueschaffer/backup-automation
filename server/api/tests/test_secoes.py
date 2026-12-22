@@ -202,3 +202,25 @@ def test_bloqueio_de_inicio_vale_uma_vez_e_poupa_a_plataforma(monkeypatch):
     main._bloquear_grupos_de_inicio()
     with fabrica() as s:
         assert s.query(Conta).filter(Conta.nome == "Outra").one().operacoes_bloqueadas == []
+
+
+def test_onus_fora_do_ar_antes_das_com_sinal_critico(db):
+    """Na seção, as ONUs fora do ar vêm antes das online com sinal crítico, que têm estado e destaque próprios
+    (roxo na tela) e não contam como fora do ar (22/12/2026)."""
+    conta, cliente, maquina = _maquina(db)
+    olt = _eq(db, maquina, "OLT", olt_status={"olts": [{"nome": "OLT-1", "onus": [
+        {"slot": 1, "pon": 1, "onu": 1, "nome": "A sinal", "estado": "ONLINE", "sinal_olt_dbm": -29},
+        {"slot": 1, "pon": 1, "onu": 2, "nome": "B fora", "estado": "OFFLINE"},
+        {"slot": 1, "pon": 1, "onu": 3, "nome": "C energia", "estado": "SEM_ENERGIA"},
+        {"slot": 1, "pon": 1, "onu": 4, "nome": "D atencao", "estado": "ONLINE", "sinal_olt_dbm": -26},
+        {"slot": 1, "pon": 1, "onu": 5, "nome": "E ok", "estado": "ONLINE", "sinal_olt_dbm": -20},
+    ]}]})
+    objetos = [f"onu:OLT-1|1/1/{n}" for n in range(1, 6)]
+    secao = rotas.criar_secao(maquina.id, olt.id, rotas.SecaoEntrada(nome="Bloco", objetos=objetos), db, _ctx(conta))
+    dados = construir_secao(carregar_contexto(db, cliente, "7d"), ConfigSecao(secao=secao.id))
+    assert [(o["nome"], o["estado"], o["destaque"]) for o in dados["objetos"]] == [
+        ("B fora", "Offline", None), ("C energia", "Sem energia", None), ("A sinal", "Sinal crítico", "sinal"),
+        ("D atencao", "Sinal em atenção", None)]
+    assert dados["fora_do_ar"] == 2
+    assert [e["estado"] for e in dados["por_estado"]] == [
+        "Offline", "Sem energia", "Sinal crítico", "Sinal em atenção", "Online"]

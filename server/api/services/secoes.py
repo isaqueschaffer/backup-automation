@@ -41,9 +41,12 @@ def _norm(texto: Any) -> str:
 
 
 def _objeto(chave: str, tipo: str, nome: str, estado: str, nivel: str, grupo: Optional[str] = None,
-            detalhe: Optional[str] = None, link: Optional[dict] = None) -> Dict[str, Any]:
+            detalhe: Optional[str] = None, link: Optional[dict] = None,
+            destaque: Optional[str] = None) -> Dict[str, Any]:
+    """`destaque` = "sinal": ONU online com sinal crítico. Conta como problema, mas a tela usa outra cor (roxo) e a
+    lista põe esses objetos depois dos fora do ar, para não confundir os dois."""
     return {"chave": chave, "tipo": tipo, "nome": nome, "grupo": grupo or ROTULO_TIPO[tipo], "estado": estado,
-            "nivel": nivel, "detalhe": detalhe, "link": link or {}}
+            "nivel": nivel, "detalhe": detalhe, "link": link or {}, "destaque": destaque}
 
 
 def _cameras(e, agora) -> List[Dict[str, Any]]:
@@ -86,6 +89,11 @@ ROTULO_ESTADO_ONU = {"ONLINE": "Online", "OFFLINE": "Offline", "FALHA": "Fibra d
                      "DESCONHECIDO": "Desconhecido"}
 
 
+ROTULO_SINAL_CRITICO = "Sinal crítico"
+# ONU no ar (com qualquer sinal): o resto conta como "fora do ar"
+ESTADOS_ONU_NO_AR = ("Online", "Sinal em atenção", ROTULO_SINAL_CRITICO)
+
+
 def _onus(e) -> List[Dict[str, Any]]:
     raw = e.olt_status if isinstance(e.olt_status, dict) else {}
     saida = []
@@ -97,10 +105,17 @@ def _onus(e) -> List[Dict[str, Any]]:
         for o in onus:
             nome = o["nome"] or f"ONU {o['posicao']}"
             detalhe = f"{o['posicao']}" + (f" · {o['sinal_dbm']} dBm" if o["sinal_dbm"] is not None else "")
+            estado, destaque = ROTULO_ESTADO_ONU.get(o["estado"], o["estado"]), None
+            # Online, mas com o sinal fora do limite: não é "Online" na contagem nem vermelho como as fora do ar
+            if o["estado"] == "ONLINE" and o.get("qualidade") == "ruim":
+                estado, destaque = ROTULO_SINAL_CRITICO, "sinal"
+            elif o["estado"] == "ONLINE" and o.get("qualidade") == "atencao":
+                estado = "Sinal em atenção"
             saida.append(_objeto(
-                f"onu:{nome_olt}|{o['posicao']}", "onu", nome, ROTULO_ESTADO_ONU.get(o["estado"], o["estado"]),
+                f"onu:{nome_olt}|{o['posicao']}", "onu", nome, estado,
                 o["nivel"], grupo=f"OLT {nome_olt}", detalhe=detalhe,
                 link={"abrir": "onus", "olt": nome_olt, "busca": o["nome"] or f"{o['slot']}/{o['pon']}"},
+                destaque=destaque,
             ))
     return saida
 
@@ -218,25 +233,29 @@ def montar_secao(secao, e, maquina, agora, publico: bool, so_problemas: bool = F
         if o is None:
             tipo = chave.split(":", 1)[0]
             o = _objeto(chave, tipo if tipo in ROTULO_TIPO else "camera", _nome_da_chave(chave), "Sem dados", "neutro")
-        item = {k: o[k] for k in ("tipo", "nome", "grupo", "estado", "nivel", "detalhe")}
+        item = {k: o.get(k) for k in ("tipo", "nome", "grupo", "estado", "nivel", "detalhe", "destaque")}
         if not publico and o["link"]:
             item["link"] = {**o["link"], "maquina_id": str(maquina.id), "equipamento_id": str(e.id)}
         itens.append(item)
     contagem = {"total": len(itens), "ok": 0, "atencao": 0, "critico": 0, "sem_dados": 0}
     for i in itens:
         contagem["sem_dados" if i["nivel"] == "neutro" else i["nivel"]] += 1
-    itens.sort(key=lambda x: (ORDEM_NIVEL.get(x["nivel"], 9) if x["nivel"] != "neutro" else 2.5, x["nome"].lower()))
+    # Problemas primeiro; entre os críticos, os fora do ar antes dos que só têm o sinal crítico
+    itens.sort(key=lambda x: (ORDEM_NIVEL.get(x["nivel"], 9) if x["nivel"] != "neutro" else 2.5,
+                              1 if x.get("destaque") else 0, x["nome"].lower()))
     # Quantos de cada estado ("Online", "Offline", "Sem energia"...), o mais grave primeiro
     estados: Dict[str, Dict[str, Any]] = {}
     for i in itens:
-        atual = estados.setdefault(i["estado"], {"estado": i["estado"], "nivel": i["nivel"], "total": 0})
+        atual = estados.setdefault(i["estado"], {"estado": i["estado"], "nivel": i["nivel"], "total": 0,
+                                                 "destaque": i.get("destaque")})
         atual["total"] += 1
         if ORDEM_NIVEL.get(i["nivel"], 9) < ORDEM_NIVEL.get(atual["nivel"], 9):
             atual["nivel"] = i["nivel"]
     por_estado = sorted(estados.values(), key=lambda x: (
-        ORDEM_NIVEL.get(x["nivel"], 9) if x["nivel"] != "neutro" else 2.5, -x["total"], x["estado"]))
+        ORDEM_NIVEL.get(x["nivel"], 9) if x["nivel"] != "neutro" else 2.5, 1 if x.get("destaque") else 0,
+        -x["total"], x["estado"]))
     onus = [i for i in itens if i["tipo"] == "onu"]
-    fora_do_ar = sum(1 for i in onus if i["estado"] not in ("Online", "Sem dados")) if onus else None
+    fora_do_ar = sum(1 for i in onus if i["estado"] not in (*ESTADOS_ONU_NO_AR, "Sem dados")) if onus else None
     visiveis = [i for i in itens if i["nivel"] in ("critico", "atencao")] if so_problemas else itens
     return {
         "secao": secao.nome,

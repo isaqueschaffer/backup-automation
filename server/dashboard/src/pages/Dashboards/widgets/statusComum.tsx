@@ -12,7 +12,7 @@ export const COR_NIVEL: Record<NivelStatus, string> = {
   neutro: "var(--text-muted)",
 };
 
-export function Ponto({ nivel }: { nivel: NivelStatus }) {
+export function Ponto({ nivel, cor }: { nivel: NivelStatus; cor?: string }) {
   return (
     <span
       aria-hidden
@@ -20,7 +20,7 @@ export function Ponto({ nivel }: { nivel: NivelStatus }) {
         width: 8,
         height: 8,
         borderRadius: "50%",
-        backgroundColor: COR_NIVEL[nivel],
+        backgroundColor: cor ?? COR_NIVEL[nivel],
         flexShrink: 0,
         display: "inline-block",
       }}
@@ -59,15 +59,18 @@ export function Linha({
   nome,
   detalhe,
   direita,
+  cor,
 }: {
   nivel: NivelStatus;
   nome: ReactNode;
   detalhe?: string | null;
   direita?: ReactNode;
+  /** Cor do ponto no lugar da do nível (ex.: roxo do sinal crítico) */
+  cor?: string;
 }) {
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, padding: "2px 0" }}>
-      <Ponto nivel={nivel} />
+      <Ponto nivel={nivel} cor={cor} />
       <span style={{ color: "var(--text-primary)", minWidth: 0, flex: 1, overflowWrap: "anywhere" }}>
         {nome}
         {detalhe && <span style={{ color: "var(--text-muted)", fontSize: 11 }}> · {detalhe}</span>}
