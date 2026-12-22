@@ -33,9 +33,10 @@ function Contador({ valor, rotulo, cor }: { valor: number; rotulo: string; cor: 
   );
 }
 
-// Cor do estado no topo: o verde do "ok" fica discreto, os problemas na cor do nível
-function corDoEstado(nivel: NivelStatus): string {
-  return nivel === "ok" ? "var(--ok)" : COR_NIVEL[nivel];
+// Cor do estado: a do nível, menos a ONU online com sinal crítico, em roxo para não confundir com as fora do ar
+const COR_SINAL = "var(--sinal)";
+function corDoEstado(nivel: NivelStatus, destaque?: string | null): string {
+  return destaque === "sinal" ? COR_SINAL : COR_NIVEL[nivel];
 }
 
 // Componente "Seção": contagem e lista dos objetos escolhidos de um equipamento (problemas primeiro)
@@ -58,7 +59,7 @@ export default function SecaoWidget({ dados }: Props) {
                 <Contador valor={dados.fora_do_ar} rotulo="fora do ar" cor={COR_NIVEL.critico} />
               )}
               {dados.por_estado.map((e) => (
-                <Contador key={e.estado} valor={e.total} rotulo={e.estado} cor={corDoEstado(e.nivel)} />
+                <Contador key={e.estado} valor={e.total} rotulo={e.estado} cor={corDoEstado(e.nivel, e.destaque)} />
               ))}
             </>
           ) : (
@@ -90,9 +91,10 @@ export default function SecaoWidget({ dados }: Props) {
               <Linha
                 key={`${o.nome}-${i}`}
                 nivel={o.nivel}
+                cor={o.destaque === "sinal" ? COR_SINAL : undefined}
                 nome={nome}
                 detalhe={[grupos.size > 1 ? o.grupo : null, o.detalhe].filter(Boolean).join(" · ") || null}
-                direita={<span style={{ color: o.nivel === "ok" ? "var(--text-secondary)" : COR_NIVEL[o.nivel] }}>{o.estado}</span>}
+                direita={<span style={{ color: o.nivel === "ok" ? "var(--text-secondary)" : corDoEstado(o.nivel, o.destaque) }}>{o.estado}</span>}
               />
             );
           })}

@@ -142,6 +142,8 @@ export interface ObjetoSecao {
   nivel: NivelStatus;
   detalhe: string | null;
   link?: LinkObjetoSecao;
+  /** "sinal" = ONU online com sinal crítico (problema, desenhado em roxo) */
+  destaque?: string | null;
 }
 
 export interface DadosSecao {
@@ -157,7 +159,7 @@ export interface DadosSecao {
   critico?: number;
   sem_dados?: number;
   /** Quantos de cada estado, o mais grave primeiro */
-  por_estado?: { estado: string; nivel: NivelStatus; total: number }[];
+  por_estado?: { estado: string; nivel: NivelStatus; total: number; destaque?: string | null }[];
   /** Seção de ONUs: tudo o que não está online (offline, sem energia, fibra desconectada) */
   fora_do_ar?: number | null;
   so_problemas?: boolean;

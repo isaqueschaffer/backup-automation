@@ -35,6 +35,8 @@
   --warn-bg:rgba(217,139,11,0.12);
   --err:    #d23c3c;
   --err-bg: rgba(210,60,60,0.10);
+  /* ONU online com sinal crítico: problema, mas diferente do vermelho de "fora do ar" */
+  --sinal:  #7c4dd6;
   --muted:  #8a948e;
 
   --text-primary:   #15211a;
@@ -1925,6 +1927,7 @@ tr:hover .badge, .card:hover .badge { transform: scale(1.04); }
   --warn-bg:rgba(232,168,62,0.14);
   --err:    #f26d6d;
   --err-bg: rgba(242,109,109,0.13);
+  --sinal:  #a88bf5;
   --muted:  #76847b;
 
   --text-primary:   #e9f0eb;

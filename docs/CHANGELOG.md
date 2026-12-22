@@ -9,6 +9,19 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-22] — Seção: ONUs fora do ar primeiro e sinal crítico em roxo
+
+**Pedido:** no componente de seção, as ONUs fora do ar devem vir primeiro, e as online com sinal crítico precisam de
+outra cor (eram vermelhas e se misturavam às fora do ar, em ordem alfabética, com o estado "Online").
+
+**Mudança:** ONU online com sinal ruim passa a ter o estado "Sinal crítico" e `destaque` = `sinal`, em roxo (variável
+`--sinal` nos dois temas); continua sendo problema, mas vem depois das fora do ar e não conta no "fora do ar". Online com
+sinal em atenção vira "Sinal em atenção" (amarelo). Contagem do topo na mesma ordem. Arquivos:
+`server/api/services/secoes.py`, `tests/test_secoes.py`, `server/dashboard/src/index.css`,
+`pages/Dashboards/{types.ts,widgets/SecaoWidget.tsx,widgets/statusComum.tsx}`.
+
+---
+
 ### [2026-12-22] — "Aplicar aos usuários": a Visão Geral padrão da conta vale para quem já tinha a sua
 
 **Problema:** o super admin montou a Visão Geral padrão da conta Teste Final, mas os usuários dela continuavam vendo a
