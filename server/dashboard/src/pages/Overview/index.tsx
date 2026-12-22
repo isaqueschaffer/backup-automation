@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
 import { useNavigate } from "react-router-dom";
-import { Server, ShieldCheck, Users } from "lucide-react";
+import { Server, ShieldCheck, UserCheck, Users } from "lucide-react";
 import {
   fetchVisaoGeral,
   fetchVisaoGeralData,
@@ -13,6 +13,7 @@ import { useToast } from "../../components/Toast";
 import { useAuth, useRotulos } from "../../contexts/AuthContext";
 import { apiErrorMessage } from "../../utils/errors";
 import DashboardWorkspace from "../Dashboards/DashboardWorkspace";
+import AplicarPadraoModal from "./AplicarPadraoModal";
 import { DadosDashboard, DashboardLayout } from "../Dashboards/types";
 import { DadosVisaoGeralProvider, useMaquinasVisaoGeral } from "./dados";
 import { comArranjoAntigo } from "./arranjo";
@@ -117,6 +118,7 @@ export default function Overview() {
   const navigate = useNavigate();
   const [salva, setSalva] = useState<Salva | null>(null);
   const [editaPadraoDaConta, setEditaPadraoDaConta] = useState(false);
+  const [aplicarAberto, setAplicarAberto] = useState(false);
   const [dados, setDados] = useState<DadosDashboard | null>(null);
   const [erro, setErro] = useState(false);
 
@@ -183,6 +185,12 @@ export default function Overview() {
           </p>
         </div>
         <div className="flex gap-2">
+          {editaPadraoDaConta && (
+            <button type="button" className="btn btn-secondary so-computador" onClick={() => setAplicarAberto(true)}
+              title="Escolha os usuários desta conta que passam a ver esta Visão Geral (quem montou a dele perde a dele)">
+              <UserCheck size={15} /> Aplicar aos usuários
+            </button>
+          )}
           <button type="button" className="btn btn-secondary so-computador" onClick={() => navigate("/clientes")}>
             <Users size={15} /> {plural}
           </button>
@@ -225,6 +233,7 @@ export default function Overview() {
           />
         </DadosVisaoGeralProvider>
       )}
+      {aplicarAberto && <AplicarPadraoModal onClose={() => setAplicarAberto(false)} />}
     </>
   );
 }

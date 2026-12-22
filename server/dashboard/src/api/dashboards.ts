@@ -115,6 +115,23 @@ export const saveVisaoGeral = (layout: DashboardLayout, version: number): Promis
 export const restoreVisaoGeral = (): Promise<LayoutSalvo> =>
   api.post("/visao-geral/dashboard/restore-default").then((r) => r.data);
 
+// Super admin numa conta de cliente: usuários da conta e se cada um tem Visão Geral própria
+export interface UsuarioDaContaVisaoGeral {
+  id: string;
+  nome: string;
+  email: string;
+  papel: string;
+  ativo: boolean;
+  personalizada: boolean;
+}
+
+export const listarUsuariosVisaoGeral = (): Promise<UsuarioDaContaVisaoGeral[]> =>
+  api.get("/visao-geral/dashboard/usuarios-da-conta").then((r) => r.data);
+
+// Apaga a Visão Geral própria dos usuários escolhidos: eles passam a ver o padrão da conta
+export const aplicarPadraoVisaoGeral = (usuarios: string[]): Promise<{ aplicados: number }> =>
+  api.post("/visao-geral/dashboard/aplicar-padrao", { usuarios }).then((r) => r.data);
+
 export const fetchVisaoGeralData = (): Promise<DadosDashboard> =>
   api.get("/visao-geral/dashboard/data").then((r) => r.data);
 
