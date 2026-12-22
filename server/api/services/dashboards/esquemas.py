@@ -100,3 +100,7 @@ class VisaoGeralResposta(BaseModel):
     layout: DashboardLayout
     version: int
     salvo: bool  # False = o usuário ainda não salvou a dele (layout padrão)
+    # O layout mostrado é o padrão da conta, montado pelo super admin (o usuário ainda não salvou a dele)
+    padrao_da_conta: bool = False
+    # O super admin está numa conta de cliente: o que ele salva vira o padrão da conta
+    editando_padrao_da_conta: bool = False

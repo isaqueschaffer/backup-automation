@@ -1,6 +1,9 @@
 """Visão Geral personalizável: cada usuário monta a dele, com a mesma grade e os mesmos componentes do Dashboard por
 Cliente, somando os Clientes que ele vê. O escopo (conta e máquinas liberadas) vem sempre do contexto: ids salvos no
-layout só filtram dentro do que o usuário já enxerga."""
+layout só filtram dentro do que o usuário já enxerga.
+
+Padrão da conta (desde 22/12/2026): o super admin, numa conta de cliente, monta a Visão Geral da conta antes de
+entregá-la; quem ainda não salvou a sua abre essa, e o "Restaurar padrão" do usuário volta para ela."""
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -20,6 +23,7 @@ from services.dashboards.esquemas import (
     VisaoGeralResposta,
 )
 from services.dashboards.layout import completar_com_maquinas, layout_do_banco, layout_padrao_visao_geral
+from services.contas import obter_conta_plataforma_id
 from services.escopo import filtrar_maquinas, filtrar_por_conta
 
 router = APIRouter(prefix="/api/v1/visao-geral", tags=["Dashboards"])
@@ -30,9 +34,35 @@ def _chave(ctx: Contexto) -> str:
     return f"{ctx.usuario_id or 'legado'}:{ctx.conta_id or ''}"
 
 
+def _chave_padrao_da_conta(conta_id) -> str:
+    return f"conta:{conta_id}"
+
+
+def _edita_padrao_da_conta(db: Session, ctx: Contexto) -> bool:
+    """Super admin numa conta de cliente (não a da plataforma): a Visão Geral que ele vê e salva é o padrão da conta."""
+    return bool(ctx.super_admin and ctx.conta_id and ctx.conta_id != obter_conta_plataforma_id(db))
+
+
+def _padrao_da_conta(db: Session, ctx: Contexto) -> Optional[VisaoGeralDashboard]:
+    """Visão Geral padrão da conta do contexto (None enquanto o super admin não montar uma)."""
+    if not ctx.conta_id:
+        return None
+    return db.query(VisaoGeralDashboard).filter(
+        VisaoGeralDashboard.chave == _chave_padrao_da_conta(ctx.conta_id)).first()
+
+
 def _salva(db: Session, ctx: Contexto) -> Optional[VisaoGeralDashboard]:
-    """Visão Geral salva pelo usuário do contexto (None enquanto ele não salvar)."""
+    """Visão Geral que o contexto edita: a do usuário (None enquanto ele não salvar) ou, para o super admin numa conta
+    de cliente, o padrão da conta."""
+    if _edita_padrao_da_conta(db, ctx):
+        return _padrao_da_conta(db, ctx)
     return db.query(VisaoGeralDashboard).filter(VisaoGeralDashboard.chave == _chave(ctx)).first()
+
+
+def _exibida(db: Session, ctx: Contexto) -> tuple:
+    """(linha editada, linha exibida): sem a sua, o usuário vê o padrão da conta (ou o padrão geral, se não houver)."""
+    linha = _salva(db, ctx)
+    return linha, (linha or _padrao_da_conta(db, ctx))
 
 
 def _layout(linha: Optional[VisaoGeralDashboard]):
@@ -51,7 +81,11 @@ def _completo(db: Session, ctx: Contexto, linha: Optional[VisaoGeralDashboard]):
 def _gravar(db: Session, ctx: Contexto, linha: Optional[VisaoGeralDashboard], layout) -> LayoutSalvoResposta:
     """Grava o layout (cria a linha na primeira vez) e sobe a versão."""
     if linha is None:
-        linha = VisaoGeralDashboard(chave=_chave(ctx), usuario_id=ctx.usuario_id, conta_id=ctx.conta_id, version=1)
+        if _edita_padrao_da_conta(db, ctx):
+            linha = VisaoGeralDashboard(chave=_chave_padrao_da_conta(ctx.conta_id), usuario_id=None,
+                                        conta_id=ctx.conta_id, version=1)
+        else:
+            linha = VisaoGeralDashboard(chave=_chave(ctx), usuario_id=ctx.usuario_id, conta_id=ctx.conta_id, version=1)
         db.add(linha)
     linha.layout = layout.model_dump(mode="json")
     linha.version = (linha.version or 1) + 1
@@ -62,10 +96,17 @@ def _gravar(db: Session, ctx: Contexto, linha: Optional[VisaoGeralDashboard], la
 
 @router.get("/dashboard", response_model=VisaoGeralResposta)
 def get_visao_geral_dashboard(response: Response, db: Session = Depends(get_db), ctx: Contexto = Depends(get_contexto)):
-    """Layout da Visão Geral do usuário conectado (o padrão enquanto ele não salvar o dele)."""
+    """Layout da Visão Geral do usuário conectado (o padrão da conta, ou o geral, enquanto ele não salvar o dele).
+    A versão é sempre a da linha que ele edita: quem vê o padrão da conta salva a sua a partir da versão 1."""
     response.headers["Cache-Control"] = "no-store"
-    linha = _salva(db, ctx)
-    return VisaoGeralResposta(layout=_completo(db, ctx, linha), version=linha.version if linha else 1, salvo=linha is not None)
+    linha, exibida = _exibida(db, ctx)
+    return VisaoGeralResposta(
+        layout=_completo(db, ctx, exibida),
+        version=linha.version if linha else 1,
+        salvo=exibida is not None,
+        padrao_da_conta=linha is None and exibida is not None,
+        editando_padrao_da_conta=_edita_padrao_da_conta(db, ctx),
+    )
 
 
 @router.put("/dashboard", response_model=LayoutSalvoResposta)
@@ -81,15 +122,18 @@ def save_visao_geral_dashboard(
 
 @router.post("/dashboard/restore-default", response_model=LayoutSalvoResposta)
 def restore_visao_geral_default(db: Session = Depends(get_db), ctx: Contexto = Depends(get_contexto_preferencia)):
-    """Volta a Visão Geral do usuário conectado ao layout padrão."""
-    return _gravar(db, ctx, _salva(db, ctx), layout_padrao_visao_geral())
+    """Volta a Visão Geral do usuário conectado ao padrão da conta (ou ao geral, se a conta não tiver um). O super
+    admin, no padrão da conta, volta ao padrão geral."""
+    padrao = None if _edita_padrao_da_conta(db, ctx) else _padrao_da_conta(db, ctx)
+    layout = layout_do_banco(padrao, layout_padrao_visao_geral) if padrao else layout_padrao_visao_geral()
+    return _gravar(db, ctx, _salva(db, ctx), layout)
 
 
 @router.get("/dashboard/data", response_model=DadosResposta)
 def get_visao_geral_data(response: Response, db: Session = Depends(get_db), ctx: Contexto = Depends(get_contexto)):
     """Dados dos componentes da Visão Geral salva."""
     response.headers["Cache-Control"] = "no-store"
-    return montar_dados_visao_geral(db, ctx, _layout(_salva(db, ctx)))
+    return montar_dados_visao_geral(db, ctx, _layout(_exibida(db, ctx)[1]))
 
 
 @router.post("/dashboard/preview", response_model=DadosResposta)

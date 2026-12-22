@@ -98,7 +98,15 @@ export const savePublicLayout = (
 
 type LayoutSalvo = { layout: DashboardLayout; version: number };
 
-export const fetchVisaoGeral = (): Promise<LayoutSalvo & { salvo: boolean }> =>
+// padrao_da_conta: o usuário vê a Visão Geral que o super admin montou para a conta (ainda não salvou a dele).
+// editando_padrao_da_conta: o super admin está numa conta de cliente e o que ele salva vira esse padrão.
+export type VisaoGeralCarregada = LayoutSalvo & {
+  salvo: boolean;
+  padrao_da_conta?: boolean;
+  editando_padrao_da_conta?: boolean;
+};
+
+export const fetchVisaoGeral = (): Promise<VisaoGeralCarregada> =>
   api.get("/visao-geral/dashboard").then((r) => r.data);
 
 export const saveVisaoGeral = (layout: DashboardLayout, version: number): Promise<LayoutSalvo> =>

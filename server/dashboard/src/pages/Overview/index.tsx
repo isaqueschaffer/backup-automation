@@ -116,6 +116,7 @@ export default function Overview() {
   const { toast } = useToast();
   const navigate = useNavigate();
   const [salva, setSalva] = useState<Salva | null>(null);
+  const [editaPadraoDaConta, setEditaPadraoDaConta] = useState(false);
   const [dados, setDados] = useState<DadosDashboard | null>(null);
   const [erro, setErro] = useState(false);
 
@@ -132,6 +133,7 @@ export default function Overview() {
     fetchVisaoGeral()
       .then((r) => {
         setSalva(preparar(r));
+        setEditaPadraoDaConta(!!r.editando_padrao_da_conta);
         carregarDados();
       })
       .catch((e) => {
@@ -174,7 +176,11 @@ export default function Overview() {
       <div className="page-header">
         <div>
           <h1 className="page-title">Visão Geral</h1>
-          <p className="page-subtitle">Status em tempo real. Monte do seu jeito em “Personalizar”.</p>
+          <p className="page-subtitle">
+            {editaPadraoDaConta
+              ? "Visão Geral padrão desta conta: o que você salvar em “Personalizar” é o que os usuários dela veem até montarem a deles."
+              : "Status em tempo real. Monte do seu jeito em “Personalizar”."}
+          </p>
         </div>
         <div className="flex gap-2">
           <button type="button" className="btn btn-secondary so-computador" onClick={() => navigate("/clientes")}>

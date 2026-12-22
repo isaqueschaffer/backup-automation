@@ -166,3 +166,50 @@ def test_estilo_de_box_desconhecido_e_bloco_de_notificacoes():
     layout = DashboardLayout.model_validate({"widgets": [{"id": "n", "tipo": "visao_notificacoes", "config": {}}]})
     assert layout.widgets[0].tipo == "visao_notificacoes"
     assert not any(c["tipo"] == "visao_notificacoes" for c in catalogo())
+
+
+def _ids(layout):
+    return [w.id for w in layout.widgets if w.tipo != "visao_maquina"]
+
+
+def test_super_admin_monta_o_padrao_da_conta_e_o_usuario_novo_abre_ele(db):
+    conta, _ = _conta(db, "Cliente novo", [("Alfa", "PC")])
+    outra, _ = _conta(db, "Outra", [])
+    resposta = SimpleNamespace(headers={})
+    sa = _ctx(conta, papel="SUPER_ADMIN", usuario_id=uuid4())
+    assert rotas.get_visao_geral_dashboard(resposta, db, sa).editando_padrao_da_conta is True
+
+    salvo = rotas.save_visao_geral_dashboard(SalvarLayoutEntrada(layout=_layout(), version=1), db, sa)
+    assert salvo.version == 2
+
+    usuario = _ctx(conta, usuario_id=uuid4())
+    vista = rotas.get_visao_geral_dashboard(resposta, db, usuario)
+    assert _ids(vista.layout) == ["s"]
+    assert (vista.salvo, vista.padrao_da_conta, vista.editando_padrao_da_conta) == (True, True, False)
+    assert vista.version == 1  # a versão é da linha dele, que ainda não existe
+    assert "s" in rotas.get_visao_geral_data(resposta, db, usuario)["widgets"]
+    # outra conta não vê o padrão desta
+    assert rotas.get_visao_geral_dashboard(resposta, db, _ctx(outra, usuario_id=uuid4())).padrao_da_conta is False
+
+    # o usuário salva a dele (a partir da 1) sem mexer no padrão da conta
+    sua = DashboardLayout.model_validate({"widgets": [{"id": "t", "tipo": "status_backups", "config": {}}]})
+    rotas.save_visao_geral_dashboard(SalvarLayoutEntrada(layout=sua, version=1), db, usuario)
+    assert _ids(rotas.get_visao_geral_dashboard(resposta, db, usuario).layout) == ["t"]
+    assert _ids(rotas.get_visao_geral_dashboard(resposta, db, sa).layout) == ["s"]
+
+    # restaurar volta ao padrão da conta; o do super admin volta ao padrão geral
+    assert _ids(rotas.restore_visao_geral_default(db, usuario).layout) == ["s"]
+    assert _ids(rotas.restore_visao_geral_default(db, sa).layout) == _ids(layout_padrao_visao_geral())
+
+
+def test_super_admin_na_conta_da_plataforma_salva_a_propria(db):
+    from models import Setting
+    from services.contas import SETTING_CONTA_PLATAFORMA
+    plataforma, _ = _conta(db, "Plataforma", [])
+    db.add(Setting(key=SETTING_CONTA_PLATAFORMA, value=str(plataforma.id)))
+    db.commit()
+    sa = _ctx(plataforma, papel="SUPER_ADMIN", usuario_id=uuid4())
+    resposta = SimpleNamespace(headers={})
+    assert rotas.get_visao_geral_dashboard(resposta, db, sa).editando_padrao_da_conta is False
+    rotas.save_visao_geral_dashboard(SalvarLayoutEntrada(layout=_layout(), version=1), db, sa)
+    assert rotas.get_visao_geral_dashboard(resposta, db, _ctx(plataforma, usuario_id=uuid4())).padrao_da_conta is False
