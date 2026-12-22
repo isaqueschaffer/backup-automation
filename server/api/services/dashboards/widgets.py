@@ -959,6 +959,9 @@ registrar(TipoWidget(
 class ConfigSecao(BaseModel):
     model_config = {"extra": "forbid"}
     secao: Optional[UUID] = None  # SecaoEquipamento.id
+    # problemas = a lista mostra só os em atenção ou com problema (a contagem no topo continua de todos); padrão desde
+    # 22/12/2026, a pedido do usuário; todos = a lista inteira
+    mostrar: Literal["problemas", "todos"] = "problemas"
 
 
 def construir_secao(ctx: ContextoDados, config: ConfigSecao) -> Dict[str, Any]:
@@ -974,7 +977,7 @@ def construir_secao(ctx: ContextoDados, config: ConfigSecao) -> Dict[str, Any]:
     if secao is None or secao.nvr_id not in equipamentos:
         return {"nao_encontrada": True}
     m, e = equipamentos[secao.nvr_id]
-    return montar_secao(secao, e, m, ctx.agora, ctx.publico)
+    return montar_secao(secao, e, m, ctx.agora, ctx.publico, so_problemas=config.mostrar == "problemas")
 
 
 registrar(TipoWidget(

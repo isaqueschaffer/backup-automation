@@ -82,7 +82,7 @@ def _cameras(e, agora) -> List[Dict[str, Any]]:
     return saida
 
 
-ROTULO_ESTADO_ONU = {"ONLINE": "Online", "OFFLINE": "Offline", "FALHA": "Falha", "SEM_ENERGIA": "Sem energia",
+ROTULO_ESTADO_ONU = {"ONLINE": "Online", "OFFLINE": "Offline", "FALHA": "Fibra desconectada", "SEM_ENERGIA": "Sem energia",
                      "DESCONHECIDO": "Desconhecido"}
 
 
@@ -206,8 +206,10 @@ def objetos_do_equipamento(e, agora) -> List[Dict[str, Any]]:
     return objetos
 
 
-def montar_secao(secao, e, maquina, agora, publico: bool) -> Dict[str, Any]:
-    """Dados do componente "Seção": contagem por nível e a lista dos objetos dela (problemas primeiro).
+def montar_secao(secao, e, maquina, agora, publico: bool, so_problemas: bool = False) -> Dict[str, Any]:
+    """Dados do componente "Seção": contagem por nível e por estado e a lista dos objetos dela (problemas primeiro).
+    `so_problemas` deixa na lista só os em atenção ou com problema (a contagem continua de todos; `ocultos` diz
+    quantos ficaram de fora). Seção de ONUs traz `fora_do_ar` (tudo o que não está online, como conta a UNM2000).
     No link público os objetos vão sem o link de detalhes."""
     por_chave = {o["chave"]: o for o in objetos_do_equipamento(e, agora)}
     itens = []
@@ -224,13 +226,29 @@ def montar_secao(secao, e, maquina, agora, publico: bool) -> Dict[str, Any]:
     for i in itens:
         contagem["sem_dados" if i["nivel"] == "neutro" else i["nivel"]] += 1
     itens.sort(key=lambda x: (ORDEM_NIVEL.get(x["nivel"], 9) if x["nivel"] != "neutro" else 2.5, x["nome"].lower()))
+    # Quantos de cada estado ("Online", "Offline", "Sem energia"...), o mais grave primeiro
+    estados: Dict[str, Dict[str, Any]] = {}
+    for i in itens:
+        atual = estados.setdefault(i["estado"], {"estado": i["estado"], "nivel": i["nivel"], "total": 0})
+        atual["total"] += 1
+        if ORDEM_NIVEL.get(i["nivel"], 9) < ORDEM_NIVEL.get(atual["nivel"], 9):
+            atual["nivel"] = i["nivel"]
+    por_estado = sorted(estados.values(), key=lambda x: (
+        ORDEM_NIVEL.get(x["nivel"], 9) if x["nivel"] != "neutro" else 2.5, -x["total"], x["estado"]))
+    onus = [i for i in itens if i["tipo"] == "onu"]
+    fora_do_ar = sum(1 for i in onus if i["estado"] not in ("Online", "Sem dados")) if onus else None
+    visiveis = [i for i in itens if i["nivel"] in ("critico", "atencao")] if so_problemas else itens
     return {
         "secao": secao.nome,
         "equipamento": e.name,
         "equipamento_tipo": (e.tipo or "NVR").upper(),
         "maquina": maquina.name,
         **contagem,
-        "objetos": itens,
+        "por_estado": por_estado,
+        "fora_do_ar": fora_do_ar,
+        "so_problemas": so_problemas,
+        "ocultos": len(itens) - len(visiveis),
+        "objetos": visiveis,
     }
 
 

@@ -156,6 +156,13 @@ export interface DadosSecao {
   atencao?: number;
   critico?: number;
   sem_dados?: number;
+  /** Quantos de cada estado, o mais grave primeiro */
+  por_estado?: { estado: string; nivel: NivelStatus; total: number }[];
+  /** Seção de ONUs: tudo o que não está online (offline, sem energia, fibra desconectada) */
+  fora_do_ar?: number | null;
+  so_problemas?: boolean;
+  /** Objetos ok/sem dados que ficaram fora da lista (só problemas) */
+  ocultos?: number;
   objetos?: ObjetoSecao[];
 }
 

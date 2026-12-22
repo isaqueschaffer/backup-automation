@@ -139,9 +139,16 @@ def test_componente_secao_conta_lista_e_link(db):
         nome="Bloco A", objetos=["onu:OLT-1|1/2/3", "onu:OLT-1|1/2/4", "onu:OLT-1|9/9/9"]), db, _ctx(conta))
 
     ctx = carregar_contexto(db, cliente, "7d")
-    dados = construir_secao(ctx, ConfigSecao(secao=secao.id))
+    dados = construir_secao(ctx, ConfigSecao(secao=secao.id, mostrar="todos"))
     assert (dados["secao"], dados["total"], dados["ok"], dados["critico"], dados["sem_dados"]) == ("Bloco A", 3, 1, 1, 1)
     assert [o["nome"] for o in dados["objetos"]] == ["AP 102", "AP 101", "9/9/9"]  # problemas primeiro
+    assert [(e["estado"], e["total"]) for e in dados["por_estado"]] == [("Offline", 1), ("Online", 1), ("Sem dados", 1)]
+    assert (dados["fora_do_ar"], dados["ocultos"]) == (1, 0)
+
+    # Padrão (desde 22/12/2026): a lista só com problema/atenção; a contagem no topo continua de todos
+    so = construir_secao(ctx, ConfigSecao(secao=secao.id))
+    assert [o["nome"] for o in so["objetos"]] == ["AP 102"]
+    assert (so["total"], so["ok"], so["so_problemas"], so["ocultos"]) == (3, 1, True, 2)
     assert dados["objetos"][0]["link"]["equipamento_id"] == str(olt.id)
 
     publico = carregar_contexto(db, cliente, "7d", publico=True)

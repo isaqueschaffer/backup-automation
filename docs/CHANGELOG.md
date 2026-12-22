@@ -9,6 +9,33 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-22] — Seção na Visão Geral só com os problemas, total "fora do ar" das ONUs e agente 1.2.14
+
+**Pedido:** no componente de seção, mostrar só os objetos com problema ou em atenção, mantendo no topo quantos há de
+cada estado; e um total "fora do ar" das ONUs (a Hot Beach You via 50 offline, mas a UNM2000 conta tudo o que não
+está ativo).
+
+**Mudança:** o componente "Seção de equipamento" ganhou a opção "Lista" (`config.mostrar`): `problemas` (padrão, vale
+também para as seções já colocadas) ou `todos`. O topo passou a contar por estado ("Online", "Offline", "Sem
+energia"...), e as seções de ONUs mostram também "fora do ar". A janela da OLT ganhou o quadro "Fora do ar" (total
+menos online) e o componente de OLT soma "N fora do ar" quando há mais de um motivo. No objeto de ONU da seção, o estado
+FALHA aparece como "Fibra desconectada", como no resto do painel. Agente 1.2.14 com a correção do "link loss" abaixo.
+
+**Arquivos:** `server/api/services/secoes.py`, `services/dashboards/widgets.py`, `tests/test_secoes.py`; no painel
+`Dashboards/types.ts`, `widgets/{SecaoWidget,StatusOltWidget,registry}.tsx`, `MachineDetail/components/OltStatusModal.tsx`;
+versão em `updater.py`, `installer.iss` e `package.json`.
+
+---
+
+### [2026-12-22] — ONU em "link loss" (AN5516) aparecia como "Desconhecido"
+
+**Problema:** na OLT da Hot Beach You (AN5516, V104R002, família clássica), algumas ONUs apareciam como "Desconhecido" e
+ficavam fora dos contadores. Lido direto na OLT (`show onu_state`): 292 active, 50 inactive, 4 power down e 2 link
+loss. O agente só traduzia os três primeiros na família clássica; na família `config` (AN6000) o link loss já era Falha.
+
+**Correção:** `agent/src/olt/unm_telnet.py` traduz `link loss` como `FALHA` (Falha/fibra no painel, ONU fora do ar
+nas notificações e no histórico, como já acontecia na família `config`). Teste em `agent/tests/test_unm_telnet.py`.
+
 ### [2026-12-22] — Seções dos objetos de cada equipamento, para o dashboard
 
 **Pedido:** separar os objetos de um equipamento em grupos com o nome que o usuário escolher (ex.: numa OLT, um bloco
