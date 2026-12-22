@@ -9,6 +9,21 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-22] — "Conectar IA (MCP)" em "O que o administrador da conta pode fazer"
+
+**Pedido:** o super admin poder habilitar ou não o MCP de cada conta.
+
+**Mudança:** grupo de operação `mcp` ("Conectar IA (MCP)"), que aparece na lista da tela da conta. Desmarcado, os usuários
+da conta não usam o MCP: `usuario_pode_usar_mcp` recusa em toda chamada ao `/mcp` (as IAs já conectadas param na hora),
+o login OAuth mostra "A conexão com IA não está liberada para esta conta" e gerar token pessoal dá 403. A renovação do
+OAuth recusa sem revogar a conexão, para ela voltar sozinha se o super admin liberar de novo. O super admin nunca é
+barrado. Nasce liberado (as contas que já usam o MCP, como a Teste Final, seguem funcionando). Em "Minha conta", o
+cartão "Conectar IA" mostra o aviso no lugar do passo a passo. Arquivos: `server/api/services/permissoes.py`,
+`mcp_server/{tokens,oauth,servidor}.py`, `tests/test_mcp.py`, `server/dashboard/src/api/types.ts`,
+`pages/ConexaoIA.tsx`, `PROJECT_SPEC.md`.
+
+---
+
 ### [2026-12-22] — Super admin exclui contas e usuários
 
 **Pedido:** o super admin precisava excluir usuários e contas ("licenças"); antes só dava para desativar o usuário e

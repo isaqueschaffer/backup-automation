@@ -112,3 +112,36 @@ def test_widget_e_meta():
     assert r["mimeType"] == "text/html+skybridge" and r["_meta"]["openai/widgetCSP"]["resource_domains"] == ["https://api.x"]
     assert imagens.recurso_widget("https://api.x")["mimeType"] == "text/html;profile=mcp-app"
     assert imagens.meta_ferramenta()["ui"]["resourceUri"] == imagens.WIDGET_URI
+
+
+def test_grupo_mcp_bloqueia_a_conta_e_nunca_o_super_admin():
+    """O super admin desmarca "Conectar IA (MCP)" na conta: ADMIN dela perde o MCP; super admin continua (22/12/2026)."""
+    from mcp_server.tokens import mcp_bloqueado_na_conta, usuario_pode_usar_mcp
+    from services.permissoes import GRUPOS_OPERACAO
+
+    assert "mcp" in GRUPOS_OPERACAO
+    liberada = SimpleNamespace(operacoes_bloqueadas=[])
+    bloqueada = SimpleNamespace(operacoes_bloqueadas=["mcp"])
+    admin_ok = SimpleNamespace(ativo=True, papel="ADMIN", conta=liberada)
+    admin_bloq = SimpleNamespace(ativo=True, papel="ADMIN", conta=bloqueada)
+    super_admin = SimpleNamespace(ativo=True, papel="SUPER_ADMIN", conta=None)
+    leitor = SimpleNamespace(ativo=True, papel="LEITURA", conta=liberada)
+
+    assert usuario_pode_usar_mcp(admin_ok) and not mcp_bloqueado_na_conta(admin_ok)
+    assert not usuario_pode_usar_mcp(admin_bloq) and mcp_bloqueado_na_conta(admin_bloq)
+    assert usuario_pode_usar_mcp(super_admin) and not mcp_bloqueado_na_conta(super_admin)
+    assert not usuario_pode_usar_mcp(leitor)  # VISUALIZADOR e LEITURA nunca conectam IA
+
+
+def test_gerar_token_recusa_conta_sem_mcp():
+    from fastapi import HTTPException
+
+    from auth import Contexto
+    from mcp_server.servidor import _exigir_mcp_liberado
+
+    base = dict(usuario_id="u", nome="n", email="a@b.com", conta_id="c", conta=None, somente_leitura=False)
+    _exigir_mcp_liberado(Contexto(papel="ADMIN", **base))
+    _exigir_mcp_liberado(Contexto(papel="SUPER_ADMIN", operacoes_bloqueadas=frozenset({"mcp"}), **base))
+    with pytest.raises(HTTPException) as e:
+        _exigir_mcp_liberado(Contexto(papel="ADMIN", operacoes_bloqueadas=frozenset({"mcp"}), **base))
+    assert e.value.status_code == 403

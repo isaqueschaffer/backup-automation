@@ -24,6 +24,7 @@ GRUPOS_OPERACAO: Dict[str, tuple] = {
     "glpi": ("Chamados GLPI", "Ligar a entidade, abrir chamados, lançar horas e configurar os chamados automáticos"),
     "alarmes": ("Comandos de alarme", "Armar e desarmar as centrais de alarme"),
     "onus": ("Provisionar ONUs", "Autorizar e configurar ONUs nas OLTs FiberHome (WAN PPPoE/DHCP ou bridge)"),
+    "mcp": ("Conectar IA (MCP)", "Ligar Claude, ChatGPT ou Gemini à conta (tokens e conexões em Minha conta) e usar o sistema por eles; bloqueado, as IAs já conectadas param na hora"),
     "secoes": ("Seções dos equipamentos", "Criar, editar e apagar as seções que separam ONUs, câmeras, antenas, ramais e centrais para o dashboard (começa bloqueado)"),
 }
 

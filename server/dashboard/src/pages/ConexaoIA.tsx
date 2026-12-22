@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Bot, Copy, KeyRound, Trash2 } from "lucide-react";
 import api from "../api/client";
-import { useAuth } from "../contexts/AuthContext";
+import { useAuth, useOperacaoLiberada } from "../contexts/AuthContext";
 import { useToast } from "../components/Toast";
 import { useConfirm } from "../components/ConfirmDialog";
 import { apiErrorMessage } from "../utils/errors";
@@ -53,6 +53,8 @@ export default function ConexaoIA() {
   const confirmar = useConfirm();
   const papelOk = me?.usuario.papel === "ADMIN" || me?.usuario.papel === "SUPER_ADMIN";
   const temUsuario = !!me?.usuario.id;
+  // O super admin pode bloquear a conexão com IA da conta ("O que o administrador da conta pode fazer")
+  const mcpLiberado = useOperacaoLiberada("mcp");
 
   const [url, setUrl] = useState("");
   const [acessos, setAcessos] = useState<AcessoMcp[]>([]);
@@ -67,10 +69,21 @@ export default function ConexaoIA() {
   }, []);
 
   useEffect(() => {
-    if (papelOk && temUsuario) carregar();
-  }, [papelOk, temUsuario, carregar]);
+    if (papelOk && temUsuario && mcpLiberado) carregar();
+  }, [papelOk, temUsuario, mcpLiberado, carregar]);
 
   if (!papelOk) return null;
+
+  if (!mcpLiberado) {
+    return (
+      <div className="card" style={{ marginTop: 24, maxWidth: 720 }}>
+        <h3 style={{ fontSize: 16, fontWeight: 600, margin: "0 0 8px" }}>Conectar IA (MCP)</h3>
+        <p className="text-secondary" style={{ fontSize: 14, margin: 0 }}>
+          A conexão com IA (Claude, ChatGPT, Gemini) não está liberada para esta conta. Fale com a Trilan.
+        </p>
+      </div>
+    );
+  }
 
   if (!temUsuario) {
     return (
