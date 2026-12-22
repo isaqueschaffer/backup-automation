@@ -3,15 +3,19 @@ Cliente, somando os Clientes que ele vê. O escopo (conta e máquinas liberadas)
 layout só filtram dentro do que o usuário já enxerga.
 
 Padrão da conta (desde 22/12/2026): o super admin, numa conta de cliente, monta a Visão Geral da conta antes de
-entregá-la; quem ainda não salvou a sua abre essa, e o "Restaurar padrão" do usuário volta para ela."""
-from typing import Optional
+entregá-la; quem ainda não salvou a sua abre essa, e o "Restaurar padrão" do usuário volta para ela. Quem já tinha a
+sua continua com ela até o super admin aplicar o padrão a ele ("Aplicar aos usuários", desde 22/12/2026), que apaga a
+Visão Geral própria dos usuários escolhidos."""
+from typing import List, Optional
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from auth import Contexto, get_contexto, get_contexto_preferencia
+from auth import Contexto, exigir_super_admin, get_contexto, get_contexto_preferencia
 from database import get_db
-from models import Customer, Machine, VisaoGeralDashboard
+from models import Customer, Machine, Usuario, VisaoGeralDashboard
 from services import consultas
 from services.dashboards.dados import listar_opcoes_visao_geral, montar_dados_visao_geral
 from services.dashboards.esquemas import (
@@ -118,6 +122,59 @@ def save_visao_geral_dashboard(
     if body.version != (linha.version if linha else 1):
         raise HTTPException(status_code=409, detail="A Visão Geral foi alterada em outro lugar. Recarregue antes de salvar.")
     return _gravar(db, ctx, linha, body.layout)
+
+
+class UsuarioDaConta(BaseModel):
+    id: UUID
+    nome: str
+    email: str
+    papel: str
+    ativo: bool
+    # Tem Visão Geral própria salva (então não vê o padrão da conta)
+    personalizada: bool
+
+
+class AplicarPadraoEntrada(BaseModel):
+    usuarios: List[UUID]
+
+
+class AplicarPadraoResposta(BaseModel):
+    aplicados: int  # usuários que tinham Visão Geral própria e passaram a ver o padrão
+
+
+def _exigir_padrao_da_conta(db: Session, ctx: Contexto) -> None:
+    if not _edita_padrao_da_conta(db, ctx):
+        raise HTTPException(status_code=400, detail="Entre numa conta de cliente para aplicar a Visão Geral padrão dela.")
+
+
+@router.get("/dashboard/usuarios-da-conta", response_model=List[UsuarioDaConta])
+def listar_usuarios_visao_geral(db: Session = Depends(get_db), ctx: Contexto = Depends(exigir_super_admin)):
+    """Só o super admin, numa conta de cliente: os usuários da conta e se cada um tem Visão Geral própria (quem tem
+    não vê o padrão da conta até ele ser aplicado)."""
+    _exigir_padrao_da_conta(db, ctx)
+    usuarios = db.query(Usuario).filter(Usuario.conta_id == ctx.conta_id).order_by(Usuario.nome).all()
+    chaves = {c for (c,) in db.query(VisaoGeralDashboard.chave).filter(VisaoGeralDashboard.conta_id == ctx.conta_id)}
+    return [UsuarioDaConta(id=u.id, nome=u.nome, email=u.email, papel=u.papel, ativo=u.ativo,
+                           personalizada=f"{u.id}:{ctx.conta_id}" in chaves) for u in usuarios]
+
+
+@router.post("/dashboard/aplicar-padrao", response_model=AplicarPadraoResposta)
+def aplicar_padrao_visao_geral(body: AplicarPadraoEntrada, db: Session = Depends(get_db),
+                               ctx: Contexto = Depends(exigir_super_admin)):
+    """Só o super admin, numa conta de cliente: apaga a Visão Geral própria dos usuários escolhidos da conta, que
+    passam a ver o padrão da conta na hora (e podem montar a sua de novo depois). Usuário de outra conta é ignorado.
+    Recusa (409) enquanto a conta não tiver um padrão salvo."""
+    _exigir_padrao_da_conta(db, ctx)
+    if _padrao_da_conta(db, ctx) is None:
+        raise HTTPException(status_code=409, detail="Salve a Visão Geral padrão da conta antes de aplicá-la aos usuários.")
+    ids = {u for (u,) in db.query(Usuario.id).filter(Usuario.conta_id == ctx.conta_id, Usuario.id.in_(body.usuarios))}
+    if not ids:
+        return AplicarPadraoResposta(aplicados=0)
+    chaves = [f"{u}:{ctx.conta_id}" for u in ids]
+    aplicados = db.query(VisaoGeralDashboard).filter(VisaoGeralDashboard.chave.in_(chaves)).delete(
+        synchronize_session=False)
+    db.commit()
+    return AplicarPadraoResposta(aplicados=aplicados)
 
 
 @router.post("/dashboard/restore-default", response_model=LayoutSalvoResposta)

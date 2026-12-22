@@ -9,6 +9,20 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-22] — "Aplicar aos usuários": a Visão Geral padrão da conta vale para quem já tinha a sua
+
+**Problema:** o super admin montou a Visão Geral padrão da conta Teste Final, mas os usuários dela continuavam vendo a
+deles: quem já tinha salvo uma Visão Geral própria só via o padrão clicando em "Restaurar padrão".
+
+**Mudança:** botão "Aplicar aos usuários" na Visão Geral (só para o super admin numa conta de cliente). A janela lista
+os usuários da conta (todos marcados), mostra quem tem Visão Geral própria e, com confirmação, apaga a desses usuários,
+que passam a ver o padrão na hora (podem montar a sua de novo depois). Rotas `GET
+/visao-geral/dashboard/usuarios-da-conta` e `POST /visao-geral/dashboard/aplicar-padrao` (`exigir_super_admin`; 409
+sem padrão salvo; usuário de outra conta é ignorado). Arquivos: `server/api/routers/visao_geral.py`,
+`tests/test_visao_geral.py`, `server/dashboard/src/api/dashboards.ts`, `pages/Overview/{index,AplicarPadraoModal}.tsx`.
+
+---
+
 ### [2026-12-22] — Seção na Visão Geral só com os problemas, total "fora do ar" das ONUs e agente 1.2.14
 
 **Pedido:** no componente de seção, mostrar só os objetos com problema ou em atenção, mantendo no topo quantos há de

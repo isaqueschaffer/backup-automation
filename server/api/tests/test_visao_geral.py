@@ -213,3 +213,40 @@ def test_super_admin_na_conta_da_plataforma_salva_a_propria(db):
     assert rotas.get_visao_geral_dashboard(resposta, db, sa).editando_padrao_da_conta is False
     rotas.save_visao_geral_dashboard(SalvarLayoutEntrada(layout=_layout(), version=1), db, sa)
     assert rotas.get_visao_geral_dashboard(resposta, db, _ctx(plataforma, usuario_id=uuid4())).padrao_da_conta is False
+
+
+def test_super_admin_aplica_o_padrao_aos_usuarios_escolhidos(db):
+    from models import Usuario
+    conta, _ = _conta(db, "Cliente", [("Alfa", "PC")])
+    outra, _ = _conta(db, "Outra", [])
+    u1, u2, u3 = (Usuario(id=uuid4(), conta_id=c.id, nome=n, email=f"{n}@x", senha_hash="", papel="ADMIN", ativo=True)
+                  for n, c in (("Ana", conta), ("Bia", conta), ("Caio", outra)))
+    db.add_all([u1, u2, u3])
+    db.commit()
+    resposta = SimpleNamespace(headers={})
+    sa = _ctx(conta, papel="SUPER_ADMIN", usuario_id=uuid4())
+
+    # sem padrão salvo, não aplica
+    with pytest.raises(HTTPException) as e:
+        rotas.aplicar_padrao_visao_geral(rotas.AplicarPadraoEntrada(usuarios=[u1.id]), db, sa)
+    assert e.value.status_code == 409
+
+    rotas.save_visao_geral_dashboard(SalvarLayoutEntrada(layout=_layout(), version=1), db, sa)
+    sua = DashboardLayout.model_validate({"widgets": [{"id": "t", "tipo": "status_backups", "config": {}}]})
+    for u in (u1, u2):
+        rotas.save_visao_geral_dashboard(SalvarLayoutEntrada(layout=sua, version=1), db,
+                                         _ctx(conta, usuario_id=u.id))
+    lista = rotas.listar_usuarios_visao_geral(db, sa)
+    assert [(u.nome, u.personalizada) for u in lista] == [("Ana", True), ("Bia", True)]  # Caio é de outra conta
+
+    # aplica só à Ana (o Caio, de outra conta, é ignorado)
+    assert rotas.aplicar_padrao_visao_geral(rotas.AplicarPadraoEntrada(usuarios=[u1.id, u3.id]), db, sa).aplicados == 1
+    ana = rotas.get_visao_geral_dashboard(resposta, db, _ctx(conta, usuario_id=u1.id))
+    assert (_ids(ana.layout), ana.padrao_da_conta) == (["s"], True)
+    assert _ids(rotas.get_visao_geral_dashboard(resposta, db, _ctx(conta, usuario_id=u2.id)).layout) == ["t"]
+    assert [(u.nome, u.personalizada) for u in rotas.listar_usuarios_visao_geral(db, sa)] == [("Ana", False), ("Bia", True)]
+
+    # fora de uma conta de cliente (ex.: super admin sem conta escolhida) recusa
+    with pytest.raises(HTTPException) as e:
+        rotas.listar_usuarios_visao_geral(db, _ctx(conta, papel="SUPER_ADMIN", conta_id=None))
+    assert e.value.status_code == 400
