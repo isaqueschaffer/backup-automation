@@ -336,6 +336,25 @@ class NVR(Base):
 
     machine = relationship("Machine", back_populates="equipamentos")
     cameras_status = relationship("NVRCamera", back_populates="nvr", cascade="all, delete-orphan")
+    secoes = relationship("SecaoEquipamento", back_populates="nvr", cascade="all, delete-orphan",
+                          order_by="SecaoEquipamento.ordem")
+
+
+class SecaoEquipamento(Base):
+    """Seção de um equipamento (ex.: "Bloco A" com algumas ONUs): nome e a lista de objetos dele (ONUs, câmeras,
+    antenas, ramais, troncos, centrais de alarme), cada um pela chave de `services/secoes.py`. Só organiza o que o
+    equipamento já reporta para os dashboards (componente "Seção"): não muda o backup nem a coleta. Desde 22/12/2026."""
+    __tablename__ = "secoes_equipamento"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    nvr_id = Column(UUID(as_uuid=True), ForeignKey("nvrs.id", ondelete="CASCADE"), nullable=False, index=True)
+    nome = Column(String(80), nullable=False)
+    objetos = Column(JSON, nullable=False, default=list)  # chaves dos objetos, na ordem escolhida
+    ordem = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    nvr = relationship("NVR", back_populates="secoes")
 
 
 class NVRCamera(Base):

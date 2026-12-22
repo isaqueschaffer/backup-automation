@@ -1,4 +1,4 @@
-import { Activity, Archive, Cable, CalendarClock, CloudLightning, Download, Edit2, FileText, FolderOpen, Image, MonitorCheck, Pause, Phone, PlugZap, RadioTower, RefreshCw, RotateCcw, Siren, Trash2 } from "lucide-react";
+import { Activity, Archive, Cable, CalendarClock, CloudLightning, Download, Edit2, FileText, FolderOpen, FolderTree, Image, MonitorCheck, Pause, Phone, PlugZap, RadioTower, RefreshCw, RotateCcw, Siren, Trash2 } from "lucide-react";
 import MenuAcoes from "../../../../components/MenuAcoes";
 import { useState } from "react";
 import { NVR } from "../../../../api/types";
@@ -75,6 +75,9 @@ Testado em ${fmtDate(st.testado_em)}`.trim()
   );
 }
 
+// Tipos com objetos para separar em seções (igual a services/secoes.TIPOS_COM_SECOES)
+const TIPOS_COM_SECOES = ["NVR", "DIGIFORT", "DEFENSE", "MIXED", "OLT", "ANTENA", "PABX"];
+
 /** OLT gerenciada pela UNM2000 (FiberHome): fabricante UNM2000 ou sem fabricante (o padrão do cadastro de OLT). */
 function ehUnm2000(eq: NVR) {
   if (eq.tipo !== "OLT") return false;
@@ -82,7 +85,7 @@ function ehUnm2000(eq: NVR) {
   return !fabricante || fabricante.includes("UNM");
 }
 
-export default function EqCard({ eq, destacado = false, machineId, sobDemandaCliente, agendaMaquina, somenteLeitura, podeBackup = !somenteLeitura, podeTestar = !somenteLeitura, onDelete, onViewCameras, onViewTelemetry, onViewOlt, onTestConexao, onViewAlarmes, onViewAntenas, onViewHikCentral, onViewPabx, onEdit, onToggleActive, onBackupAgora, onReiniciarUnm }: {
+export default function EqCard({ eq, destacado = false, machineId, sobDemandaCliente, agendaMaquina, somenteLeitura, podeBackup = !somenteLeitura, podeTestar = !somenteLeitura, onDelete, onViewCameras, onViewTelemetry, onViewOlt, onTestConexao, onViewAlarmes, onViewAntenas, onViewHikCentral, onViewPabx, onViewSecoes, onEdit, onToggleActive, onBackupAgora, onReiniciarUnm }: {
   eq: NVR;
   machineId?: string;
   sobDemandaCliente?: boolean;
@@ -105,6 +108,8 @@ export default function EqCard({ eq, destacado = false, machineId, sobDemandaCli
   onViewAntenas?: () => void;
   onViewHikCentral?: () => void;
   onViewPabx?: () => void;
+  /** Seções do equipamento (grupos de ONUs, câmeras, antenas... para o dashboard) */
+  onViewSecoes?: () => void;
   onEdit: () => void;
   onToggleActive: () => void;
   // "Fazer backup só deste": fora da agenda, no próximo contato do agente
@@ -243,6 +248,13 @@ export default function EqCard({ eq, destacado = false, machineId, sobDemandaCli
           <button className="btn btn-secondary btn-sm" onClick={onViewHikCentral} title="Alarmes, saúde, backup e licença lidos do HikCentral"
             style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <MonitorCheck size={13} /> Situação
+          </button>
+        )}
+        {TIPOS_COM_SECOES.includes(eq.tipo) && onViewSecoes && (
+          <button type="button" className="btn btn-secondary btn-sm" onClick={onViewSecoes}
+            title="Separe os objetos deste equipamento (ONUs, câmeras, antenas...) em seções para o dashboard"
+            style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <FolderTree size={13} /> Seções
           </button>
         )}
         {temPdf && (

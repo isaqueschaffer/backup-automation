@@ -15,8 +15,8 @@ from database import Base, SessionLocal, engine, get_db
 from models import Backup, Customer, Machine, Plano
 from routers import (
     agent, auditoria, auth_router, backup_guardado, backups, consultas, conta, contas_admin, customers, dashboards,
-    equipamentos, glpi, historico, machines, notificacoes, nvrs, public_dashboard, settings_router, storage_admin,
-    visao_geral,
+    equipamentos, glpi, historico, machines, notificacoes, nvrs, public_dashboard, secoes, settings_router,
+    storage_admin, visao_geral,
 )
 from routers.agent_update import admin_router as update_admin_router, agent_router as update_agent_router
 from schemas import StatsResponse
@@ -525,6 +525,7 @@ app.include_router(conta.router)  # Multi-contas: /api/v1/conta (minha conta e u
 app.include_router(customers.router)     # Clientes: /api/v1/clients
 app.include_router(machines.router)      # Máquinas: /api/v1/machines
 app.include_router(equipamentos.router)  # Equipamentos: /api/v1/machines/{machine_id}/equipamentos
+app.include_router(secoes.router)        # Seções dos equipamentos: .../equipamentos/{id}/secoes
 app.include_router(dashboards.router)         # Dashboards (admin): /api/v1/clients/{id}/dashboard e /api/v1/dashboards
 app.include_router(visao_geral.router)        # Visão Geral de cada usuário: /api/v1/visao-geral
 app.include_router(public_dashboard.router)   # Dashboard público por link: /api/v1/public/dashboard

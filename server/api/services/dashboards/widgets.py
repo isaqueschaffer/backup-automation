@@ -955,6 +955,39 @@ registrar(TipoWidget(
 ))
 
 
+# ─── Seção de um equipamento (ONUs, câmeras, antenas... escolhidas) ─────
+class ConfigSecao(BaseModel):
+    model_config = {"extra": "forbid"}
+    secao: Optional[UUID] = None  # SecaoEquipamento.id
+
+
+def construir_secao(ctx: ContextoDados, config: ConfigSecao) -> Dict[str, Any]:
+    """Contagem e lista dos objetos de uma seção. A seção só vale se o equipamento dela está no escopo do dashboard
+    (Cliente ou máquinas que o usuário vê): de fora, ou apagada, volta "não encontrada"."""
+    from models import SecaoEquipamento
+    from services.secoes import montar_secao
+
+    if config.secao is None:
+        return {"vazia": True}
+    equipamentos = {e.id: (m, e) for m in ctx.maquinas for e in equipamentos_ativos(m)}
+    secao = ctx.db.query(SecaoEquipamento).filter(SecaoEquipamento.id == config.secao).first()
+    if secao is None or secao.nvr_id not in equipamentos:
+        return {"nao_encontrada": True}
+    m, e = equipamentos[secao.nvr_id]
+    return montar_secao(secao, e, m, ctx.agora, ctx.publico)
+
+
+registrar(TipoWidget(
+    tipo="secao",
+    rotulo="Seção de equipamento",
+    descricao="Uma seção criada no equipamento (ex.: as ONUs do Bloco A): contagem e lista dos objetos, cada um com o estado",
+    config_model=ConfigSecao,
+    largura_padrao=8,
+    altura_padrao=12,
+    construir=construir_secao,
+))
+
+
 # ─── Blocos próprios da Visão Geral ─────────────────────────────────────
 # A tela desenha estes com /stats e /machines (atualizados a cada 10 s); aqui só se valida o que fica salvo.
 class ConfigVisaoSimples(BaseModel):

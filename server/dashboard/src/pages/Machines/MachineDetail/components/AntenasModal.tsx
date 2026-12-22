@@ -68,11 +68,13 @@ const mensagemApi = (e: unknown, padrao: string) => {
 };
 
 // Antenas de um equipamento ANTENA: status lido pelo MikroTik (via agente), busca automática e cadastro pelo MAC
-export default function AntenasModal({ machineId, eq, onAlterado, onClose }: {
+export default function AntenasModal({ machineId, eq, onAlterado, onClose, buscaInicial }: {
   machineId: string;
   eq: NVR;
   onAlterado: () => void;
   onClose: () => void;
+  /** Veio de um objeto do componente "Seção": a busca já começa nele */
+  buscaInicial?: string;
 }) {
   const { toast } = useToast();
   const confirmar = useConfirm();
@@ -85,7 +87,7 @@ export default function AntenasModal({ machineId, eq, onAlterado, onClose }: {
   const [nome, setNome] = useState("");
   const [mac, setMac] = useState("");
   const [marca, setMarca] = useState("");
-  const [busca, setBusca] = useState("");
+  const [busca, setBusca] = useState(buscaInicial ?? "");
 
   const carregar = useCallback(async () => {
     setCarregando(true);

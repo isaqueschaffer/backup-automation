@@ -90,9 +90,19 @@ class OpcaoEquipamento(BaseModel):
     discos: List[str] = Field(default_factory=list)
 
 
+class OpcaoSecao(BaseModel):
+    id: UUID
+    nome: str
+    equipamento_id: UUID
+    equipamento: str
+    maquina: str
+    total: int
+
+
 class OpcoesResposta(BaseModel):
     maquinas: List[OpcaoMaquina]
     equipamentos: List[OpcaoEquipamento]
+    secoes: List[OpcaoSecao] = Field(default_factory=list)  # seções dos equipamentos (componente "Seção")
     clientes: List[OpcaoMaquina] = Field(default_factory=list)  # só nas opções da Visão Geral
 
 

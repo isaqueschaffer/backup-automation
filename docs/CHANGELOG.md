@@ -9,6 +9,28 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-22] — Seções dos objetos de cada equipamento, para o dashboard
+
+**Pedido:** separar os objetos de um equipamento em grupos com o nome que o usuário escolher (ex.: numa OLT, um bloco
+só com as ONUs daquele bloco), para qualquer equipamento, e mostrar no dashboard; ao clicar num objeto, abrir os
+detalhes dele. Sem mudar backup nem coleta.
+
+**Mudança:** tabela `secoes_equipamento` e rotas `/machines/{id}/equipamentos/{eq}/secoes` (listar, criar, salvar,
+apagar; REGRA-010 por `obter_maquina`). Objetos: ONUs (OLT), câmeras (NVR, Digifort, Defense, Mixed), antenas, ramais
+e troncos (PABX) e centrais de alarme (Defense). Botão "Seções" no cartão do equipamento abre a janela que cria e edita
+(nome + marcar objetos, com busca e "marcar todos" por grupo); edita o admin da conta e o super admin, o somente
+leitura só vê. Widget novo `secao` ("Seção de equipamento") no Dashboard por Cliente e na Visão Geral: contadores e a
+lista com estado, problemas primeiro; o nome leva à tela da máquina com a janela do objeto aberta e já pesquisando por
+ele (ONU abre na aba da OLT dela; câmera abre a Galeria nela). As janelas de ONUs, antenas, PABX e alarmes aceitam a
+busca inicial (`busca`/`olt` na URL, tirados depois do uso).
+
+**Arquivos:** `server/api/models.py`, `services/secoes.py`, `routers/secoes.py`, `main.py`,
+`services/dashboards/{widgets,dados,esquemas}.py`, `tests/test_secoes.py`; no painel `api/secoes.ts`,
+`MachineDetail/components/SecoesModal.tsx`, `EqCard.tsx`, as janelas de ONUs/antenas/PABX/alarmes, `MachineDetail/index.tsx`,
+`Dashboards/widgets/SecaoWidget.tsx`, `registry.tsx`, `statusComum.tsx`, `WidgetConfigModal.tsx`, `types.ts`.
+
+---
+
 ### [2026-12-22] — Visão Geral padrão da conta, montada pelo super admin
 
 **Pedido:** o super admin queria deixar a Visão Geral pronta antes de entregar a conta ao cliente. Ela era só por
