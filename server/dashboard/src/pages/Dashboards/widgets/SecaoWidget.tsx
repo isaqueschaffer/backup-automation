@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { DadosSecao, LinkObjetoSecao, WidgetInstancia } from "../types";
+import { DadosSecao, LinkObjetoSecao, NivelStatus, WidgetInstancia } from "../types";
 import { COR_NIVEL, Linha, Vazio } from "./statusComum";
 
 interface Props {
@@ -33,6 +33,11 @@ function Contador({ valor, rotulo, cor }: { valor: number; rotulo: string; cor: 
   );
 }
 
+// Cor do estado no topo: o verde do "ok" fica discreto, os problemas na cor do nível
+function corDoEstado(nivel: NivelStatus): string {
+  return nivel === "ok" ? "var(--ok)" : COR_NIVEL[nivel];
+}
+
 // Componente "Seção": contagem e lista dos objetos escolhidos de um equipamento (problemas primeiro)
 export default function SecaoWidget({ dados }: Props) {
   if (dados.vazia) return <Vazio texto="Escolha a seção nas configurações do componente." />;
@@ -47,14 +52,29 @@ export default function SecaoWidget({ dados }: Props) {
           {dados.equipamento} · {dados.maquina}
         </div>
         <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginTop: 4 }}>
-          <Contador valor={dados.ok ?? 0} rotulo="ok" cor={COR_NIVEL.ok} />
-          <Contador valor={dados.atencao ?? 0} rotulo="em atenção" cor={COR_NIVEL.atencao} />
-          <Contador valor={dados.critico ?? 0} rotulo="com problema" cor={COR_NIVEL.critico} />
-          <Contador valor={dados.sem_dados ?? 0} rotulo="sem dados" cor={COR_NIVEL.neutro} />
+          {dados.por_estado ? (
+            <>
+              {dados.fora_do_ar != null && (
+                <Contador valor={dados.fora_do_ar} rotulo="fora do ar" cor={COR_NIVEL.critico} />
+              )}
+              {dados.por_estado.map((e) => (
+                <Contador key={e.estado} valor={e.total} rotulo={e.estado} cor={corDoEstado(e.nivel)} />
+              ))}
+            </>
+          ) : (
+            <>
+              <Contador valor={dados.ok ?? 0} rotulo="ok" cor={COR_NIVEL.ok} />
+              <Contador valor={dados.atencao ?? 0} rotulo="em atenção" cor={COR_NIVEL.atencao} />
+              <Contador valor={dados.critico ?? 0} rotulo="com problema" cor={COR_NIVEL.critico} />
+              <Contador valor={dados.sem_dados ?? 0} rotulo="sem dados" cor={COR_NIVEL.neutro} />
+            </>
+          )}
         </div>
       </div>
       {objetos.length === 0 ? (
-        <Vazio texto="Nenhum objeto nesta seção." />
+        <Vazio texto={dados.so_problemas && (dados.total ?? 0) > 0
+          ? "Tudo certo: nenhum objeto com problema ou em atenção."
+          : "Nenhum objeto nesta seção."} />
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
           {objetos.map((o, i) => {

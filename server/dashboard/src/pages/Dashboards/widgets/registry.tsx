@@ -445,8 +445,17 @@ export const DEFINICOES: Record<string, DefinicaoWidget> = {
     alturaPadrao: 12,
     larguraMin: 3,
     alturaMin: 3,
-    configPadrao: { secao: null },
-    campos: [{ chave: "secao", tipo: "secao", rotulo: "Seção exibida" }],
+    configPadrao: { secao: null, mostrar: "problemas" },
+    campos: [
+      { chave: "secao", tipo: "secao", rotulo: "Seção exibida" },
+      {
+        chave: "mostrar", tipo: "opcao", rotulo: "Lista",
+        opcoes: [
+          { valor: "problemas", rotulo: "Só com problema ou em atenção" },
+          { valor: "todos", rotulo: "Todos os objetos" },
+        ],
+      },
+    ],
     renderizar: (dados, widget) => <SecaoWidget dados={(dados || { vazia: true }) as DadosSecao} widget={widget} />,
   },
   status_olt: {

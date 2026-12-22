@@ -71,6 +71,8 @@ function OltPainel({ olt, licenca, buscaInicial }: { olt: OltStatus; licenca?: O
         <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
           {t && <Tile titulo="ONUs" valor={t.total} />}
           {t && <Tile titulo="Online" valor={t.online} cor="var(--ok)" />}
+          {/* Tudo o que não está online (offline, sem energia, fibra...), como a UNM2000 conta */}
+          {t && <Tile titulo="Fora do ar" valor={t.total - t.online} cor={t.total - t.online ? "var(--err)" : undefined} />}
           {t && <Tile titulo="Offline" valor={t.offline} cor={t.offline ? "var(--err)" : undefined} />}
           {t && <Tile titulo="Sem energia" valor={t.sem_energia} cor={t.sem_energia ? "var(--warn)" : undefined} />}
           {t && t.falha > 0 && <Tile titulo="Fibra desconectada" valor={t.falha} cor="var(--warn)" />}

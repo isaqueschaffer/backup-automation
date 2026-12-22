@@ -9,7 +9,7 @@
 
 [Setup]
 AppName=Trilan NVR Backup Agent
-AppVersion=1.2.13
+AppVersion=1.2.14
 DefaultDirName={pf}\Trilan NVR Backup Agent
 DefaultGroupName=Trilan NVR
 OutputBaseFilename=TrilanAgentSetup{#Sufixo}

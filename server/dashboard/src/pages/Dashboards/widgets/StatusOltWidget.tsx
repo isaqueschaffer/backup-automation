@@ -180,6 +180,9 @@ function fmtDay(iso: string): string {
 
 function partesFora(c: ContagemOnus): string {
   const partes: string[] = [];
+  // Total fora do ar (tudo o que não está online), quando há mais de um motivo para somar
+  const fora = c.total - c.online;
+  if (fora > 0 && fora !== c.offline) partes.push(`${fora} fora do ar`);
   if (c.offline) partes.push(`${c.offline} offline`);
   if (c.falha) partes.push(`${c.falha} em falha`);
   if (c.sem_energia) partes.push(`${c.sem_energia} sem energia`);
