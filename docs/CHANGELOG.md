@@ -9,7 +9,7 @@ nova entrada que cite a antiga.
 
 ---
 
-### [2026-12-22] — Galeria do Defense: canais de DVR/NVR voltam a capturar (canal do gravador aprendido do relatório)
+### [2026-12-22] — Galeria do Defense: canais de DVR/NVR voltam a capturar (canal do gravador aprendido do relatório; agente 1.2.13)
 
 **Problema:** no Defense Trilan as câmeras 12 a 19 (DVR-CATANDUVA 10.0.40.47 e ESTOQUE CATANDUVA 10.0.40.41) não
 capturavam: "O IP ... é usado por mais de uma câmera". Em 21/12 a planilha as trouxe para a Galeria sem o canal do
@@ -29,7 +29,7 @@ câmeras (a etapa lista/status passa a guardar `canal_rtsp`). No agente, o relat
 
 **Arquivos:** `server/api/services/galeria_vms.py`, `server/api/routers/agent.py`, `server/api/routers/equipamentos.py`,
 `server/api/tests/test_galeria_canal_rtsp.py`, `agent/src/vms/defense.py`,
-`agent/tests/test_defense_cameras_fora_da_galeria.py`.
+`agent/tests/test_defense_cameras_fora_da_galeria.py`. Versão 1.2.13.
 
 ---
 
