@@ -802,7 +802,7 @@ export interface Me {
 // Grupos de operação que o super admin libera ou bloqueia por conta (server/api/services/permissoes.py)
 export type GrupoOperacao =
   | "clientes" | "maquinas" | "equipamentos" | "backups" | "agentes"
-  | "usuarios" | "notificacoes" | "dashboards" | "glpi" | "alarmes" | "onus" | "mcp" | "secoes";
+  | "usuarios" | "notificacoes" | "dashboards" | "glpi" | "alarmes" | "onus" | "mcp" | "relatorios" | "secoes";
 
 export interface GrupoOperacaoInfo { chave: GrupoOperacao; rotulo: string; descricao: string }
 

@@ -9,6 +9,24 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-23] — Botão "Relatório" na Visão Geral e grupo "Relatórios" por conta
+
+**Pedido:** levar o botão de relatórios para a Visão Geral, tirá-lo da aba Setores e deixar os relatórios opcionais por
+conta.
+
+**Mudança:** o botão "Relatório" (relatório de período em PDF, a mesma janela de antes) saiu do topo da lista de
+Clientes/Setores e foi para o topo da Visão Geral (`pages/Overview/BotaoRelatorio.tsx`; a janela carrega sob demanda).
+Novo grupo de operação `relatorios` ("Relatórios") em "O que o administrador da conta pode fazer", que nasce liberado:
+bloqueado, o botão some e `GET /clients/relatorio-periodo` responde 403 (conferido dentro da função, então vale também
+pelo MCP); o super admin nunca é barrado. O PDF da tela de cada Cliente/Setor e o de cada equipamento continuam como
+estavam, e o anexo do e-mail diário também (escolhas do usuário).
+
+**Arquivos:** `server/api/services/permissoes.py`, `routers/customers.py`, `tests/test_operacoes_conta.py`;
+`server/dashboard/src/api/types.ts`, `pages/Overview/{index,BotaoRelatorio}.tsx`, `pages/Customers/CustomersPage.tsx`,
+`pages/Customers/components/RelatorioPeriodoModal.tsx`; `PROJECT_SPEC.md`. **Breaking change:** nenhum. **Ramo:** `helena`.
+
+---
+
 ### [2026-12-22] — Visualizador "Só a Visão Geral", "Personalizar" opcional e catálogo só com o que a conta tem
 
 **Pedido:** no cadastro do visualizador, uma opção para a barra lateral ficar só com Visão Geral, Minha conta e Sair;

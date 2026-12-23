@@ -129,3 +129,23 @@ def test_bloqueadas_da_conta_ignora_lixo():
     assert bloqueadas_da_conta(SimpleNamespace(operacoes_bloqueadas=["maquinas", "x"])) == frozenset({"maquinas"})
     assert bloqueadas_da_conta(SimpleNamespace(operacoes_bloqueadas="maquinas")) == frozenset()
     assert set(GRUPOS_OPERACAO) >= {"clientes", "maquinas", "equipamentos", "backups", "agentes", "usuarios"}
+
+
+def test_relatorio_de_periodo_bloqueado_pela_conta():
+    """Grupo `relatorios` (23/12/2026): bloqueado, o relatório de período dá 403 antes de tudo (vale também pelo MCP);
+    o super admin nunca é barrado e chega às validações normais (400 sem Cliente nem máquina)."""
+    from routers.customers import baixar_relatorio_periodo
+
+    def chamar(ctx):
+        return baixar_relatorio_periodo(clientes=[], maquinas=[], periodo="7d", de=None, ate=None, db=None, ctx=ctx)
+
+    with pytest.raises(HTTPException) as bloqueio:
+        chamar(_ctx("VISUALIZADOR", bloqueadas=["relatorios"]))
+    assert bloqueio.value.status_code == 403
+    assert "Relatórios" in bloqueio.value.detail
+    with pytest.raises(HTTPException) as liberado:
+        chamar(_ctx("ADMIN"))
+    assert liberado.value.status_code == 400
+    with pytest.raises(HTTPException) as super_admin:
+        chamar(_ctx("SUPER_ADMIN", bloqueadas=["relatorios"]))
+    assert super_admin.value.status_code == 400

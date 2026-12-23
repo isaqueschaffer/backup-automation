@@ -212,9 +212,17 @@ def baixar_relatorio_periodo(
     máquinas avulsas; um PDF só, com uma parte por Cliente/Setor: disponibilidade de cada máquina, ocorrências do
     período, equipamentos com problema (piores itens) e CPU/RAM/disco do servidor. Período como no Histórico da
     máquina. Qualquer papel; Cliente ou máquina de fora do escopo = 404. Divide com o relatório geral o limite de 2
-    relatórios ao mesmo tempo (429)."""
+    relatórios ao mesmo tempo (429). Grupo de operação `relatorios` bloqueado para a conta = 403 (desde 23/12/2026;
+    conferido aqui dentro para valer também pelo MCP)."""
     from services import relatorio_pdf, relatorio_periodo
     from services.historico_consulta import resolver_periodo
+    from services.permissoes import GRUPOS_OPERACAO
+
+    if not ctx.pode_operacao("relatorios"):
+        raise HTTPException(
+            status_code=403,
+            detail=f"Operação não liberada para esta conta ({GRUPOS_OPERACAO['relatorios'][0]}). Fale com a Trilan.",
+        )
 
     if not clientes and not maquinas:
         raise HTTPException(status_code=400, detail="Escolha ao menos um Cliente/Setor ou uma máquina.")
