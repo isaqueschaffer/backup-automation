@@ -14,6 +14,7 @@ import { useAuth, useRotulos } from "../../contexts/AuthContext";
 import { apiErrorMessage } from "../../utils/errors";
 import DashboardWorkspace from "../Dashboards/DashboardWorkspace";
 import AplicarPadraoModal from "./AplicarPadraoModal";
+import BotaoRelatorio from "./BotaoRelatorio";
 import { DadosDashboard, DashboardLayout } from "../Dashboards/types";
 import { DadosVisaoGeralProvider, useMaquinasVisaoGeral } from "./dados";
 import { comArranjoAntigo } from "./arranjo";
@@ -197,6 +198,7 @@ export default function Overview() {
               <UserCheck size={15} /> Aplicar aos usuários
             </button>
           )}
+          <BotaoRelatorio />
           {!soVisaoGeral && (
             <>
               <button type="button" className="btn btn-secondary so-computador" onClick={() => navigate("/clientes")}>

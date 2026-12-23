@@ -17,7 +17,7 @@ const PERIODOS: { id: PeriodoHistorico["periodo"]; rotulo: string }[] = [
   { id: "1a", rotulo: "1 ano" },
 ];
 
-// Relatório de período (aba Clientes/Setores): a pessoa marca Clientes inteiros ou máquinas soltas e escolhe o
+// Relatório de período (botão Relatório da Visão Geral; até 23/12/2026 ficava na aba Clientes/Setores): a pessoa marca Clientes inteiros ou máquinas soltas e escolhe o
 // período como no Histórico da máquina. Sai um PDF só, com uma parte por Cliente, gerado na hora pelo servidor.
 // Cliente com todas as máquinas marcadas vai como Cliente inteiro (URL curta); os demais, máquina a máquina.
 export default function RelatorioPeriodoModal({ customers, onClose }: { customers: Customer[]; onClose: () => void }) {

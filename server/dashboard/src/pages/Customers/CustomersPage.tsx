@@ -7,10 +7,9 @@ import { useConfirm } from "../../components/ConfirmDialog";
 import { fmtDate } from "../../utils/date";
 import { agendaDosCampos, camposDaAgenda, fmtAgendaCurta } from "../../utils/agenda";
 import { apiErrorMessage } from "../../utils/errors";
-import { Plus, Trash2, Eye, FileBarChart } from "lucide-react";
+import { Plus, Trash2, Eye } from "lucide-react";
 import HealthBadge, { QueueBadge } from "./components/HealthBadge";
 import CustomerFormModal, { CustomerForm, emptyCustomerForm, parseEmailList } from "./components/CustomerFormModal";
-import RelatorioPeriodoModal from "./components/RelatorioPeriodoModal";
 import { useRotulos, useSomenteLeitura } from "../../contexts/AuthContext";
 
 // Lista plana de Clientes: um clique abre o detalhe (/clientes/:id)
@@ -22,7 +21,6 @@ export default function CustomersPage() {
   const [loadFailed, setLoadFailed] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [showRelatorio, setShowRelatorio] = useState(false);
   const navigate = useNavigate();
   const { toast } = useToast();
   const confirmar = useConfirm();
@@ -89,10 +87,6 @@ export default function CustomersPage() {
           <p className="page-subtitle">{customers.length} {singularMin}(s) cadastrado(s)</p>
         </div>
         <div className="flex gap-2">
-          <button className="btn btn-secondary" onClick={() => setShowRelatorio(true)} disabled={!customers.length}
-            title="Relatório em PDF com o histórico dos clientes e máquinas que você escolher, no período escolhido">
-            <FileBarChart size={15} /> Relatório
-          </button>
           {!somenteLeitura && (
             <button className="btn btn-primary" onClick={() => setShowCreate(true)}>
               <Plus size={15} /> Novo {singular}
@@ -176,7 +170,6 @@ export default function CustomersPage() {
           onClose={() => setShowCreate(false)}
         />
       )}
-      {showRelatorio && <RelatorioPeriodoModal customers={customers} onClose={() => setShowRelatorio(false)} />}
     </>
   );
 }
