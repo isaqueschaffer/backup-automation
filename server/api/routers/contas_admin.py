@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from auth import Contexto, exigir_super_admin
 from database import get_db
-from models import NVR, Conta, Customer, Machine, Notificacao, Plano, Usuario
+from models import NVR, Conta, Customer, Machine, Notificacao, Plano, Secao, Usuario
 from schemas import (
     ContaCreate,
     ContaCriadaResponse,
@@ -382,6 +382,7 @@ def excluir_conta(
         ids_maquinas = [m.id for m in maquinas]
         for m in maquinas:
             m.conta_id = destino.id
+        db.query(Secao).filter(Secao.conta_id == conta.id).update({Secao.conta_id: destino.id}, synchronize_session=False)
         if ids_maquinas:
             # Os alertas das máquinas vão junto; sem isso sumiriam com a conta (CASCADE)
             ids_equipamentos = db.query(NVR.id).filter(NVR.machine_id.in_(ids_maquinas))
@@ -475,6 +476,8 @@ def mover_cliente_de_conta(
     customer.conta_id = conta_destino.id
     for machine in customer.machines:
         machine.conta_id = conta_destino.id
+    db.query(Secao).filter(Secao.customer_id == customer.id).update(
+        {Secao.conta_id: conta_destino.id}, synchronize_session=False)
 
     db.commit()
     return {"status": "ok", "maquinas_movidas": len(customer.machines)}

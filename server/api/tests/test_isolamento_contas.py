@@ -370,6 +370,12 @@ def test_isolamento_contas():
         assert r.status_code == 404, f"Esperado 404 no PDF de equipamento de outra conta, obteve {r.status_code}"
         r = client.get(f"/api/v1/clients/{cB_id}/relatorio-pdf", headers=headers_A)
         assert r.status_code == 404, f"Esperado 404 no relatório geral de Cliente de outra conta, obteve {r.status_code}"
+        r = client.get(f"/api/v1/secoes?cliente_id={cB_id}", headers=headers_A)
+        assert r.status_code == 404, f"Seções do Cliente de outra conta deve dar 404, obteve {r.status_code}"
+        r = client.get("/api/v1/secoes/clientes", headers=headers_A)
+        assert r.status_code == 200 and str(cB_id) not in {c["cliente_id"] for c in r.json()}, "Seções da conta A não podem listar cB"
+        r = client.post("/api/v1/secoes", headers=headers_A, json={"cliente_id": str(cB_id), "nome": "invadida", "objetos": []})
+        assert r.status_code == 404, f"Criar seção no Cliente de outra conta deve dar 404, obteve {r.status_code}"
         r = client.put(f"/api/v1/machines/{mB_id}/nome", headers=headers_A, json={"name": "invadida"})
         assert r.status_code == 404, f"Esperado 404 ao renomear máquina de outra conta, obteve {r.status_code}"
         r = client.put(f"/api/v1/machines/{mB_id}/equipamentos/{uuid4()}/pabx-avisos", headers=headers_A, json={"sem_aviso": []})

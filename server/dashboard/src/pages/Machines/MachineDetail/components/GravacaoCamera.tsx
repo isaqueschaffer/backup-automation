@@ -13,6 +13,7 @@ export function situacaoGravacao(cam: NvrCamera): { rede: string; gravacao: stri
     const gravouHoje = g.mapa ? /[█▒]$/.test(g.mapa) : (g.total_dias ?? 0) > 0;
     gravacao = gravouHoje ? "COM_GRAVACAO" : "SEM_GRAVACAO";
   }
+  if (gravacao === "SEM_GRAVACAO" && cam.sem_gravacao_prolongada) gravacao = "SEM_GRAVACAO_PROLONGADA";
   return { rede, gravacao };
 }
 

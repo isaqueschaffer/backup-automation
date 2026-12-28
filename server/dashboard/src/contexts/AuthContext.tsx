@@ -201,6 +201,13 @@ export const useSomenteLeitura = (grupo?: GrupoOperacao) => {
 // O grupo de operação está liberado para a conta (independe do papel; o VISUALIZADOR usa no "Renomear")
 export const useOperacaoLiberada = (grupo: GrupoOperacao) => !useAuth().me?.operacoes_bloqueadas?.includes(grupo);
 
+// Criar, alterar e apagar seções: além do ADMIN com o grupo liberado, o VISUALIZADOR com "Pode editar as seções" no
+// cadastro. Servidor antigo sem `pode_editar_secoes`: vale a regra dos outros grupos.
+export const useEditaSecoes = () => {
+  const somenteLeitura = useSomenteLeitura("secoes");
+  return useAuth().me?.pode_editar_secoes ?? !somenteLeitura;
+};
+
 // Testes do painel (captura ao vivo sem salvar, "Testar conexão", atualizar ONUs): ADMIN e VISUALIZADOR.
 // Servidor antigo sem `pode_testar`: vale o contrário do somente leitura.
 export const usePodeTestar = () => {

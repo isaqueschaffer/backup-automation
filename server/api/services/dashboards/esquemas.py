@@ -93,16 +93,14 @@ class OpcaoEquipamento(BaseModel):
 class OpcaoSecao(BaseModel):
     id: UUID
     nome: str
-    equipamento_id: UUID
-    equipamento: str
-    maquina: str
+    cliente: Optional[str] = None  # null = seção das máquinas sem Cliente/Setor
     total: int
 
 
 class OpcoesResposta(BaseModel):
     maquinas: List[OpcaoMaquina]
     equipamentos: List[OpcaoEquipamento]
-    secoes: List[OpcaoSecao] = Field(default_factory=list)  # seções dos equipamentos (componente "Seção")
+    secoes: List[OpcaoSecao] = Field(default_factory=list)  # componente "Seções"
     clientes: List[OpcaoMaquina] = Field(default_factory=list)  # só nas opções da Visão Geral
 
 

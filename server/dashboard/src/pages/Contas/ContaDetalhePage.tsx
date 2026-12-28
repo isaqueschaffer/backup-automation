@@ -487,7 +487,7 @@ export default function ContaDetalhePage() {
 
       {/* Seção de Usuários da Conta */}
       <div style={{ marginTop: 24 }}>
-        <UsuariosSection contaId={conta.id} podeEditar={true} />
+        <UsuariosSection contaId={conta.id} podeEditar={true} secoesLiberadas={!conta.operacoes_bloqueadas?.includes("secoes")} />
       </div>
 
       {/* Histórico de Validade */}

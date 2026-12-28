@@ -22,9 +22,11 @@ import NotificacoesUsuarioCampo from "./NotificacoesUsuarioCampo";
 interface UsuariosSectionProps {
   contaId?: string;
   podeEditar: boolean;
+  // false = grupo "Seções" bloqueado para a conta (aviso ao lado da permissão)
+  secoesLiberadas: boolean;
 }
 
-export default function UsuariosSection({ contaId, podeEditar }: UsuariosSectionProps) {
+export default function UsuariosSection({ contaId, podeEditar, secoesLiberadas }: UsuariosSectionProps) {
   const { toast } = useToast();
   const confirmar = useConfirm();
   const { me, logout, recarregarMe } = useAuth();
@@ -45,6 +47,7 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
   const [novoNotifTipos, setNovoNotifTipos] = useState<string[] | null>(null);
   const [novoSoVisaoGeral, setNovoSoVisaoGeral] = useState(false);
   const [novoPodePersonalizar, setNovoPodePersonalizar] = useState(true);
+  const [novoEditaSecoes, setNovoEditaSecoes] = useState(false);
   const [novoSaving, setNovoSaving] = useState(false);
 
   // Modal Editar Usuário
@@ -59,6 +62,7 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
   const [editNotifTipos, setEditNotifTipos] = useState<string[] | null>(null);
   const [editSoVisaoGeral, setEditSoVisaoGeral] = useState(false);
   const [editPodePersonalizar, setEditPodePersonalizar] = useState(true);
+  const [editEditaSecoes, setEditEditaSecoes] = useState(false);
   const [editSaving, setEditSaving] = useState(false);
 
   // Senha provisória gerada pelo servidor (mostrada uma vez); `sair` = era o próprio usuário: sai ao fechar
@@ -96,6 +100,7 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
     setNovoNotifTipos(null);
     setNovoSoVisaoGeral(false);
     setNovoPodePersonalizar(true);
+    setNovoEditaSecoes(false);
     setShowNovoModal(true);
   };
 
@@ -133,6 +138,7 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
           notif_tipos: novoNotif ? novoNotifTipos : null,
           so_visao_geral: novoPapel !== "ADMIN" && novoSoVisaoGeral,
           pode_personalizar: novoPapel === "ADMIN" || novoPodePersonalizar,
+          pode_editar_secoes: novoPapel === "VISUALIZADOR" && novoEditaSecoes,
         },
         contaId
       );
@@ -159,6 +165,7 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
     setEditNotifTipos(u.notif_tipos ?? null);
     setEditSoVisaoGeral(!!u.so_visao_geral);
     setEditPodePersonalizar(u.pode_personalizar ?? true);
+    setEditEditaSecoes(!!u.pode_editar_secoes);
   };
 
   const handleEditarUsuario = async (e: FormEvent) => {
@@ -203,6 +210,7 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
           notif_tipos: editNotif ? editNotifTipos : null,
           so_visao_geral: editPapel !== "ADMIN" && editSoVisaoGeral,
           pode_personalizar: editPapel === "ADMIN" || editPodePersonalizar,
+          pode_editar_secoes: editPapel === "VISUALIZADOR" && editEditaSecoes,
         },
         contaId
       );
@@ -487,8 +495,9 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
               <>
                 <MaquinasUsuarioCampo contaId={contaId} restringir={novoRestringir} onRestringir={setNovoRestringir}
                   selecionadas={novoMaquinas} onSelecionadas={setNovoMaquinas} />
-                <TelasUsuarioCampo soVisaoGeral={novoSoVisaoGeral} onSoVisaoGeral={setNovoSoVisaoGeral}
-                  podePersonalizar={novoPodePersonalizar} onPodePersonalizar={setNovoPodePersonalizar} />
+                <TelasUsuarioCampo papel={novoPapel} soVisaoGeral={novoSoVisaoGeral} onSoVisaoGeral={setNovoSoVisaoGeral}
+                  podePersonalizar={novoPodePersonalizar} onPodePersonalizar={setNovoPodePersonalizar}
+                  podeEditarSecoes={novoEditaSecoes} onPodeEditarSecoes={setNovoEditaSecoes} secoesLiberadas={secoesLiberadas} />
               </>
             )}
             <NotificacoesUsuarioCampo ativo={novoNotif} onAtivo={setNovoNotif} tipos={novoNotifTipos} onTipos={setNovoNotifTipos} />
@@ -573,8 +582,9 @@ export default function UsuariosSection({ contaId, podeEditar }: UsuariosSection
               <>
                 <MaquinasUsuarioCampo contaId={contaId} restringir={editRestringir} onRestringir={setEditRestringir}
                   selecionadas={editMaquinas} onSelecionadas={setEditMaquinas} />
-                <TelasUsuarioCampo soVisaoGeral={editSoVisaoGeral} onSoVisaoGeral={setEditSoVisaoGeral}
-                  podePersonalizar={editPodePersonalizar} onPodePersonalizar={setEditPodePersonalizar} />
+                <TelasUsuarioCampo papel={editPapel} soVisaoGeral={editSoVisaoGeral} onSoVisaoGeral={setEditSoVisaoGeral}
+                  podePersonalizar={editPodePersonalizar} onPodePersonalizar={setEditPodePersonalizar}
+                  podeEditarSecoes={editEditaSecoes} onPodeEditarSecoes={setEditEditaSecoes} secoesLiberadas={secoesLiberadas} />
               </>
             )}
             <NotificacoesUsuarioCampo ativo={editNotif} onAtivo={setEditNotif} tipos={editNotifTipos} onTipos={setEditNotifTipos} />

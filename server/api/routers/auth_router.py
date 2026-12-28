@@ -152,6 +152,7 @@ def get_me(
         trocar_senha=ctx.senha_provisoria,
         so_visao_geral=so_visao_geral,
         pode_personalizar=pode_personalizar,
+        pode_editar_secoes=ctx.pode_editar_secoes,
     )
 
 

@@ -7,7 +7,7 @@ from datetime import timedelta
 from typing import Any, Dict, List, Literal, Optional, Tuple
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from models import NVR, Backup, Machine
 from routers.machines import check_machine_online
@@ -15,6 +15,7 @@ from schemas import TIPOS_EQUIPAMENTO
 from services import pabx as servico_pabx
 from services.camera_offline import segundos_offline
 from services.discos_gravador import STATUS_SEM_DISCO
+from services.gravacao_camera import sem_gravacao_prolongada
 
 from .contexto import (  # noqa: F401  (reexportados)
     PERIODO_HORAS,
@@ -72,8 +73,9 @@ def _comunicacao(cam: Dict[str, Any]) -> str:
 
 
 def _contar(cams: List[Any]) -> Dict[str, int]:
-    """total, online, offline e sem gravação (online sem gravar) de uma lista de câmeras."""
-    cnt = {"total": 0, "online": 0, "offline": 0, "sem_gravacao": 0}
+    """total, online, offline e sem gravação (online sem gravar hoje) de uma lista de câmeras.
+    `sem_gravacao_prolongada` (5+ dias) já está dentro de `sem_gravacao`."""
+    cnt = {"total": 0, "online": 0, "offline": 0, "sem_gravacao": 0, "sem_gravacao_prolongada": 0}
     for cam in cams:
         if not isinstance(cam, dict):
             continue
@@ -82,6 +84,7 @@ def _contar(cams: List[Any]) -> Dict[str, int]:
             cnt["online"] += 1
             if cam.get("status_gravacao") == "SEM_GRAVACAO":
                 cnt["sem_gravacao"] += 1
+                cnt["sem_gravacao_prolongada"] += int(sem_gravacao_prolongada(cam))
         else:
             cnt["offline"] += 1
     return cnt
@@ -93,8 +96,9 @@ def contar_cameras(equipamento: NVR) -> Dict[str, int]:
 
 
 def contar_status_cameras(equipamento: NVR) -> Dict[str, int]:
-    """Situação de cada câmera para a pizza: gravando, sem gravação, não verificada ou offline."""
-    cnt = {"total": 0, "gravando": 0, "sem_gravacao": 0, "nao_verificado": 0, "offline": 0}
+    """Situação de cada câmera para a pizza: gravando, sem gravação, não verificada ou offline.
+    `sem_gravacao_prolongada` (5+ dias) já está dentro de `sem_gravacao`."""
+    cnt = {"total": 0, "gravando": 0, "sem_gravacao": 0, "sem_gravacao_prolongada": 0, "nao_verificado": 0, "offline": 0}
     raw = equipamento.last_recording_status
     for cam in raw if isinstance(raw, list) else []:
         if not isinstance(cam, dict):
@@ -107,6 +111,7 @@ def contar_status_cameras(equipamento: NVR) -> Dict[str, int]:
             cnt["gravando"] += 1
         elif gravacao == "SEM_GRAVACAO":
             cnt["sem_gravacao"] += 1
+            cnt["sem_gravacao_prolongada"] += int(sem_gravacao_prolongada(cam))
         else:
             cnt["nao_verificado"] += 1
     return cnt
@@ -146,7 +151,7 @@ class ConfigResumo(BaseModel):
 def construir_resumo(ctx: ContextoDados, config: ConfigResumo) -> Dict[str, Any]:
     maquinas_total = len(ctx.maquinas)
     maquinas_online = sum(1 for m in ctx.maquinas if check_machine_online(m))
-    cameras = {"total": 0, "online": 0, "offline": 0, "sem_gravacao": 0}
+    cameras = _contar([])
     equipamentos_total = 0
     gravadores_com_telemetria = 0
     discos_total = 0
@@ -185,6 +190,7 @@ def construir_resumo(ctx: ContextoDados, config: ConfigResumo) -> Dict[str, Any]
         "cameras_online": cameras["online"],
         "cameras_offline": cameras["offline"],
         "cameras_sem_gravacao": cameras["sem_gravacao"],
+        "cameras_sem_gravacao_prolongada": cameras["sem_gravacao_prolongada"],
         "gravadores_com_telemetria": gravadores_com_telemetria,
         "discos_total": discos_total,
         "discos_com_problema": discos_com_problema,
@@ -377,6 +383,7 @@ def construir_cameras(ctx: ContextoDados, config: ConfigCameras) -> Dict[str, An
                     "canal": _canal(cam),
                     "comunicacao": comunicacao,
                     "gravacao": gravacao,
+                    "sem_gravacao_prolongada": sem_gravacao_prolongada(cam),
                     "offline_segundos": seg,
                     "offline_aprox": aprox,
                 })
@@ -562,7 +569,7 @@ def construir_status_nvr(ctx: ContextoDados, config: ConfigStatusNvr) -> Dict[st
                 continue
             itens.append({"id": str(e.id), "nome": e.name, "tipo": e.tipo or "NVR", "maquina": m.name, **c})
 
-    chaves = ("total", "gravando", "sem_gravacao", "nao_verificado", "offline")
+    chaves = ("total", "gravando", "sem_gravacao", "sem_gravacao_prolongada", "nao_verificado", "offline")
     return {
         "visual": config.visual,
         "total": {k: sum(i[k] for i in itens) for k in chaves},
@@ -897,7 +904,7 @@ registrar(TipoWidget(
 registrar(TipoWidget(
     tipo="status_nvr",
     rotulo="Status dos NVRs (pizza)",
-    descricao="Gráfico de pizza com a situação das câmeras de cada NVR: gravando, sem gravação, offline e não verificado",
+    descricao="Gráfico de pizza com a situação das câmeras de cada NVR: gravando, sem gravação hoje, sem gravação há 5+ dias, offline e não verificado",
     config_model=ConfigStatusNvr,
     largura_padrao=12,
     altura_padrao=16,
@@ -955,35 +962,49 @@ registrar(TipoWidget(
 ))
 
 
-# ─── Seção de um equipamento (ONUs, câmeras, antenas... escolhidas) ─────
+# ─── Seções dos Clientes/Setores (ONUs, câmeras, antenas... escolhidas) ─────
 class ConfigSecao(BaseModel):
     model_config = {"extra": "forbid"}
-    secao: Optional[UUID] = None  # SecaoEquipamento.id
+    secoes: List[UUID] = Field(default_factory=list, max_length=500)  # Secao.id; vazio = todas do escopo
     # problemas = a lista mostra só os em atenção ou com problema (a contagem no topo continua de todos); padrão desde
     # 22/12/2026, a pedido do usuário; todos = a lista inteira
     mostrar: Literal["problemas", "todos"] = "problemas"
 
+    @model_validator(mode="before")
+    @classmethod
+    def _uma_secao_so(cls, dados: Any) -> Any:
+        """Até 28/12/2026 o componente mostrava uma seção só (`secao`): os layouts salvos assim continuam valendo."""
+        if isinstance(dados, dict) and "secao" in dados:
+            dados = dict(dados)
+            antiga = dados.pop("secao")
+            if antiga and not dados.get("secoes"):
+                dados["secoes"] = [antiga]
+        return dados
+
 
 def construir_secao(ctx: ContextoDados, config: ConfigSecao) -> Dict[str, Any]:
-    """Contagem e lista dos objetos de uma seção. A seção só vale se o equipamento dela está no escopo do dashboard
-    (Cliente ou máquinas que o usuário vê): de fora, ou apagada, volta "não encontrada"."""
-    from models import SecaoEquipamento
-    from services.secoes import montar_secao
+    """Contagem e lista dos objetos das seções escolhidas (nenhuma = todas). Só valem as seções do escopo do dashboard
+    (o Cliente ou as máquinas que o usuário vê): as de fora, ou apagadas, são ignoradas."""
+    from services.secoes import montar_secao, secoes_das_maquinas
 
-    if config.secao is None:
-        return {"vazia": True}
-    equipamentos = {e.id: (m, e) for m in ctx.maquinas for e in equipamentos_ativos(m)}
-    secao = ctx.db.query(SecaoEquipamento).filter(SecaoEquipamento.id == config.secao).first()
-    if secao is None or secao.nvr_id not in equipamentos:
-        return {"nao_encontrada": True}
-    m, e = equipamentos[secao.nvr_id]
-    return montar_secao(secao, e, m, ctx.agora, ctx.publico, so_problemas=config.mostrar == "problemas")
+    escolhidas = set(config.secoes)
+    secoes = [(s, objetos) for s, objetos in secoes_das_maquinas(ctx.db, ctx.maquinas)
+              if not escolhidas or s.id in escolhidas]
+    if not secoes:
+        return {"nao_encontrada": True} if escolhidas else {"vazia": True}
+    clientes = {} if ctx.customer else {m.customer_id: m.customer.name for m in ctx.maquinas if m.customer}
+    lidos: Dict[Any, Any] = {}
+    return {"secoes": [
+        {**montar_secao(s, objetos, ctx.agora, ctx.publico, config.mostrar == "problemas", lidos),
+         "cliente": clientes.get(s.customer_id)}  # só na Visão Geral, que junta vários Clientes
+        for s, objetos in secoes
+    ]}
 
 
 registrar(TipoWidget(
     tipo="secao",
-    rotulo="Seção de equipamento",
-    descricao="Uma seção criada no equipamento (ex.: as ONUs do Bloco A): contagem e lista dos objetos, cada um com o estado",
+    rotulo="Seções",
+    descricao="As seções criadas na tela Seções (ex.: as ONUs e câmeras do Bloco A): contagem e lista dos objetos, cada um com o estado",
     config_model=ConfigSecao,
     largura_padrao=8,
     altura_padrao=12,

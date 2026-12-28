@@ -108,7 +108,7 @@ export default function EqCard({ eq, destacado = false, machineId, sobDemandaCli
   onViewAntenas?: () => void;
   onViewHikCentral?: () => void;
   onViewPabx?: () => void;
-  /** Seções do equipamento (grupos de ONUs, câmeras, antenas... para o dashboard) */
+  /** Tela Seções do Cliente/Setor, filtrada neste equipamento */
   onViewSecoes?: () => void;
   onEdit: () => void;
   onToggleActive: () => void;
@@ -252,7 +252,7 @@ export default function EqCard({ eq, destacado = false, machineId, sobDemandaCli
         )}
         {TIPOS_COM_SECOES.includes(eq.tipo) && onViewSecoes && (
           <button type="button" className="btn btn-secondary btn-sm" onClick={onViewSecoes}
-            title="Separe os objetos deste equipamento (ONUs, câmeras, antenas...) em seções para o dashboard"
+            title="Ponha os objetos deste equipamento (ONUs, câmeras, antenas...) nas seções do Cliente/Setor, para o dashboard"
             style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <FolderTree size={13} /> Seções
           </button>

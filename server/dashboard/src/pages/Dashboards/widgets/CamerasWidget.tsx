@@ -47,6 +47,9 @@ export default function CamerasWidget({ dados }: Props) {
         const onlinePct = total > 0 ? (eq.online / total) * 100 : 0;
         const offlinePct = total > 0 ? (eq.offline / total) * 100 : 0;
 
+        const semGravarProlongada = eq.sem_gravacao_prolongada ?? 0;
+        const semGravarHoje = eq.sem_gravacao - semGravarProlongada;
+
         const linkEq = linkGaleria(eq);
         const problemas = (eq.cameras || []).filter(
           (c) => c.comunicacao !== "ONLINE" || c.gravacao === "SEM_GRAVACAO"
@@ -116,9 +119,14 @@ export default function CamerasWidget({ dados }: Props) {
                     {eq.offline} offline
                   </span>
                 )}
-                {eq.sem_gravacao > 0 && (
+                {semGravarHoje > 0 && (
                   <span style={{ color: "var(--warn)", fontWeight: 600 }}>
-                    {eq.sem_gravacao} s/ gravação
+                    {semGravarHoje} s/ gravação hoje
+                  </span>
+                )}
+                {semGravarProlongada > 0 && (
+                  <span style={{ color: "var(--err)", fontWeight: 600 }}>
+                    {semGravarProlongada} s/ gravação há 5+ dias
                   </span>
                 )}
               </div>
@@ -235,6 +243,8 @@ export default function CamerasWidget({ dados }: Props) {
                           status={
                             cam.comunicacao !== "ONLINE"
                               ? "OFFLINE"
+                              : cam.sem_gravacao_prolongada
+                              ? "SEM_GRAVACAO_PROLONGADA"
                               : "SEM_GRAVACAO"
                           }
                         />

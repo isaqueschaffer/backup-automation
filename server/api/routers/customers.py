@@ -47,6 +47,7 @@ from services.backup_runs import (
     send_run_email,
 )
 from services.crypto_service import encrypt as crypto_encrypt
+from services.secoes import mover_secoes_da_maquina
 from services.agenda import agenda_do_registro, aplicar_agenda, montar_agenda
 from services.contas import rotulos_da_conta
 
@@ -374,6 +375,7 @@ def link_machine(customer_id: UUID, machine_id: UUID, db: Session = Depends(get_
     if origin is not None:
         _ensure_queue_idle(origin, db)
 
+    mover_secoes_da_maquina(db, machine, customer.id)
     machine.customer_id = customer.id
     machine.queue_order = next_queue_order(db, customer.id, exclude_machine_id=machine.id)
 
@@ -413,6 +415,7 @@ def unlink_machine(customer_id: UUID, machine_id: UUID, db: Session = Depends(ge
 
     _ensure_queue_idle(customer, db)
 
+    mover_secoes_da_maquina(db, machine, None)
     machine.customer_id = None
     machine.queue_order = 0
     db.flush()

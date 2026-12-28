@@ -39,6 +39,7 @@ _TABELAS = [
     Base.metadata.tables[n]
     for n in (
         "contas",
+        "secoes",
         "client_groups",
         "clients",
         "nvrs",

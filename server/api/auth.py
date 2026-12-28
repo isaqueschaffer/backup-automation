@@ -57,9 +57,17 @@ class Contexto:
     operacoes_bloqueadas: frozenset = frozenset()
     # Senha provisória ainda não trocada: só as rotas da própria sessão (get_contexto_sem_bloqueio) atendem
     senha_provisoria: bool = False
+    # VISUALIZADOR com "Pode editar as seções" no cadastro (conta vencida/suspensa: False)
+    edita_secoes: bool = False
 
     def pode_operacao(self, grupo: str) -> bool:
         return self.super_admin or grupo not in self.operacoes_bloqueadas
+
+    @property
+    def pode_editar_secoes(self) -> bool:
+        """Cria, altera e apaga seções: quem não é somente leitura ou o VISUALIZADOR liberado no cadastro, sempre
+        abaixo do bloqueio do grupo da conta."""
+        return self.pode_operacao("secoes") and (self.edita_secoes or not self.somente_leitura)
 
     @property
     def super_admin(self) -> bool:
@@ -179,6 +187,7 @@ def _montar_contexto(token: str, x_conta_id: Optional[str], db: Session) -> Cont
         via=payload.get("via"),
         operacoes_bloqueadas=bloqueadas_da_conta(conta),
         senha_provisoria=senha_provisoria,
+        edita_secoes=papel == "VISUALIZADOR" and bool(usuario.pode_editar_secoes) and not conta_bloqueada(conta),
     )
 
 
@@ -250,6 +259,20 @@ def get_contexto_visualizador(
     liberado: nunca usar em rota que altera o resto do cadastro."""
     ctx = _exigir_senha_definitiva(_montar_contexto(credentials.credentials, x_conta_id, db))
     if not ctx.pode_testar:
+        _bloquear_escrita(request, ctx)
+    return ctx
+
+
+def get_contexto_secoes(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials = Security(bearer_scheme),
+    x_conta_id: Optional[str] = Header(None, alias="X-Conta-ID"),
+    db: Session = Depends(get_db),
+) -> Contexto:
+    """Só para as rotas que criam, alteram e apagam SEÇÕES: como `get_contexto`, mas o VISUALIZADOR com "Pode editar as
+    seções" no cadastro passa. Usar junto com `operacao("secoes", get_contexto_secoes)`; nunca em outra rota."""
+    ctx = _exigir_senha_definitiva(_montar_contexto(credentials.credentials, x_conta_id, db))
+    if not ctx.edita_secoes:
         _bloquear_escrita(request, ctx)
     return ctx
 

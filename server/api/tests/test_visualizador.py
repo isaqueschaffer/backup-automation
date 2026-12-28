@@ -135,6 +135,22 @@ def test_rotas_liberadas_ao_visualizador_usam_a_dependencia_certa():
     assert inspect.signature(update_machine).parameters["ctx"].default.dependency is auth.get_contexto
 
 
+def test_so_as_rotas_de_secoes_aceitam_o_visualizador_que_edita_secoes():
+    """get_contexto_secoes (28/12/2026) só pode aparecer nas rotas de escrita de /secoes, com o mesmo contexto no grupo."""
+    import main
+    from fastapi.routing import APIRoute
+
+    def deps(dependant):
+        return [d.call for d in dependant.dependencies] + [c for d in dependant.dependencies for c in deps(d)]
+
+    rotas = {(m, r.path) for r in main.app.routes if isinstance(r, APIRoute) and auth.get_contexto_secoes in deps(r.dependant)
+             for m in r.methods}
+    assert rotas == {("POST", "/api/v1/secoes"), ("PUT", "/api/v1/secoes/{secao_id}"), ("DELETE", "/api/v1/secoes/{secao_id}")}
+    for r in main.app.routes:
+        if isinstance(r, APIRoute) and r.path.startswith("/api/v1/secoes") and r.methods != {"GET"}:
+            assert auth.get_contexto not in deps(r.dependant)  # senão o VISUALIZADOR liberado levaria 403
+
+
 def test_nome_da_maquina_nao_aceita_vazio():
     from schemas import MachineRenomear
     assert MachineRenomear(name="  Recepção  ").name == "Recepção"

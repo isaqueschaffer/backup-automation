@@ -150,6 +150,7 @@ export const createUsuarioConta = (
     notif_tipos?: string[] | null;
     so_visao_geral?: boolean;
     pode_personalizar?: boolean;
+    pode_editar_secoes?: boolean;
   },
   contaId?: string
 ): Promise<UsuarioComSenha> => {
@@ -168,6 +169,7 @@ export const updateUsuarioConta = (
     notif_tipos?: string[] | null;
     so_visao_geral?: boolean;
     pode_personalizar?: boolean;
+    pode_editar_secoes?: boolean;
     ativo?: boolean;
     redefinir_senha?: boolean;
   },

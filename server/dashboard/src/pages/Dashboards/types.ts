@@ -109,9 +109,8 @@ export interface OpcaoEquipamento {
 export interface OpcaoSecao {
   id: string;
   nome: string;
-  equipamento_id: string;
-  equipamento: string;
-  maquina: string;
+  /** null = seção das máquinas sem Cliente/Setor */
+  cliente: string | null;
   total: number;
 }
 
@@ -119,11 +118,11 @@ export interface OpcoesDashboard {
   maquinas: OpcaoMaquina[];
   equipamentos: OpcaoEquipamento[];
   clientes?: OpcaoMaquina[];
-  // Seções dos equipamentos (componente "Seção"); servidor antigo não manda
+  // Componente "Seções"; servidor antigo não manda
   secoes?: OpcaoSecao[];
 }
 
-// Componente "Seção": objetos escolhidos de um equipamento. O link (só no painel logado) leva aos detalhes do objeto.
+// Componente "Seções": grupos de objetos de um Cliente/Setor. O link (só no painel logado) leva aos detalhes do objeto.
 export interface LinkObjetoSecao {
   maquina_id: string;
   equipamento_id: string;
@@ -138,6 +137,7 @@ export interface ObjetoSecao {
   tipo: string;
   nome: string;
   grupo: string;
+  equipamento: string;
   estado: string;
   nivel: NivelStatus;
   detalhe: string | null;
@@ -146,26 +146,34 @@ export interface ObjetoSecao {
   destaque?: string | null;
 }
 
-export interface DadosSecao {
-  vazia?: boolean;
-  nao_encontrada?: boolean;
-  secao?: string;
-  equipamento?: string;
-  equipamento_tipo?: string;
-  maquina?: string;
-  total?: number;
-  ok?: number;
-  atencao?: number;
-  critico?: number;
-  sem_dados?: number;
+export interface DadosUmaSecao {
+  id: string;
+  secao: string;
+  /** Só na Visão Geral, que junta vários Clientes/Setores */
+  cliente: string | null;
+  /** Equipamentos de onde vêm os objetos */
+  origens: { equipamento: string; maquina: string }[];
+  total: number;
+  ok: number;
+  atencao: number;
+  critico: number;
+  sem_dados: number;
   /** Quantos de cada estado, o mais grave primeiro */
-  por_estado?: { estado: string; nivel: NivelStatus; total: number; destaque?: string | null }[];
-  /** Seção de ONUs: tudo o que não está online (offline, sem energia, fibra desconectada) */
-  fora_do_ar?: number | null;
-  so_problemas?: boolean;
+  por_estado: { estado: string; nivel: NivelStatus; total: number; destaque?: string | null }[];
+  /** Seção só de ONUs: as que não estão online (offline, sem energia, fibra desconectada) */
+  fora_do_ar: number | null;
+  so_problemas: boolean;
   /** Objetos ok/sem dados que ficaram fora da lista (só problemas) */
-  ocultos?: number;
-  objetos?: ObjetoSecao[];
+  ocultos: number;
+  objetos: ObjetoSecao[];
+}
+
+export interface DadosSecoes {
+  /** Nenhuma seção marcada no componente e nenhuma criada */
+  vazia?: boolean;
+  /** As marcadas foram apagadas ou saíram deste painel */
+  nao_encontrada?: boolean;
+  secoes?: DadosUmaSecao[];
 }
 
 export interface Compartilhamento {
@@ -216,6 +224,8 @@ export interface DadosResumo {
   cameras_online: number;
   cameras_offline: number;
   cameras_sem_gravacao: number;
+  /** 5+ dias sem gravar; já está dentro de cameras_sem_gravacao */
+  cameras_sem_gravacao_prolongada?: number;
   gravadores_com_telemetria: number;
   discos_total: number;
   discos_com_problema: number;
@@ -305,6 +315,8 @@ export interface DadosCameras {
     online: number;
     offline: number;
     sem_gravacao: number;
+    /** 5+ dias sem gravar; já está dentro de sem_gravacao */
+    sem_gravacao_prolongada?: number;
     // Só no painel logado: abrem a Galeria e Gravações (no link público não vêm, e nada é clicável)
     maquina_id?: string;
     galeria_id?: string;
@@ -313,6 +325,7 @@ export interface DadosCameras {
       canal?: number | null;
       comunicacao: string;
       gravacao: string | null;
+      sem_gravacao_prolongada?: boolean;
       offline_segundos?: number | null;
       offline_aprox?: boolean;
     }[];
@@ -337,6 +350,8 @@ export interface ContagemStatusCameras {
   total: number;
   gravando: number;
   sem_gravacao: number;
+  /** 5+ dias sem gravar; já está dentro de sem_gravacao */
+  sem_gravacao_prolongada?: number;
   nao_verificado: number;
   offline: number;
 }

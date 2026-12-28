@@ -336,7 +336,7 @@ export default function MinhaConta() {
       {/* Seção de Usuários da Conta */}
       {podeVerUsuarios && (
         <div style={{ marginBottom: 24 }}>
-          <UsuariosSection podeEditar={!semUsuarios} />
+          <UsuariosSection podeEditar={!semUsuarios} secoesLiberadas={!conta.operacoes_bloqueadas?.includes("secoes")} />
         </div>
       )}
 

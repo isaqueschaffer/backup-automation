@@ -249,7 +249,7 @@ export default function WidgetConfigModal({
       );
     }
 
-    if (campo.tipo === "secao") {
+    if (campo.tipo === "secoes") {
       if (!opcoes) {
         return (
           <div style={{ padding: 14, textAlign: "center" }}>
@@ -258,34 +258,69 @@ export default function WidgetConfigModal({
         );
       }
       const secoes = opcoes.secoes ?? [];
-      const valor = (config[campo.chave] as string | null) ?? "";
-      const porEquipamento = new Map<string, typeof secoes>();
+      const marcadas = Array.isArray(config[campo.chave]) ? (config[campo.chave] as string[]) : [];
+      const porCliente = new Map<string, typeof secoes>();
       for (const s of secoes) {
-        const chave = `${s.maquina} · ${s.equipamento}`;
-        porEquipamento.set(chave, [...(porEquipamento.get(chave) ?? []), s]);
+        const chave = s.cliente ?? `Sem ${singularMin}`;
+        porCliente.set(chave, [...(porCliente.get(chave) ?? []), s]);
       }
       return (
         <div>
-          <select
-            className="form-input"
-            value={valor}
-            onChange={(e) => setConfig((c) => ({ ...c, [campo.chave]: e.target.value || null }))}
+          {barraTodos(campo.chave, secoes.map((s) => s.id), marcadas)}
+          <div
+            style={{
+              maxHeight: 220,
+              overflowY: "auto",
+              border: "1px solid var(--border)",
+              borderRadius: 6,
+              padding: 8,
+              background: "var(--surface)",
+            }}
           >
-            <option value="">Escolha uma seção...</option>
-            {Array.from(porEquipamento.entries()).map(([grupo, lista]) => (
-              <optgroup key={grupo} label={grupo}>
+            {secoes.length === 0 && (
+              <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Nenhuma seção criada.</span>
+            )}
+            {Array.from(porCliente.entries()).map(([cliente, lista]) => (
+              <div key={cliente} style={{ marginBottom: 8 }}>
+                {visaoGeral && (
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 8,
+                      fontSize: 12,
+                      fontWeight: 600,
+                      color: "var(--text-secondary)",
+                      marginBottom: 4,
+                      paddingBottom: 2,
+                      borderBottom: "1px solid var(--border)",
+                    }}
+                  >
+                    <span>{cliente}</span>
+                    {lista.length > 1 && barraTodos(campo.chave, lista.map((s) => s.id), marcadas, true)}
+                  </div>
+                )}
                 {lista.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.nome} ({s.total})
-                  </option>
+                  <label
+                    key={s.id}
+                    style={{ display: "flex", alignItems: "center", gap: 8, padding: "3px 0 3px 8px", cursor: "pointer", fontSize: 13 }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={marcadas.includes(s.id)}
+                      onChange={() => alternarItemArray(campo.chave, s.id)}
+                    />
+                    <span>
+                      {s.nome} <span style={{ color: "var(--text-muted)", fontSize: 12 }}>({s.total})</span>
+                    </span>
+                  </label>
                 ))}
-              </optgroup>
+              </div>
             ))}
-          </select>
+          </div>
           <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 4 }}>
-            {secoes.length === 0
-              ? "Nenhuma seção criada. Crie no botão \"Seções\" do equipamento, na tela da máquina."
-              : "As seções são criadas no botão \"Seções\" do equipamento, na tela da máquina."}
+            Nenhuma marcada = todas as seções, inclusive as que forem criadas depois.
           </div>
         </div>
       );

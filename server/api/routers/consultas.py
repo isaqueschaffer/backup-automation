@@ -49,11 +49,13 @@ def consultar_cameras(
     """USE PARA QUALQUER PERGUNTA SOBRE O STATUS DAS CÂMERAS: por padrão pede aos agentes a leitura do online/offline
     NA HORA (NVR, DIGIFORT e DEFENSE; sem verificar gravação) e espera até 45 s. Diga ao usuário se os dados são de
     agora ('lido_agora') e, quando não, o motivo ('leitura_na_hora.sem_leitura'). A situação de gravação
-    (SEM_GRAVACAO) é a da última verificação, não é relida aqui.
+    (SEM_GRAVACAO) é a da última verificação, não é relida aqui. SEM_GRAVACAO = não gravou hoje; com
+    sem_gravacao_prolongada = true, não gravou em nenhum dos últimos 5 dias. Diga qual dos dois casos é.
     Câmeras de TODOS os gravadores/VMS (NVR, DIGIFORT, DEFENSE, HIKCENTRAL) de todas as máquinas do escopo, numa
     lista enxuta (cliente, máquina, equipamento, canal, nome, IP, situação, offline desde/há quanto tempo, dias com
     gravação). Use para "quantas/quais câmeras offline", "câmeras sem gravação", "onde está a câmera X". Os totais
-    (total, online, offline, gravando, sem_gravacao, nao_verificado) contam todas as câmeras do escopo, com ou sem
+    (total, online, offline, gravando, sem_gravacao, nao_verificado; sem_gravacao_prolongada já está dentro de
+    sem_gravacao) contam todas as câmeras do escopo, com ou sem
     filtro, e vêm também por máquina e por equipamento. Sem 'cliente' = a conta inteira."""
     consultas.validar_situacao(situacao)  # erro de parâmetro sai antes de esperar os agentes
     leituras = (consultas_cameras_agora.atualizar(db, ctx, cliente, machine_id, equipamento_id)

@@ -262,6 +262,8 @@ _MIGRACOES_COLUNAS = [
     ("usuarios", "so_visao_geral", "ALTER TABLE usuarios ADD COLUMN so_visao_geral BOOLEAN NOT NULL DEFAULT FALSE;"),
     # "Personalizar" a Visão Geral opcional por usuário (22/12/2026); todos começam podendo, como antes
     ("usuarios", "pode_personalizar", "ALTER TABLE usuarios ADD COLUMN pode_personalizar BOOLEAN NOT NULL DEFAULT TRUE;"),
+    # Visualizador que pode editar as seções (28/12/2026); ninguém começa podendo
+    ("usuarios", "pode_editar_secoes", "ALTER TABLE usuarios ADD COLUMN pode_editar_secoes BOOLEAN NOT NULL DEFAULT FALSE;"),
     # Agenda do backup diária/semanal/mensal no Cliente, na Máquina e no Equipamento (30/11/2026)
     ("client_groups", "agenda_frequencia", "ALTER TABLE client_groups ADD COLUMN agenda_frequencia VARCHAR(10) NOT NULL DEFAULT 'DIARIA';"),
     ("client_groups", "agenda_dia_semana", "ALTER TABLE client_groups ADD COLUMN agenda_dia_semana INTEGER;"),
@@ -477,6 +479,32 @@ def _bloquear_grupos_de_inicio() -> None:
 _bloquear_grupos_de_inicio()
 
 
+def _migrar_secoes_para_clientes() -> None:
+    """Copia, uma vez só, as seções por equipamento (secoes_equipamento) para as do Cliente/Setor da máquina (secoes),
+    com o mesmo id: os componentes já colocados nos dashboards continuam valendo. O Setting impede que uma seção apagada
+    depois volte no próximo startup."""
+    from models import NVR, Secao, SecaoEquipamento, Setting
+    from services.secoes import SETTING_SECOES_POR_CLIENTE, referencia
+    try:
+        with SessionLocal() as db:
+            if db.query(Setting).filter(Setting.key == SETTING_SECOES_POR_CLIENTE).first():
+                return
+            antigas = (db.query(SecaoEquipamento, Machine).join(NVR, NVR.id == SecaoEquipamento.nvr_id)
+                       .join(Machine, Machine.id == NVR.machine_id).all())
+            for s, maquina in antigas:
+                db.add(Secao(id=s.id, conta_id=maquina.conta_id, customer_id=maquina.customer_id, nome=s.nome,
+                             objetos=[referencia(s.nvr_id, chave) for chave in s.objetos or []], ordem=s.ordem or 0,
+                             created_at=s.created_at))
+            db.add(Setting(key=SETTING_SECOES_POR_CLIENTE, value="1"))
+            db.commit()
+            logger.info("Migração: %s seções de equipamento passaram para o Cliente/Setor", len(antigas))
+    except Exception:
+        logger.exception("Falha ao passar as seções dos equipamentos para o Cliente/Setor")
+
+
+_migrar_secoes_para_clientes()
+
+
 def _conta_id_obrigatorio() -> None:
     """Depois do backfill, torna conta_id NOT NULL em client_groups e clients (idempotente)."""
     for tabela in ("client_groups", "clients"):
@@ -571,7 +599,7 @@ app.include_router(conta.router)  # Multi-contas: /api/v1/conta (minha conta e u
 app.include_router(customers.router)     # Clientes: /api/v1/clients
 app.include_router(machines.router)      # Máquinas: /api/v1/machines
 app.include_router(equipamentos.router)  # Equipamentos: /api/v1/machines/{machine_id}/equipamentos
-app.include_router(secoes.router)        # Seções dos equipamentos: .../equipamentos/{id}/secoes
+app.include_router(secoes.router)        # Seções de cada Cliente/Setor: /api/v1/secoes
 app.include_router(dashboards.router)         # Dashboards (admin): /api/v1/clients/{id}/dashboard e /api/v1/dashboards
 app.include_router(visao_geral.router)        # Visão Geral de cada usuário: /api/v1/visao-geral
 app.include_router(public_dashboard.router)   # Dashboard público por link: /api/v1/public/dashboard

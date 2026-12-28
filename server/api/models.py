@@ -109,6 +109,9 @@ class Usuario(Base):
     # VISUALIZADOR/LEITURA: pode montar a própria Visão Geral ("Personalizar"); desligado, vê a da conta sem mexer.
     # Começa ligado (era o comportamento de todos). Desde 22/12/2026.
     pode_personalizar = Column(Boolean, default=True, nullable=False)
+    # Só VISUALIZADOR: pode criar, alterar e apagar as seções (tela Seções) dos Clientes/Setores que vê, sem mexer em
+    # mais nada. Vale abaixo do bloqueio do grupo "secoes" da conta. O ADMIN não precisa dele. Desde 28/12/2026.
+    pode_editar_secoes = Column(Boolean, default=False, nullable=False)
 
     conta = relationship("Conta", back_populates="usuarios")
     # VISUALIZADOR/LEITURA: máquinas que o usuário vê (vazio = todas as da conta); o ADMIN sempre vê todas
@@ -343,14 +346,29 @@ class NVR(Base):
 
     machine = relationship("Machine", back_populates="equipamentos")
     cameras_status = relationship("NVRCamera", back_populates="nvr", cascade="all, delete-orphan")
-    secoes = relationship("SecaoEquipamento", back_populates="nvr", cascade="all, delete-orphan",
-                          order_by="SecaoEquipamento.ordem")
+
+
+class Secao(Base):
+    """Seção de um Cliente/Setor (ex.: "Bloco A"): nome e a lista de objetos (ONUs, câmeras, antenas, ramais, troncos,
+    centrais de alarme) de qualquer equipamento das máquinas dele, cada um por "<id do equipamento>/<chave>" (chaves em
+    `services/secoes.py`). Só organiza o que os equipamentos já reportam para os dashboards (componente "Seções"): não
+    muda o backup nem a coleta. Desde 28/12/2026; antes era por equipamento (`SecaoEquipamento`)."""
+    __tablename__ = "secoes"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    conta_id = Column(UUID(as_uuid=True), ForeignKey("contas.id", ondelete="CASCADE"), nullable=False, index=True)
+    # NULL = seção das máquinas da conta que estão sem Cliente. Cliente excluído: a seção fica sem ele, como as máquinas
+    customer_id = Column(UUID(as_uuid=True), ForeignKey("client_groups.id", ondelete="SET NULL"), nullable=True, index=True)
+    nome = Column(String(80), nullable=False)
+    objetos = Column(JSON, nullable=False, default=list)
+    ordem = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
 
 class SecaoEquipamento(Base):
-    """Seção de um equipamento (ex.: "Bloco A" com algumas ONUs): nome e a lista de objetos dele (ONUs, câmeras,
-    antenas, ramais, troncos, centrais de alarme), cada um pela chave de `services/secoes.py`. Só organiza o que o
-    equipamento já reporta para os dashboards (componente "Seção"): não muda o backup nem a coleta. Desde 22/12/2026."""
+    """LEGADA (22 a 28/12/2026): seções por equipamento, copiadas uma vez para `Secao` no startup
+    (main._migrar_secoes_para_clientes). Nada mais lê nem grava aqui; a tabela fica como cópia de segurança."""
     __tablename__ = "secoes_equipamento"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -360,8 +378,6 @@ class SecaoEquipamento(Base):
     ordem = Column(Integer, nullable=False, default=0)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
-
-    nvr = relationship("NVR", back_populates="secoes")
 
 
 class NVRCamera(Base):

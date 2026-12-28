@@ -35,7 +35,6 @@ import AlarmesModal from "./components/AlarmesModal";
 import AntenasModal from "./components/AntenasModal";
 import HikCentralModal from "./components/HikCentralModal";
 import PabxModal from "./components/PabxModal";
-import SecoesModal from "./components/SecoesModal";
 import HistoricoAba from "./historico/HistoricoAba";
 import { usePodeTestar, useSomenteLeitura, useSuperAdmin } from "../../../contexts/AuthContext";
 import AbrirChamadoModal from "../../../components/glpi/AbrirChamadoModal";
@@ -99,7 +98,6 @@ export default function MachineDetail() {
   const [showAntenasModal, setShowAntenasModal] = useState<string | null>(null); // id do equipamento ANTENA
   const [showHikCentralModal, setShowHikCentralModal] = useState<{ nvrId: string, nvrName: string } | null>(null);
   const [showPabxModal, setShowPabxModal] = useState<{ nvrId: string, nvrName: string } | null>(null);
-  const [showSecoesModal, setShowSecoesModal] = useState<{ nvrId: string, nvrName: string } | null>(null);
   // Objeto aberto pelo componente "Seção" do dashboard: a janela do equipamento começa pesquisando por ele
   const [buscaDaUrl, setBuscaDaUrl] = useState<{ busca?: string; olt?: string }>({});
   const [rotatedKey, setRotatedKey] = useState<string | null>(null);
@@ -655,7 +653,7 @@ export default function MachineDetail() {
                           onViewAntenas={() => setShowAntenasModal(eq.id)}
                           onViewHikCentral={() => setShowHikCentralModal({ nvrId: eq.id, nvrName: eq.name })}
                           onViewPabx={() => setShowPabxModal({ nvrId: eq.id, nvrName: eq.name })}
-                          onViewSecoes={() => setShowSecoesModal({ nvrId: eq.id, nvrName: eq.name })}
+                          onViewSecoes={() => navigate(`/secoes?cliente=${machine?.customer_id ?? "sem"}&equipamento=${eq.id}`)}
                           onEdit={() => openEqModal(eqToForm(eq), eq.id)}
                           onToggleActive={() => handleToggleEquipamento(eq)}
                         />
@@ -819,15 +817,6 @@ export default function MachineDetail() {
           nvrName={showAlarmesModal.nvrName}
           buscaInicial={buscaDaUrl.busca}
           onClose={() => { setShowAlarmesModal(null); setBuscaDaUrl({}); }}
-        />
-      )}
-
-      {showSecoesModal && (
-        <SecoesModal
-          machineId={id!}
-          eqId={showSecoesModal.nvrId}
-          eqNome={showSecoesModal.nvrName}
-          onClose={() => setShowSecoesModal(null)}
         />
       )}
 

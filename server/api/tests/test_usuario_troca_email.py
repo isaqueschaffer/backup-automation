@@ -316,6 +316,60 @@ def test_so_visao_geral_vale_para_visualizador_e_leitura_e_nunca_para_admin(cena
     assert leitor_a.so_visao_geral is False
 
 
+def test_pode_editar_secoes_so_para_o_visualizador_marcado(cenario):
+    """"Pode editar as seções" (28/12/2026): começa desligado, vale só para o VISUALIZADOR, abaixo do bloqueio do grupo
+    da conta e da validade, e não abre nenhuma outra escrita."""
+    from auth import get_contexto_secoes, operacao
+    from routers.auth_router import get_me
+
+    db, conta_a, _, _, admin_a, leitor_a, vis_a, _ = cenario
+    ctx = exigir_admin_conta(_ctx_usuario(db, admin_a))
+    exigir_grupo = operacao("secoes", get_contexto_secoes).dependency
+
+    def entrar(usuario, dependencia=get_contexto_secoes):
+        return dependencia(request=_Pedido(), credentials=_Credenciais(create_access_token_usuario(usuario)),
+                           x_conta_id=None, db=db)
+
+    def recusado(usuario, dependencia=get_contexto_secoes):
+        with pytest.raises(HTTPException) as e:
+            exigir_grupo(entrar(usuario, dependencia))
+        return e.value.status_code == 403
+
+    def me(usuario):
+        return get_me(ctx=get_contexto_sem_bloqueio(
+            credentials=_Credenciais(create_access_token_usuario(usuario)), x_conta_id=None, db=db), db=db)
+
+    assert recusado(vis_a) and me(vis_a).pode_editar_secoes is False
+    assert atualizar_usuario(vis_a.id, UsuarioUpdate(pode_editar_secoes=True, so_visao_geral=True), ctx=ctx, db=db).pode_editar_secoes is True
+    assert exigir_grupo(entrar(vis_a)).pode_editar_secoes is True
+    assert me(vis_a).pode_editar_secoes is True and me(vis_a).somente_leitura is True
+    assert recusado(vis_a, get_contexto)  # o resto continua somente leitura
+    assert atualizar_usuario(vis_a.id, UsuarioUpdate(nome="Vis A3"), ctx=ctx, db=db).pode_editar_secoes is True  # ausente = não mexe
+
+    # Bloqueio do grupo na conta (vale também para o admin) e conta suspensa
+    assert me(admin_a).pode_editar_secoes is True
+    conta_a.operacoes_bloqueadas = ["secoes"]
+    db.commit()
+    assert recusado(vis_a) and recusado(admin_a)
+    assert me(vis_a).pode_editar_secoes is False and me(admin_a).pode_editar_secoes is False
+    conta_a.operacoes_bloqueadas, conta_a.ativo = [], False
+    db.commit()
+    assert recusado(vis_a) and me(vis_a).pode_editar_secoes is False
+    conta_a.ativo = True
+    db.commit()
+
+    # LEITURA e ADMIN nunca ficam com o campo; mudar o papel desliga
+    assert atualizar_usuario(leitor_a.id, UsuarioUpdate(pode_editar_secoes=True), ctx=ctx, db=db).pode_editar_secoes is False
+    leitor_a.pode_editar_secoes = True  # marcado no banco por engano
+    db.commit()
+    assert recusado(leitor_a)
+    assert atualizar_usuario(vis_a.id, UsuarioUpdate(papel="LEITURA"), ctx=ctx, db=db).pode_editar_secoes is False
+    novo = criar_usuario(UsuarioCreate(nome="Sec", email="sec@a.com.br", papel="VISUALIZADOR", pode_editar_secoes=True), ctx=ctx, db=db)
+    assert novo.pode_editar_secoes is True
+    adm = criar_usuario(UsuarioCreate(nome="Adm S", email="adms@a.com.br", papel="ADMIN", pode_editar_secoes=True), ctx=ctx, db=db)
+    assert adm.pode_editar_secoes is False
+
+
 def test_personalizar_opcional_para_visualizador_e_bloqueado_no_servidor(cenario):
     """"Personalizar" a Visão Geral opcional por usuário (22/12/2026): começa ligado; desligado, o /auth/me avisa e o
     servidor recusa salvar ou restaurar a Visão Geral dele. O ADMIN sempre pode."""

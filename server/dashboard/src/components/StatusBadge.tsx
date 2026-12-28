@@ -10,7 +10,9 @@ const map: Record<string, { cls: string; dot: string; label: string }> = {
   ERRO:    { cls: "err",  dot: "err",  label: "Erro" },
   ERRO_COMUNICACAO: { cls: "err", dot: "err", label: "Erro Comunicação" },
   COM_GRAVACAO: { cls: "ok", dot: "ok", label: "Gravando" },
-  SEM_GRAVACAO: { cls: "warn", dot: "warn", label: "Sem Gravação" },
+  // Câmera sem gravar: amarelo = não gravou hoje; vermelho = nada nos últimos 5 dias (sem_gravacao_prolongada da API)
+  SEM_GRAVACAO: { cls: "warn", dot: "warn", label: "Sem gravação hoje" },
+  SEM_GRAVACAO_PROLONGADA: { cls: "err", dot: "err", label: "Sem gravação há 5+ dias" },
   NAO_VERIFICADO: { cls: "muted", dot: "muted", label: "Não Verificado" },
   EM_ANDAMENTO: { cls: "warn", dot: "warn", label: "Em andamento" },
   NAO_EXECUTOU: { cls: "err", dot: "", label: "Não executou" },

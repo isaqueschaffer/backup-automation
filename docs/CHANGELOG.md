@@ -9,6 +9,89 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-28] — Permissão por usuário para editar as seções
+
+**Pedido:** deixar um usuário (inclusive com "Só a Visão Geral") mexer nas seções sem poder mexer nas máquinas.
+
+**Mudança:**
+- Cadastro do usuário: o Visualizador ganhou a caixa **"Pode editar as seções"** (`usuarios.pode_editar_secoes`,
+  desligada para todos). Com ela, o menu mostra a tela Seções, mesmo com "Só a Visão Geral", e ele cria, altera e apaga
+  seções. O resto continua somente leitura. O "Somente leitura" nunca edita; o administrador não precisa da caixa.
+- O bloqueio do grupo "Seções" da conta vale acima dela: com a conta bloqueada, vencida ou suspensa, ninguém edita. A tela
+  do usuário avisa quando a conta não tem o grupo liberado.
+- Visualizador que vê só algumas máquinas: só escolhe objetos delas. Numa seção mista, os objetos das outras máquinas
+  continuam nela quando ele salva (a tela diz quantos são) e ele não pode apagá-la (403). A seção que só tem objetos de
+  outras máquinas dá 404.
+- Servidor: dependência nova `auth.get_contexto_secoes`, usada só nas três rotas de escrita de `/secoes` (há teste que
+  impede outra rota de usá-la); `/auth/me` devolve `pode_editar_secoes` já calculado. Tudo vai para a Auditoria.
+
+**Arquivos:** `server/api/{auth,models,main,schemas}.py`, `routers/{secoes,conta,auth_router}.py`, `services/permissoes.py`,
+`mcp_server/ferramentas.py`, `tests/{test_secoes,test_visualizador,test_usuario_troca_email,test_isolamento_contas}.py`;
+`server/dashboard/src/{App.tsx,contexts/AuthContext.tsx,components/Sidebar.tsx}`, `api/{types,contas,secoes}.ts`,
+`pages/Contas/{TelasUsuarioCampo,UsuariosSection,ContaDetalhePage}.tsx`, `pages/MinhaConta.tsx`, `pages/Secoes/SecoesPage.tsx`;
+`PROJECT_SPEC.md`. **Breaking change:** nenhum. **Ramo:** `helena`.
+
+---
+
+### [2026-12-28] — Seções por Cliente/Setor (e não mais por equipamento) e "todas as seções" no componente
+
+**Pedido:** mexer nas seções por Cliente ou Setor, e não por máquina, e poder mostrar todas as seções na Visão Geral
+quando nenhuma estiver marcada.
+
+**Mudança:**
+- A seção passa a ser do Cliente/Setor e pode juntar objetos de vários equipamentos e máquinas dele (ex.: "Bloco A" com
+  ONUs da OLT e câmeras do NVR). Tabela nova `secoes`; cada objeto é guardado como `<id do equipamento>/<chave>`.
+- Tela nova **Seções** (`/secoes`), no menu para quem pode editar: escolhe o Cliente/Setor, cria a seção e marca os
+  objetos, com busca e filtro por tipo e por equipamento. O botão "Seções" do equipamento abre essa tela já filtrada
+  nele; o Cliente/Setor também ganhou o botão. Quem não edita vê as seções por esses botões. Máquinas sem Cliente têm as
+  próprias seções.
+- Componente "Seções" (antes "Seção de equipamento"), na Visão Geral e no Dashboard por Cliente: marca uma ou mais
+  seções; **nenhuma marcada = todas**, inclusive as criadas depois. Com várias, cada uma aparece com nome, origem e
+  contagem. "Fora do ar" aparece só na seção que é toda de ONUs (numa mista ficava menor que "Offline").
+- As seções existentes são copiadas uma vez no startup para o Cliente da máquina, com o mesmo id, e o componente já
+  colocado (`config.secao`) é convertido ao ler: nada some dos dashboards. A tabela antiga (`secoes_equipamento`) fica
+  sem uso, como cópia.
+- Máquina que troca de Cliente leva as seções que só têm objetos dela; a mista fica e deixa de mostrar os dela. Mover o
+  Cliente de conta (ou excluir a conta com destino) leva as seções.
+- A permissão não mudou: super admin e, com o grupo `secoes` liberado, o admin da conta. Liberar por usuário
+  (Visualizador, inclusive "Só a Visão Geral") fica para a próxima etapa.
+
+**Arquivos:** `server/api/{models,main}.py`, `services/{secoes,permissoes}.py`, `routers/{secoes,customers,contas_admin}.py`,
+`services/dashboards/{widgets,dados,esquemas}.py`, `tests/{test_secoes,test_excluir_conta_usuario,test_email_saude,test_isolamento_contas}.py`;
+`server/dashboard/src/api/secoes.ts`, `pages/Secoes/`, `App.tsx`, `components/Sidebar.tsx`,
+`pages/Customers/CustomerDetail/{index,components/CustomerHeader}.tsx`, `pages/Machines/MachineDetail/{index,components/EqCard}.tsx`
+(`SecoesModal.tsx` removido), `pages/Dashboards/{types.ts,AddWidgetModal,WidgetConfigModal}.tsx`,
+`widgets/{SecaoWidget,registry}.tsx`; `PROJECT_SPEC.md`, `docs/CONVENCOES.md`. **Breaking change:** as rotas
+`/machines/{id}/equipamentos/{eq}/secoes` saíram (usadas só pelo painel e pelas ferramentas de seção do MCP, que passam
+a pedir `cliente_id`). **Ramo:** `helena`.
+
+---
+
+### [2026-12-28] — "Sem gravação" em duas cores: só hoje (amarelo) ou há 5+ dias (vermelho)
+
+**Pedido:** o selo "Sem gravação" confundia: não dava para saber se a câmera só não gravou hoje ou se está parada há dias.
+
+**Mudança:** o selo passa a ser "Sem gravação hoje" (amarelo) ou "Sem gravação há 5+ dias" (vermelho: hoje e os 4 dias
+anteriores sem nenhuma gravação). Vale para NVR, Digifort e Defense, calculado no servidor pelo mapa de 15 dias que o agente
+já manda (`services/gravacao_camera.py`); não precisa de versão nova do agente. Dia não verificado, não lido ou sem histórico
+não conta como "não gravou": na dúvida, fica amarelo. Câmera offline continua "Offline". Na Galeria, o Digifort sem pasta de
+gravação nunca fica vermelho, porque o mapa dele é deduzido de um ping.
+- Painel: Galeria e Gravações, widgets Câmeras, Resumo e Status dos NVRs (contadores e fatias separados) e seções da Visão
+  Geral (5+ dias entra como crítico).
+- PDF dos equipamentos e do setor, e-mail do backup (duas contagens e o caso na linha da câmera) e consultas da IA (MCP).
+- API: o código `SEM_GRAVACAO` e a contagem `sem_gravacao` não mudaram (somam os dois casos). Campos novos:
+  `sem_gravacao_prolongada` (câmera e contagens; já está dentro de `sem_gravacao`), `cameras_sem_gravacao_prolongada`
+  (Resumo) e `sem_gravacao_texto` (consulta de câmeras).
+- Histórico de ocorrências e gráfico continuam com um caso só ("Sem gravação").
+
+**Arquivos:** `server/api/services/{gravacao_camera,consultas,secoes,email_service,relatorio_pdf}.py`,
+`services/dashboards/widgets.py`, `routers/{equipamentos,consultas}.py`, `schemas.py`, `mcp_server/servidor.py`,
+`tests/{test_gravacao_camera,test_consultas,test_relatorio_pdf}.py`; `server/dashboard/src/components/StatusBadge.tsx`,
+`api/types.ts`, `pages/Dashboards/types.ts`, `pages/Dashboards/widgets/{CamerasWidget,ResumoWidget,StatusNvrWidget,registry}.tsx`,
+`pages/Machines/MachineDetail/components/GravacaoCamera.tsx`; `PROJECT_SPEC.md`. **Breaking change:** nenhum. **Ramo:** `helena`.
+
+---
+
 ### [2026-12-23] — Botão "Relatório" na Visão Geral e grupo "Relatórios" por conta
 
 **Pedido:** levar o botão de relatórios para a Visão Geral, tirá-lo da aba Setores e deixar os relatórios opcionais por
