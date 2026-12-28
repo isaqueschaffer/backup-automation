@@ -24,6 +24,9 @@ export default function ResumoWidget({ dados }: Props) {
       ? "var(--err)"
       : "var(--warn)";
 
+  const semGravarProlongada = dados.cameras_sem_gravacao_prolongada ?? 0;
+  const semGravarHoje = dados.cameras_sem_gravacao - semGravarProlongada;
+
   const tiles = [
     {
       rotulo: "Máquinas online",
@@ -61,9 +64,14 @@ export default function ResumoWidget({ dados }: Props) {
       cor: dados.cameras_offline > 0 ? "var(--err)" : "var(--text-secondary)",
     },
     {
-      rotulo: "Sem gravação",
-      valor: dados.cameras_sem_gravacao,
-      cor: dados.cameras_sem_gravacao > 0 ? "var(--warn)" : "var(--text-secondary)",
+      rotulo: "Sem gravação hoje",
+      valor: semGravarHoje,
+      cor: semGravarHoje > 0 ? "var(--warn)" : "var(--text-secondary)",
+    },
+    {
+      rotulo: "Sem gravação há 5+ dias",
+      valor: semGravarProlongada,
+      cor: semGravarProlongada > 0 ? "var(--err)" : "var(--text-secondary)",
     },
   ];
 

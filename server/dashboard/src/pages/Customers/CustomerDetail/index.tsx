@@ -316,6 +316,7 @@ export default function CustomerDetail() {
         onBack={() => navigate("/clientes")}
         onAction={handleAction}
         onDashboard={() => navigate(`/clientes/${c.id}/dashboard`)}
+        onSecoes={() => navigate(`/secoes?cliente=${c.id}`)}
         onMoverConta={() => setShowMover(true)}
       />
 

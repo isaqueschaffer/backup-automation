@@ -163,6 +163,8 @@ class NVRCameraResponse(BaseModel):
     updated_at: Optional[datetime] = None
     status_comunicacao: Optional[str] = None
     status_gravacao: Optional[str] = None
+    # SEM_GRAVACAO = não gravou hoje; True aqui = não gravou em nenhum dos últimos 5 dias (selo vermelho)
+    sem_gravacao_prolongada: bool = False
     captura_status: Optional[str] = None
     captura_motivo: Optional[str] = None
     captura_horario: Optional[datetime] = None
@@ -1418,6 +1420,8 @@ class MeResponse(BaseModel):
     so_visao_geral: bool = False
     # Pode montar a própria Visão Geral ("Personalizar"); desmarcado no cadastro, o botão some
     pode_personalizar: bool = True
+    # Pode criar, alterar e apagar seções: ADMIN com o grupo "secoes" liberado ou VISUALIZADOR marcado no cadastro
+    pode_editar_secoes: bool = False
 
 
 class PlanoCreate(BaseModel):
@@ -1495,6 +1499,8 @@ class UsuarioCreate(BaseModel):
     so_visao_geral: bool = False
     # VISUALIZADOR/LEITURA: pode montar a própria Visão Geral ("Personalizar"); o ADMIN sempre pode
     pode_personalizar: bool = True
+    # Só VISUALIZADOR (ignorado nos demais): pode criar, alterar e apagar as seções dos Clientes/Setores que vê
+    pode_editar_secoes: bool = False
 
     @field_validator("notif_tipos")
     @classmethod
@@ -1532,6 +1538,8 @@ class UsuarioUpdate(BaseModel):
     so_visao_geral: Optional[bool] = None
     # None = não mexe; o ADMIN sempre fica com True
     pode_personalizar: Optional[bool] = None
+    # None = não mexe; quem não é VISUALIZADOR sempre fica com False
+    pode_editar_secoes: Optional[bool] = None
 
     @field_validator("notif_tipos")
     @classmethod
@@ -1568,6 +1576,7 @@ class UsuarioResponse(BaseModel):
     notif_tipos: Optional[List[str]] = None
     so_visao_geral: bool = False  # o painel mostra só a Visão Geral e a Minha conta
     pode_personalizar: bool = True  # pode montar a própria Visão Geral ("Personalizar")
+    pode_editar_secoes: bool = False  # VISUALIZADOR que pode criar, alterar e apagar seções
     ultimo_login: Optional[datetime] = None
     criado_em: datetime
     senha_provisoria: bool = False  # ainda não trocou a senha gerada pelo sistema

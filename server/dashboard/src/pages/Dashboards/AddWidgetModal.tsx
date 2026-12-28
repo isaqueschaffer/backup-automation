@@ -13,7 +13,7 @@ interface Props {
 }
 
 /** O componente tem o que mostrar: os que dependem de um tipo de equipamento (campo "equipamentos" com `tipos`) só
- *  aparecem se houver um equipamento desses tipos, e o "Seção" só com alguma seção. Sem as opções, mostra todos. */
+ *  aparecem se houver um equipamento desses tipos, e o "Seções" só com alguma seção. Sem as opções, mostra todos. */
 export function temOQueMostrar(def: DefinicaoWidget, opcoes?: OpcoesDashboard | null): boolean {
   if (!opcoes) return true;
   for (const campo of def.campos) {
@@ -21,7 +21,7 @@ export function temOQueMostrar(def: DefinicaoWidget, opcoes?: OpcoesDashboard | 
       const tipos = campo.tipos;
       if (!opcoes.equipamentos.some((e) => tipos.includes(e.tipo))) return false;
     }
-    if (campo.tipo === "secao" && opcoes.secoes && opcoes.secoes.length === 0) return false;
+    if (campo.tipo === "secoes" && opcoes.secoes && opcoes.secoes.length === 0) return false;
   }
   return true;
 }

@@ -15,6 +15,13 @@ from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
+from services.gravacao_camera import (
+    ROTULO_SEM_GRAVACAO_HOJE,
+    ROTULO_SEM_GRAVACAO_PROLONGADA,
+    rotulo_sem_gravacao,
+    sem_gravacao_prolongada,
+)
+
 AZUL = colors.HexColor("#1e3a5f")
 CINZA = colors.HexColor("#f1f4f8")
 VERDE = "#15803d"
@@ -156,6 +163,11 @@ def _situacao_camera(c: Dict[str, Any]) -> str:
     return "SEM_GRAVACAO" if c.get("status_gravacao") == "SEM_GRAVACAO" else "ONLINE"
 
 
+def _contar_prolongadas(cameras: List[Dict[str, Any]], situacoes: List[str]) -> int:
+    """Câmeras online sem gravar há 5 dias ou mais (já contadas em SEM_GRAVACAO)."""
+    return sum(1 for c, s in zip(cameras, situacoes) if s == "SEM_GRAVACAO" and sem_gravacao_prolongada(c))
+
+
 def _tempo(segundos: Any) -> str:
     if not isinstance(segundos, (int, float)) or segundos <= 0:
         return ""
@@ -176,8 +188,11 @@ def _blocos_cameras(cameras: List[Dict[str, Any]], equipamento: str, tipo: str, 
         return blocos + [_vazio("Nenhuma câmera reportada para este equipamento ainda.")]
     situacoes = [_situacao_camera(c) for c in cameras]
     online = situacoes.count("ONLINE") + situacoes.count("SEM_GRAVACAO")
+    prolongadas = _contar_prolongadas(cameras, situacoes)
     resumo = [("Câmeras", len(cameras), "#1e3a5f"), ("Online", online, VERDE),
-              ("Offline", situacoes.count("OFFLINE"), VERMELHO), ("Sem gravação", situacoes.count("SEM_GRAVACAO"), AMBAR)]
+              ("Offline", situacoes.count("OFFLINE"), VERMELHO),
+              (ROTULO_SEM_GRAVACAO_HOJE, situacoes.count("SEM_GRAVACAO") - prolongadas, AMBAR),
+              (ROTULO_SEM_GRAVACAO_PROLONGADA, prolongadas, VERMELHO)]
     if situacoes.count("SEM_LEITURA"):
         resumo.append(("Sem leitura", situacoes.count("SEM_LEITURA"), "#6b7280"))
     blocos.append(_resumo(resumo))
@@ -192,7 +207,7 @@ def _blocos_cameras(cameras: List[Dict[str, Any]], equipamento: str, tipo: str, 
         else:
             status = _status("Online", VERDE)
         gravacao = "—" if s in ("OFFLINE", "SEM_LEITURA") else (
-            _status("Sem gravação", AMBAR) if s == "SEM_GRAVACAO" else
+            _status(rotulo_sem_gravacao(c), VERMELHO if sem_gravacao_prolongada(c) else AMBAR) if s == "SEM_GRAVACAO" else
             ("Gravando" if c.get("status_gravacao") == "COM_GRAVACAO" else "—"))
         linhas.append([_t(c.get("canal")), _t(c.get("nome")), _t(c.get("ip")), status, gravacao])
     blocos.append(_tabela(["Canal", "Nome da câmera", "IP", "Status", "Gravação"], linhas, [.09, .37, .2, .18, .16]))
@@ -302,9 +317,11 @@ def resumo_equipamento(tipo: str, dados: Dict[str, Any]) -> Dict[str, int]:
         return {"ramais": len(ramais), "ramais_online": sum(1 for r in ramais if r.get("status") == "ONLINE"),
                 "ramais_fora": sum(1 for r in ramais if r.get("status") == "OFFLINE"),
                 "troncos": len(troncos), "troncos_fora": sum(1 for t in troncos if t.get("status") == "OFFLINE")}
-    situacoes = [_situacao_camera(c) for c in (dados.get("cameras") or [])]
+    cameras = dados.get("cameras") or []
+    situacoes = [_situacao_camera(c) for c in cameras]
     return {"cameras": len(situacoes), "cameras_online": situacoes.count("ONLINE") + situacoes.count("SEM_GRAVACAO"),
-            "cameras_fora": situacoes.count("OFFLINE"), "sem_gravacao": situacoes.count("SEM_GRAVACAO")}
+            "cameras_fora": situacoes.count("OFFLINE"), "sem_gravacao": situacoes.count("SEM_GRAVACAO"),
+            "sem_gravacao_prolongada": _contar_prolongadas(cameras, situacoes)}
 
 
 def _situacao_equipamento(tipo: str, r: Dict[str, int]) -> str:
@@ -327,8 +344,11 @@ def _situacao_equipamento(tipo: str, r: Dict[str, int]) -> str:
     texto = f"{r['cameras_online']} de {r['cameras']} câmeras online"
     if r["cameras_fora"]:
         texto += f", {_status(str(r['cameras_fora']) + ' offline', VERMELHO)}"
-    if r["sem_gravacao"]:
-        texto += f", {_status(str(r['sem_gravacao']) + ' sem gravação', AMBAR)}"
+    so_hoje = r["sem_gravacao"] - r["sem_gravacao_prolongada"]
+    if so_hoje:
+        texto += f", {_status(f'{so_hoje} {ROTULO_SEM_GRAVACAO_HOJE.lower()}', AMBAR)}"
+    if r["sem_gravacao_prolongada"]:
+        texto += f", {_status(str(r['sem_gravacao_prolongada']) + ' ' + ROTULO_SEM_GRAVACAO_PROLONGADA.lower(), VERMELHO)}"
     return texto
 
 

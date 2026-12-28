@@ -79,15 +79,10 @@ def _opcoes(ctx: ContextoDados) -> Dict[str, Any]:
                 "maquina": m.name,
                 "discos": discos,
             })
-    # Seções dos equipamentos do escopo, para o componente "Seção"
-    por_id = {e["id"]: e for e in equipamentos}
-    secoes = []
-    if por_id:
-        from models import SecaoEquipamento
-        for s in (ctx.db.query(SecaoEquipamento).filter(SecaoEquipamento.nvr_id.in_(list(por_id)))
-                  .order_by(SecaoEquipamento.ordem, SecaoEquipamento.nome).all()):
-            eq = por_id[s.nvr_id]
-            secoes.append({"id": s.id, "nome": s.nome, "equipamento_id": s.nvr_id, "equipamento": eq["nome"],
-                           "maquina": eq["maquina"], "total": len(s.objetos or [])})
+    # Seções do escopo, para o componente "Seções"
+    from services.secoes import secoes_das_maquinas
+    clientes = {m.customer_id: m.customer.name for m in ctx.maquinas if m.customer is not None}
+    secoes = [{"id": s.id, "nome": s.nome, "cliente": clientes.get(s.customer_id), "total": len(objetos)}
+              for s, objetos in secoes_das_maquinas(ctx.db, ctx.maquinas)]
     return {"maquinas": [{"id": m.id, "nome": m.name} for m in ctx.maquinas], "equipamentos": equipamentos,
             "secoes": secoes}

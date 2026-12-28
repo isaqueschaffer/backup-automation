@@ -30,6 +30,13 @@ from services.dashboards.widgets import (
 )
 from services.datas import iso_utc_z as _iso
 from services.escopo import filtrar_maquinas, filtrar_por_conta, obter_cliente, obter_maquina
+from services.gravacao_camera import (
+    ROTULO_SEM_GRAVACAO_HOJE,
+    ROTULO_SEM_GRAVACAO_PROLONGADA,
+    rotulo_sem_gravacao,
+    sem_gravacao_prolongada,
+    texto_contagem_sem_gravacao,
+)
 
 # O que cada tipo é, para a IA não confundir (ex.: contar equipamentos como "gravadores").
 TIPOS_INFO: Dict[str, str] = {
@@ -128,7 +135,9 @@ def cameras_do_equipamento(e: NVR) -> Optional[List[dict]]:
 
 
 def contar_cameras(cams: Iterable[dict]) -> Dict[str, int]:
-    cnt = {"total": 0, "online": 0, "offline": 0, "gravando": 0, "sem_gravacao": 0, "nao_verificado": 0}
+    """Totais por situação; `sem_gravacao_prolongada` (5+ dias) já está dentro de `sem_gravacao`."""
+    cnt = {"total": 0, "online": 0, "offline": 0, "gravando": 0, "sem_gravacao": 0, "sem_gravacao_prolongada": 0,
+           "nao_verificado": 0}
     for cam in cams:
         cnt["total"] += 1
         s = _situacao(cam)
@@ -137,6 +146,8 @@ def contar_cameras(cams: Iterable[dict]) -> Dict[str, int]:
             continue
         cnt["online"] += 1
         cnt[s.lower()] += 1
+        if s == "SEM_GRAVACAO" and sem_gravacao_prolongada(cam):
+            cnt["sem_gravacao_prolongada"] += 1
     return cnt
 
 
@@ -157,6 +168,9 @@ def _camera_publica(cam: dict, m: Machine, e: NVR, agora: datetime) -> Dict[str,
         "gravacao": cam.get("status_gravacao"),
         "dias_com_gravacao": cam.get("total_dias"),
     }
+    if item["situacao"] == "SEM_GRAVACAO":
+        item["sem_gravacao_prolongada"] = sem_gravacao_prolongada(cam)
+        item["sem_gravacao_texto"] = rotulo_sem_gravacao(cam)
     if seg is not None:
         item["offline_desde"] = cam.get("offline_desde")
         item["offline_ha"] = formatar_offline_ha(seg, aprox)
@@ -305,9 +319,11 @@ def resumo_equipamento(e: NVR, agora: datetime) -> Tuple[Dict[str, Any], List[st
             if offline:
                 nomes = ", ".join(str(c.get("nome") or c.get("canal")) for c in offline[:10])
                 problemas.append(f"{len(offline)} câmera(s) offline: {nomes}" + (" ..." if len(offline) > 10 else ""))
-            if sem_grav:
-                nomes = ", ".join(str(c.get("nome") or c.get("canal")) for c in sem_grav[:10])
-                problemas.append(f"{len(sem_grav)} câmera(s) sem gravação: {nomes}" + (" ..." if len(sem_grav) > 10 else ""))
+            for rotulo in (ROTULO_SEM_GRAVACAO_PROLONGADA, ROTULO_SEM_GRAVACAO_HOJE):
+                grupo = [c for c in sem_grav if rotulo_sem_gravacao(c) == rotulo]
+                if grupo:
+                    nomes = ", ".join(str(c.get("nome") or c.get("canal")) for c in grupo[:10])
+                    problemas.append(f"{len(grupo)} câmera(s) {rotulo.lower()}: {nomes}" + (" ..." if len(grupo) > 10 else ""))
 
     if tipo == "OLT":
         olts = olt_publico(e.olt_status, e.name)
@@ -463,7 +479,8 @@ def _destaque(item: Dict[str, Any]) -> Optional[str]:
     cams = item.get("cameras")
     if isinstance(cams, dict) and cams.get("total"):
         texto = f"{cams['online']}/{cams['total']} câmeras online"
-        return texto + (f" · {cams['sem_gravacao']} sem gravação" if cams.get("sem_gravacao") else "")
+        sem = texto_contagem_sem_gravacao(cams.get("sem_gravacao", 0), cams.get("sem_gravacao_prolongada", 0))
+        return texto + (f" · {sem}" if sem else "")
     onus = item.get("onus")
     if isinstance(onus, dict) and onus.get("total"):
         fora = onus.get("offline", 0) + onus.get("falha", 0) + onus.get("sem_energia", 0)
@@ -673,6 +690,7 @@ def tipos_de_equipamento() -> Dict[str, Any]:
             "NVR e DIGIFORT são exclusivamente de câmeras; DEFENSE pode ter câmeras ou só centrais de alarme.",
             "Para qualquer pergunta sobre um Cliente, considere TODAS as máquinas dele (use visao_geral_cliente).",
             "'nvr_count' das máquinas conta equipamentos de qualquer tipo, não gravadores.",
-            "Câmera OFFLINE = sem comunicação; SEM_GRAVACAO = online, mas sem gravação no período.",
+            "Câmera OFFLINE = sem comunicação; SEM_GRAVACAO = online, mas não gravou hoje. Com sem_gravacao_prolongada = "
+            "true, não gravou em nenhum dos últimos 5 dias (contando hoje): é o caso grave.",
         ],
     }

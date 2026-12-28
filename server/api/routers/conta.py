@@ -131,6 +131,7 @@ def criar_usuario(
         notif_tipos=body.notif_tipos,
         so_visao_geral=body.so_visao_geral and body.papel != "ADMIN",
         pode_personalizar=body.pode_personalizar or body.papel == "ADMIN",
+        pode_editar_secoes=body.pode_editar_secoes and body.papel == "VISUALIZADOR",
     )
     senha = aplicar_senha_provisoria(usuario)
     _definir_maquinas(db, ctx, usuario, body.maquinas)
@@ -204,9 +205,13 @@ def atualizar_usuario(
         usuario.so_visao_geral = body.so_visao_geral
     if body.pode_personalizar is not None:
         usuario.pode_personalizar = body.pode_personalizar
+    if body.pode_editar_secoes is not None:
+        usuario.pode_editar_secoes = body.pode_editar_secoes
     if usuario.papel == "ADMIN":
         usuario.so_visao_geral = False
         usuario.pode_personalizar = True
+    if usuario.papel != "VISUALIZADOR":
+        usuario.pode_editar_secoes = False
 
     if body.maquinas is not None or usuario.papel == "ADMIN":
         _definir_maquinas(db, ctx, usuario, body.maquinas if body.maquinas is not None else usuario.maquinas)

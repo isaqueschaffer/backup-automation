@@ -65,7 +65,7 @@ def test_visao_geral_soma_todas_as_maquinas(navarro):
     assert t["cameras"]["total"] == 9 and t["cameras"]["offline"] == 1 and t["cameras"]["sem_gravacao"] == 1
     textos = " | ".join(p["problema"] for p in r["problemas"])
     assert "1 câmera(s) offline: 4 ANDAR" in textos
-    assert "1 câmera(s) sem gravação: Escada" in textos
+    assert "1 câmera(s) sem gravação hoje: Escada" in textos
     assert "último backup PARTIAL" in textos
     # Defense sem câmeras não é problema (pode ser só alarme); avulsa não entra na soma das câmeras
     assert not any(p.get("equipamento") == "Defense" for p in r["problemas"])
@@ -123,7 +123,7 @@ def test_pontos_de_atencao_por_equipamento_ativo(navarro):
     assert [e["nome"] for e in cftv1] == ["NVR 0", "NVR 1", "NVR 2"]  # o inativo fica de fora
     assert cftv1[0]["destaque"] == "2/2 câmeras online" and cftv1[0]["problemas"] == []
     digifort = r[str(navarro[1].id)]["equipamentos"][0]
-    assert digifort["destaque"] == "2/3 câmeras online · 1 sem gravação"
+    assert digifort["destaque"] == "2/3 câmeras online · 1 sem gravação hoje"
     assert any("4 ANDAR" in p for p in digifort["problemas"])
     assert "ip" not in digifort
     servidor = r[str(navarro[2].id)]

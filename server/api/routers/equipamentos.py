@@ -41,6 +41,7 @@ from services.contas import maquina_bloqueada
 from services.crypto_service import encrypt
 from services.segredos_config import proteger_segredos, validar_acesso_remoto, validar_leitura_hikcentral
 from services.escopo import obter_maquina
+from services.gravacao_camera import sem_gravacao_prolongada
 from services.licenca_unm import licenca_da_config
 from services.dashboards.status_equipamentos import hikcentral_publico
 from services.galeria_vms import (
@@ -1151,6 +1152,14 @@ def _campos_gravacao(st: Optional[dict]) -> Optional[dict]:
     return gravacao
 
 
+def _prolongada_na_galeria(nvr, st: dict) -> bool:
+    """5+ dias sem gravar. Digifort sem pasta de gravação (o relatório vem sem `pasta_gravacao`) deduz o mapa
+    inteiro de um único ping: não prova dias sem gravar, então nunca é prolongada."""
+    if (nvr.tipo or "").upper() == "DIGIFORT" and "pasta_gravacao" not in st:
+        return False
+    return sem_gravacao_prolongada(st)
+
+
 @router.get("/{id}/cameras", response_model=List[NVRCameraResponse])
 def get_nvr_cameras(
     machine_id: UUID,
@@ -1230,6 +1239,7 @@ def get_nvr_cameras(
                 "updated_at": c_db.updated_at if c_db else None,
                 "status_comunicacao": st.get("status_comunicacao"),
                 "status_gravacao": st.get("status_gravacao"),
+                "sem_gravacao_prolongada": _prolongada_na_galeria(nvr, st),
                 "captura_status": None,
                 "captura_motivo": None,
                 "captura_horario": None,
@@ -1277,6 +1287,7 @@ def get_nvr_cameras(
             "updated_at": c_db.updated_at if c_db else None,
             "status_comunicacao": c_report.get("status_comunicacao") if c_report else None,
             "status_gravacao": c_report.get("status_gravacao") if c_report else None,
+            "sem_gravacao_prolongada": sem_gravacao_prolongada(c_report or {}),
             "captura_status": None,
             "captura_motivo": None,
             "captura_horario": None,

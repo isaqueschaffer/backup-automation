@@ -26,7 +26,7 @@ GRUPOS_OPERACAO: Dict[str, tuple] = {
     "onus": ("Provisionar ONUs", "Autorizar e configurar ONUs nas OLTs FiberHome (WAN PPPoE/DHCP ou bridge)"),
     "mcp": ("Conectar IA (MCP)", "Ligar Claude, ChatGPT ou Gemini à conta (tokens e conexões em Minha conta) e usar o sistema por eles; bloqueado, as IAs já conectadas param na hora"),
     "relatorios": ("Relatórios", "Gerar o relatório de período em PDF (botão Relatório da Visão Geral); o PDF do Cliente/Setor e o do equipamento continuam"),
-    "secoes": ("Seções dos equipamentos", "Criar, editar e apagar as seções que separam ONUs, câmeras, antenas, ramais e centrais para o dashboard (começa bloqueado)"),
+    "secoes": ("Seções", "Criar, editar e apagar as seções de cada Cliente/Setor, que separam ONUs, câmeras, antenas, ramais e centrais para o dashboard; vale para o administrador e para o Visualizador com a permissão no cadastro (começa bloqueado)"),
 }
 
 # Grupos que só valem para a conta depois que o super admin libera (22/12/2026: seções, a pedido do usuário)

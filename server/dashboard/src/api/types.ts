@@ -333,6 +333,8 @@ export interface NvrCamera {
   has_password?: boolean;
   status_comunicacao?: string;
   status_gravacao?: string | null;
+  // Com SEM_GRAVACAO (não gravou hoje): true = não gravou em nenhum dos últimos 5 dias
+  sem_gravacao_prolongada?: boolean;
   captura_status?: string;
   captura_motivo?: string;
   captura_horario?: string | null;
@@ -797,6 +799,8 @@ export interface Me {
   so_visao_geral?: boolean;
   // Pode montar a própria Visão Geral ("Personalizar"); servidor antigo não manda = pode
   pode_personalizar?: boolean;
+  // Pode criar, alterar e apagar seções (ADMIN com o grupo liberado ou VISUALIZADOR marcado no cadastro)
+  pode_editar_secoes?: boolean;
 }
 
 // Grupos de operação que o super admin libera ou bloqueia por conta (server/api/services/permissoes.py)
@@ -861,6 +865,8 @@ export interface Usuario {
   so_visao_geral?: boolean;
   // Visualizador / Somente leitura: pode personalizar a própria Visão Geral (ausente = pode)
   pode_personalizar?: boolean;
+  // Só Visualizador: pode criar, alterar e apagar as seções
+  pode_editar_secoes?: boolean;
 }
 
 // Cadastro/alteração de usuário: com senha gerada pelo servidor, ela vem uma vez só (e se saiu por e-mail)

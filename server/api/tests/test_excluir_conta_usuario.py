@@ -10,13 +10,14 @@ from sqlalchemy.pool import StaticPool
 
 from auth import Contexto
 from database import Base
-from models import Conta, ContaRenovacao, Customer, Machine, Notificacao, Setting, Usuario
-from routers.contas_admin import excluir_conta, excluir_usuario
+from models import Conta, ContaRenovacao, Customer, Machine, Notificacao, Secao, Setting, Usuario
+from routers.contas_admin import excluir_conta, excluir_usuario, mover_cliente_de_conta
+from schemas import MoverContaRequest
 from services.contas import SETTING_CONTA_PLATAFORMA
 
 _TABELAS = [Base.metadata.tables[n] for n in (
     "settings", "planos", "contas", "conta_renovacoes", "client_groups", "clients", "nvrs", "usuarios",
-    "usuario_maquinas", "notificacoes",
+    "usuario_maquinas", "notificacoes", "secoes",
 )]
 
 
@@ -103,6 +104,8 @@ def test_conta_com_clientes_exige_destino_e_move_tudo(db):
                      conta_id=alvo.id)
     db.add(avulsa)
     db.add(Notificacao(conta_id=alvo.id, tipo="AGENTE_OFFLINE", titulo="t", mensagem="m", machine_id=maq.id))
+    db.add_all([Secao(conta_id=alvo.id, customer_id=cli.id, nome="Bloco A", objetos=[]),
+                Secao(conta_id=alvo.id, customer_id=None, nome="Avulsa", objetos=[])])
     db.commit()
 
     with pytest.raises(HTTPException) as e:
@@ -120,7 +123,19 @@ def test_conta_com_clientes_exige_destino_e_move_tudo(db):
     assert db.get(Customer, cli.id).conta_id == destino.id
     assert {m.conta_id for m in db.query(Machine).all()} == {destino.id}
     assert db.query(Notificacao).one().conta_id == destino.id
+    assert {(s.nome, s.conta_id) for s in db.query(Secao)} == {("Bloco A", destino.id), ("Avulsa", destino.id)}
     assert db.query(Conta).filter(Conta.id == alvo.id).first() is None
+
+
+def test_mover_cliente_de_conta_leva_as_secoes_dele(db):
+    _, origem, destino, sa = _cenario(db)
+    cli, _ = _cliente_com_maquina(db, origem)
+    db.add_all([Secao(conta_id=origem.id, customer_id=cli.id, nome="Bloco A", objetos=[]),
+                Secao(conta_id=origem.id, customer_id=None, nome="Avulsa", objetos=[])])
+    db.commit()
+    mover_cliente_de_conta(cli.id, MoverContaRequest(conta_id=destino.id), ctx=_ctx(sa), db=db)
+    db.expire_all()
+    assert {(s.nome, s.conta_id) for s in db.query(Secao)} == {("Bloco A", destino.id), ("Avulsa", origem.id)}
 
 
 def test_fila_de_backup_ativa_impede(db):

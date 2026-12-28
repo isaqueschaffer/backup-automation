@@ -1,6 +1,6 @@
 import { lazy, Suspense, type ReactNode } from "react";
 import { Routes, Route, Navigate, useLocation, useParams } from "react-router-dom";
-import { AuthProvider, useAuth } from "./contexts/AuthContext";
+import { AuthProvider, useAuth, useEditaSecoes } from "./contexts/AuthContext";
 import { ToastProvider } from "./components/Toast";
 import { ConfirmProvider } from "./components/ConfirmDialog";
 import Layout from "./components/Layout";
@@ -24,12 +24,14 @@ const ContaDetalhePage = lazy(() => import("./pages/Contas/ContaDetalhePage"));
 const MinhaConta = lazy(() => import("./pages/MinhaConta"));
 const NotificacoesPage = lazy(() => import("./pages/Notificacoes/NotificacoesPage"));
 const AuditoriaPage = lazy(() => import("./pages/Auditoria/AuditoriaPage"));
+const SecoesPage = lazy(() => import("./pages/Secoes/SecoesPage"));
 
-// "Só a Visão Geral" (cadastro do usuário): as únicas telas que abrem
+// "Só a Visão Geral" (cadastro do usuário): as únicas telas que abrem (e /secoes, para quem pode editar as seções)
 const TELAS_SO_VISAO_GERAL = ["/", "/minha-conta"];
 
 function ProtectedRoute({ children }: { children: ReactNode }) {
   const { isAuthenticated, me } = useAuth();
+  const editaSecoes = useEditaSecoes();
   const { pathname } = useLocation();
 
   if (!isAuthenticated) {
@@ -49,7 +51,7 @@ function ProtectedRoute({ children }: { children: ReactNode }) {
     return <TrocaSenhaObrigatoria />;
   }
 
-  if (me.so_visao_geral && !TELAS_SO_VISAO_GERAL.includes(pathname)) {
+  if (me.so_visao_geral && !TELAS_SO_VISAO_GERAL.includes(pathname) && !(editaSecoes && pathname === "/secoes")) {
     return <Navigate to="/" replace />;
   }
 
@@ -102,6 +104,7 @@ function AppRoutes() {
       <Route path="/clientes/:id/dashboard" element={<ProtectedRoute><Layout><DashboardAdminPage /></Layout></ProtectedRoute>} />
       <Route path="/maquinas" element={<ProtectedRoute><Layout><MachinesPage /></Layout></ProtectedRoute>} />
       <Route path="/maquinas/:id" element={<ProtectedRoute><Layout><MachineDetail /></Layout></ProtectedRoute>} />
+      <Route path="/secoes" element={<ProtectedRoute><Layout><SecoesPage /></Layout></ProtectedRoute>} />
       <Route path="/backups" element={<ProtectedRoute><Layout><Backups /></Layout></ProtectedRoute>} />
       <Route path="/minha-conta" element={<ProtectedRoute><Layout><MinhaConta /></Layout></ProtectedRoute>} />
       <Route path="/notificacoes" element={<ProtectedRoute><Layout><NotificacoesPage /></Layout></ProtectedRoute>} />

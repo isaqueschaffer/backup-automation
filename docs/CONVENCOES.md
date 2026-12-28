@@ -16,6 +16,7 @@ antes de mexer em modelos, rotas ou consultas.
 | **Máquina** (computador ou Mikrotik com o agente) | `Machine` | **`clients`** | `/api/v1/machines` | `/maquinas` |
 | **Equipamento** (NVR, câmera, OLT, PABX, Mikrotik, antena, Digifort, Defense...) | **`NVR`** (qualquer tipo; o campo `tipo` diz qual) | **`nvrs`** | `/api/v1/machines/{id}/equipamentos` | dentro da máquina |
 | Câmera de um equipamento | `NVRCamera` | `nvr_cameras` | `.../equipamentos/{id}/cameras` | Galeria |
+| Seção (grupo de ONUs, câmeras, antenas... de um Cliente, para os dashboards) | `Secao` (`SecaoEquipamento` é a legada) | `secoes` | `/api/v1/secoes` | `/secoes` |
 | Backup (um envio de uma máquina) | `Backup` | `backups` | `/api/v1/backups` | `/backups` |
 | Rodada de backup do Cliente (junta as máquinas da fila) | `CustomerBackupRun` | `customer_backup_runs` | dentro de `/clients` | detalhe do Cliente |
 | Histórico (medições e períodos fora do normal) | `HistoricoLeitura`, `HistoricoEvento` | `historico_leituras`, `historico_eventos` | `.../machines/{id}/historico` | aba Histórico da máquina |

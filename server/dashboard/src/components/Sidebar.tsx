@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
-import { useAuth, useRotulos, useSuperAdmin } from "../contexts/AuthContext";
+import { useAuth, useEditaSecoes, useRotulos, useSuperAdmin } from "../contexts/AuthContext";
 import { fetchContas } from "../api/contas";
 import type { Conta } from "../api/types";
 import logoTrilan from "../assets/logo-trilan.svg";
@@ -8,6 +8,7 @@ import {
   LayoutDashboard,
   Users,
   Archive,
+  FolderTree,
   Settings,
   UploadCloud,
   LogOut,
@@ -46,6 +47,8 @@ export default function Sidebar({ aberta = false, onFechar, onOcultar }: Sidebar
   const { me, logout, contaSelecionadaId, escolherConta } = useAuth();
   const { plural } = useRotulos();
   const isSuperAdmin = useSuperAdmin();
+  // Quem não edita as seções ainda as vê pelo botão do Cliente ou do equipamento; o menu fica só para quem edita
+  const editaSecoes = useEditaSecoes();
   const navigate = useNavigate();
 
   const [contas, setContas] = useState<Conta[]>([]);
@@ -62,18 +65,20 @@ export default function Sidebar({ aberta = false, onFechar, onOcultar }: Sidebar
     navigate("/login");
   };
 
-  // "Só a Visão Geral" (cadastro do usuário): o menu fica só com a Visão Geral, a Minha conta e o Sair
+  // "Só a Visão Geral" (cadastro do usuário): o menu fica só com a Visão Geral, a Minha conta e o Sair (e as Seções,
+  // para quem pode editá-las)
   const soVisaoGeral = !!me?.so_visao_geral;
   const todosItens = [
     { to: "/", icon: LayoutDashboard, label: "Visão Geral" },
     { to: "/clientes", icon: Users, label: plural },
     { to: "/maquinas", icon: Server, label: "Máquinas" },
+    ...(editaSecoes ? [{ to: "/secoes", icon: FolderTree, label: "Seções" }] : []),
     { to: "/backups", icon: Archive, label: "Backups" },
     { to: "/notificacoes", icon: Bell, label: "Notificações" },
     // Quem alterou o quê: perfil somente leitura não vê
     ...(me?.usuario.papel === "LEITURA" || me?.usuario.papel === "VISUALIZADOR" ? [] : [{ to: "/auditoria", icon: History, label: "Auditoria" }]),
   ];
-  const navItems = soVisaoGeral ? todosItens.filter((i) => i.to === "/") : todosItens;
+  const navItems = soVisaoGeral ? todosItens.filter((i) => i.to === "/" || i.to === "/secoes") : todosItens;
 
   const plataformaItems = [
     { to: "/contas", icon: Building2, label: "Contas" },

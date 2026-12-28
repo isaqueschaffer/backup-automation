@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRightLeft, Clock, CloudLightning, Download, Edit2, FileText, LayoutDashboard, RotateCcw, Trash2 } from "lucide-react";
+import { ArrowLeft, ArrowRightLeft, Clock, CloudLightning, Download, Edit2, FileText, FolderTree, LayoutDashboard, RotateCcw, Trash2 } from "lucide-react";
 import { Customer } from "../../../../api/types";
 import { fmtDate } from "../../../../utils/date";
 import { agendaDosCampos, fmtAgenda } from "../../../../utils/agenda";
@@ -8,12 +8,13 @@ import { useRotulos, useSomenteLeitura, useSuperAdmin } from "../../../../contex
 export type CustomerAction = "backup" | "stop" | "zip" | "pdf" | "edit" | "delete";
 
 // Cabeçalho do cliente: nome, resumo e ações principais
-export default function CustomerHeader({ customer, busy, onBack, onAction, onDashboard, onMoverConta }: {
+export default function CustomerHeader({ customer, busy, onBack, onAction, onDashboard, onSecoes, onMoverConta }: {
   customer: Customer;
   busy: CustomerAction | null;
   onBack: () => void;
   onAction: (a: CustomerAction) => void;
   onDashboard?: () => void;
+  onSecoes?: () => void;
   onMoverConta?: () => void;
 }) {
   const { plural, singularMin } = useRotulos();
@@ -70,6 +71,12 @@ export default function CustomerHeader({ customer, busy, onBack, onAction, onDas
           {onDashboard && (
             <button className="btn btn-secondary" onClick={onDashboard}>
               <LayoutDashboard size={15} /> Dashboard
+            </button>
+          )}
+          {onSecoes && (
+            <button className="btn btn-secondary" onClick={onSecoes}
+              title="Grupos de ONUs, câmeras, antenas, ramais e centrais para mostrar nos dashboards">
+              <FolderTree size={15} /> Seções
             </button>
           )}
           {!somenteLeitura && (

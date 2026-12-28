@@ -5,14 +5,19 @@ import PieChart, { type FatiaPizza } from "../PieChart";
 export const CORES_STATUS_CAMERA = {
   gravando: "var(--ok)",
   sem_gravacao: "var(--warn)",
+  // Vermelho mais escuro que o de offline: as duas fatias aparecem lado a lado na pizza
+  sem_gravacao_prolongada: "color-mix(in srgb, var(--err) 60%, black)",
   offline: "var(--err)",
   nao_verificado: "var(--text-muted)",
 } as const;
 
+/** Fatias da pizza, na mesma ordem da legenda. */
 function montarFatias(contagem: ContagemStatusCameras): FatiaPizza[] {
+  const prolongada = contagem.sem_gravacao_prolongada ?? 0;
   return [
     { rotulo: "Gravando", valor: contagem.gravando, cor: CORES_STATUS_CAMERA.gravando },
-    { rotulo: "Sem gravação", valor: contagem.sem_gravacao, cor: CORES_STATUS_CAMERA.sem_gravacao },
+    { rotulo: "Sem gravação hoje", valor: contagem.sem_gravacao - prolongada, cor: CORES_STATUS_CAMERA.sem_gravacao },
+    { rotulo: "Sem gravação há 5+ dias", valor: prolongada, cor: CORES_STATUS_CAMERA.sem_gravacao_prolongada },
     { rotulo: "Offline", valor: contagem.offline, cor: CORES_STATUS_CAMERA.offline },
     { rotulo: "Não verificado", valor: contagem.nao_verificado, cor: CORES_STATUS_CAMERA.nao_verificado },
   ];
@@ -36,12 +41,6 @@ function CartaoNvr({ eq }: { eq: ItemNvr }) {
       : 90;
 
   const fatias = montarFatias(eq);
-  const itensLegenda = [
-    { rotulo: "Gravando", valor: eq.gravando, cor: CORES_STATUS_CAMERA.gravando },
-    { rotulo: "Sem gravação", valor: eq.sem_gravacao, cor: CORES_STATUS_CAMERA.sem_gravacao },
-    { rotulo: "Offline", valor: eq.offline, cor: CORES_STATUS_CAMERA.offline },
-    { rotulo: "Não verificado", valor: eq.nao_verificado, cor: CORES_STATUS_CAMERA.nao_verificado },
-  ];
 
   return (
     <div
@@ -102,14 +101,15 @@ function CartaoNvr({ eq }: { eq: ItemNvr }) {
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: "1fr 1fr",
+          // Uma coluna no cartão estreito: em duas, os dois "Sem gravação..." seriam cortados e ficariam iguais
+          gridTemplateColumns: "repeat(auto-fit, minmax(155px, 1fr))",
           gap: "4px 8px",
           fontSize: 11,
           borderTop: "1px solid var(--border)",
           paddingTop: 8,
         }}
       >
-        {itensLegenda.map((item) => (
+        {fatias.map((item) => (
           <div
             key={item.rotulo}
             style={{
@@ -198,32 +198,10 @@ export default function StatusNvrWidget({
 
     const fatiasAgregado = montarFatias(dados.total);
     const totalGeral = dados.total.total || 0;
-    const itensLegenda = [
-      {
-        rotulo: "Gravando",
-        valor: dados.total.gravando,
-        cor: CORES_STATUS_CAMERA.gravando,
-        pct: totalGeral > 0 ? Math.round((dados.total.gravando / totalGeral) * 100) : 0,
-      },
-      {
-        rotulo: "Sem gravação",
-        valor: dados.total.sem_gravacao,
-        cor: CORES_STATUS_CAMERA.sem_gravacao,
-        pct: totalGeral > 0 ? Math.round((dados.total.sem_gravacao / totalGeral) * 100) : 0,
-      },
-      {
-        rotulo: "Offline",
-        valor: dados.total.offline,
-        cor: CORES_STATUS_CAMERA.offline,
-        pct: totalGeral > 0 ? Math.round((dados.total.offline / totalGeral) * 100) : 0,
-      },
-      {
-        rotulo: "Não verificado",
-        valor: dados.total.nao_verificado,
-        cor: CORES_STATUS_CAMERA.nao_verificado,
-        pct: totalGeral > 0 ? Math.round((dados.total.nao_verificado / totalGeral) * 100) : 0,
-      },
-    ];
+    const itensLegenda = fatiasAgregado.map((f) => ({
+      ...f,
+      pct: totalGeral > 0 ? Math.round((f.valor / totalGeral) * 100) : 0,
+    }));
 
     return (
       <div

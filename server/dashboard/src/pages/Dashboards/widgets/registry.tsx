@@ -32,7 +32,7 @@ import {
   DadosPabx,
   DadosResumo,
   DadosSaudeServidor,
-  DadosSecao,
+  DadosSecoes,
   DadosStatusBackups,
   DadosStatusNvr,
   DadosTelemetriaEquipamentos,
@@ -75,7 +75,7 @@ export type CampoWidget =
   | { chave: string; tipo: "booleano"; rotulo: string }
   | { chave: string; tipo: "texto"; rotulo: string; max: number }
   | { chave: string; tipo: "telemetria"; rotulo: string }
-  | { chave: string; tipo: "secao"; rotulo: string };
+  | { chave: string; tipo: "secoes"; rotulo: string };
 
 function ehAuto(def: DefinicaoWidget, config: Record<string, unknown>): boolean {
   const a = def.alturaAutomatica;
@@ -383,7 +383,7 @@ export const DEFINICOES: Record<string, DefinicaoWidget> = {
   status_nvr: {
     tipo: "status_nvr",
     rotulo: "Status dos NVRs (pizza)",
-    descricao: "Gráfico de pizza com a situação das câmeras de cada NVR: gravando, sem gravação, offline e não verificado",
+    descricao: "Gráfico de pizza com a situação das câmeras de cada NVR: gravando, sem gravação hoje, sem gravação há 5+ dias, offline e não verificado",
     icone: IconePizza,
     larguraPadrao: 12,
     alturaPadrao: 16,
@@ -438,16 +438,16 @@ export const DEFINICOES: Record<string, DefinicaoWidget> = {
   },
   secao: {
     tipo: "secao",
-    rotulo: "Seção de equipamento",
-    descricao: "Uma seção criada no equipamento (ex.: as ONUs do Bloco A): contagem e lista dos objetos, cada um com o estado",
+    rotulo: "Seções",
+    descricao: "As seções criadas na tela Seções (ex.: as ONUs e câmeras do Bloco A): contagem e lista dos objetos, cada um com o estado",
     icone: FolderTree,
     larguraPadrao: 8,
     alturaPadrao: 12,
     larguraMin: 3,
     alturaMin: 3,
-    configPadrao: { secao: null, mostrar: "problemas" },
+    configPadrao: { secoes: [], mostrar: "problemas" },
     campos: [
-      { chave: "secao", tipo: "secao", rotulo: "Seção exibida" },
+      { chave: "secoes", tipo: "secoes", rotulo: "Seções exibidas" },
       {
         chave: "mostrar", tipo: "opcao", rotulo: "Lista",
         opcoes: [
@@ -456,7 +456,7 @@ export const DEFINICOES: Record<string, DefinicaoWidget> = {
         ],
       },
     ],
-    renderizar: (dados, widget) => <SecaoWidget dados={(dados || { vazia: true }) as DadosSecao} widget={widget} />,
+    renderizar: (dados, widget) => <SecaoWidget dados={(dados || { vazia: true }) as DadosSecoes} widget={widget} />,
   },
   status_olt: {
     tipo: "status_olt",

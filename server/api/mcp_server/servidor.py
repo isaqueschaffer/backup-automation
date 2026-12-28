@@ -50,7 +50,7 @@ TIPOS DE EQUIPAMENTO (campo "tipo"):
 - HIKCENTRAL (VMS Hikvision): pode ter câmeras; com a leitura ligada traz alarmes, saúde, gravadores e licença. CAMERA: câmera avulsa; o status dela vem do gravador da máquina.
 - OLT/ONU (fibra), MIKROTIK (roteador), PABX (telefonia Issabel: ramais, troncos, filas e saúde), ANTENA (rádios Wi-Fi): não têm câmeras.
 ATENÇÃO: "nvr_count" nas máquinas e Clientes conta equipamentos de QUALQUER tipo, não gravadores nem câmeras.
-Câmera OFFLINE = sem comunicação; SEM_GRAVACAO = online, mas sem gravar no período.
+Câmera OFFLINE = sem comunicação; SEM_GRAVACAO = online, mas não gravou hoje; com sem_gravacao_prolongada = true, não gravou em nenhum dos últimos 5 dias (caso grave).
 
 REGRAS PARA NÃO ERRAR:
 1. Pergunta sobre um Cliente: considere TODAS as máquinas e TODOS os equipamentos dele, nunca só uma parte.

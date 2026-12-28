@@ -20,6 +20,12 @@ from database import encerrar_transacao
 from models import NVR, NVRCamera, Setting
 from services.camera_offline import formatar_offline_ha, segundos_offline
 from services.galeria_vms import canal_int as _canal_int, parear_cameras
+from services.gravacao_camera import (
+    ROTULO_SEM_GRAVACAO_HOJE,
+    ROTULO_SEM_GRAVACAO_PROLONGADA,
+    rotulo_sem_gravacao,
+    sem_gravacao_prolongada,
+)
 from services.saude_email import montar_saude_email
 from services.smtp_segredo import obter_senha_smtp
 
@@ -193,7 +199,8 @@ def _build_camera_section(nvr_results: List[dict], numero: int) -> str:
     total_cameras = 0
     cameras_online = 0
     cameras_offline = 0
-    cameras_online_sem_gravacao = 0
+    cameras_online_sem_gravacao = 0  # inclui as prolongadas
+    cameras_sem_gravacao_prolongada = 0
     problemas_por_nvr: dict[str, list[str]] = {}
 
     for r in cam_results:
@@ -211,18 +218,24 @@ def _build_camera_section(nvr_results: List[dict], numero: int) -> str:
             # Mesmo critério do resultado e dos anexos: sem `status_comunicacao` nem `online` = OFFLINE
             status_comunicacao = _comunicacao_ou_offline(cam)
             status_gravacao = _status_gravacao(cam)
+            cam = {**cam, "status_gravacao": status_gravacao}  # agente antigo não manda o campo
 
             if status_comunicacao == "ONLINE":
                 cameras_online += 1
                 if status_gravacao == "SEM_GRAVACAO":
                     cameras_online_sem_gravacao += 1
-                    problemas.append(f"⚠️ {cam_nome}: Online, mas sem gravação")
+                    if sem_gravacao_prolongada(cam):
+                        cameras_sem_gravacao_prolongada += 1
+                        problemas.append(f"❌ {cam_nome}: Online, mas {rotulo_sem_gravacao(cam).lower()}")
+                    else:
+                        problemas.append(f"⚠️ {cam_nome}: Online, mas {rotulo_sem_gravacao(cam).lower()}")
                 elif status_gravacao == "NAO_VERIFICADO":
                     problemas.append(f"⚠️ {cam_nome}: Online, mas falhou ao verificar histórico de gravação")
             elif status_comunicacao == "NAO_VERIFICADO":
                 # Sem IP para o ping (ex.: câmera do Digifort só com pasta de gravação): não é queda
                 if status_gravacao == "SEM_GRAVACAO":
-                    problemas.append(f"⚠️ {cam_nome}: Sem gravação (comunicação não verificada)")
+                    icone = "❌" if sem_gravacao_prolongada(cam) else "⚠️"
+                    problemas.append(f"{icone} {cam_nome}: {rotulo_sem_gravacao(cam)} (comunicação não verificada)")
             else:
                 cameras_offline += 1
                 linha_offline = f"❌ {cam_nome}: ({status_comunicacao})"
@@ -251,7 +264,9 @@ def _build_camera_section(nvr_results: List[dict], numero: int) -> str:
         f"Total de câmeras: {total_cameras}\n"
         f"Câmeras online: {cameras_online}\n"
         f"Câmeras offline: {cameras_offline}\n"
-        f"Câmeras online sem gravação: {cameras_online_sem_gravacao}\n"
+        f"Câmeras online {ROTULO_SEM_GRAVACAO_HOJE.lower()}: "
+        f"{cameras_online_sem_gravacao - cameras_sem_gravacao_prolongada}\n"
+        f"Câmeras online {ROTULO_SEM_GRAVACAO_PROLONGADA.lower()}: {cameras_sem_gravacao_prolongada}\n"
     )
 
     if problemas_por_nvr:

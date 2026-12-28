@@ -57,7 +57,8 @@ def test_relatorio_geral_do_setor():
     olt = {"olts": [{"nome": "A", "onus": [{"nome": "x", "estado": "ONLINE"}, {"nome": "y", "estado": "SEM_ENERGIA"}]}]}
     assert resumo_equipamento("OLT", olt) == {"onus": 2, "onus_online": 1, "onus_fora": 1}
     cams = {"cameras": [{"status_comunicacao": "ONLINE", "status_gravacao": "SEM_GRAVACAO"}, {"status_comunicacao": "OFFLINE"}]}
-    assert resumo_equipamento("NVR", cams) == {"cameras": 2, "cameras_online": 1, "cameras_fora": 1, "sem_gravacao": 1}
+    assert resumo_equipamento("NVR", cams) == {"cameras": 2, "cameras_online": 1, "cameras_fora": 1, "sem_gravacao": 1,
+                                              "sem_gravacao_prolongada": 0}
     maquinas = [{"nome": "PC1", "online": True, "ultimo_contato": "2026-12-16T12:00:00",
                  "equipamentos": [{"tipo": "OLT", "nome": "OLT", "ip": "1.1.1.1", "dados": olt},
                                   {"tipo": "NVR", "nome": "NVR", "ip": "2.2.2.2", "dados": cams},

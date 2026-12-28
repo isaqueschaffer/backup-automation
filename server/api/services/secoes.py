@@ -1,18 +1,25 @@
-"""Seções de um equipamento: grupos de objetos dele (ONUs, câmeras, antenas, ramais, troncos, centrais de alarme)
-com nome livre, para os dashboards mostrarem só aquela parte (componente "Seção").
+"""Seções de um Cliente/Setor: grupos de objetos dos equipamentos dele (ONUs, câmeras, antenas, ramais, troncos,
+centrais de alarme) com nome livre, para os dashboards mostrarem só aquela parte (componente "Seções"). Uma seção pode
+juntar objetos de vários equipamentos e máquinas do mesmo Cliente (desde 28/12/2026; antes era por equipamento).
 
-Só lê o que o equipamento já reporta (last_recording_status, olt_status, antena_status, pabx_status,
-last_alarm_status): não muda o backup nem a coleta. Cada objeto tem uma chave estável, gravada na seção:
+Só lê o que os equipamentos já reportam (last_recording_status, olt_status, antena_status, pabx_status,
+last_alarm_status): não muda o backup nem a coleta. A seção guarda cada objeto como "<id do equipamento>/<chave>"
+(`referencia`), com uma chave estável:
 - câmera: "camera:<canal>" no NVR; "camera:n:<nome>" no DIGIFORT/DEFENSE (lá o canal muda com a ordem do export);
 - ONU: "onu:<OLT>|<slot>/<pon>/<onu>";
 - antena: "antena:<MAC>" (ou o nome, sem MAC);
 - ramal "ramal:<número>", tronco "tronco:<peer>";
 - central de alarme do Defense: "central:<id>" (ou o nome, sem id).
-Objeto que sumiu do equipamento continua na seção e aparece como "sem dados".
+Objeto que sumiu do equipamento continua na seção e aparece como "sem dados". Objeto de equipamento desativado,
+excluído ou de máquina que saiu do Cliente não aparece.
 """
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
+from sqlalchemy import and_, or_
+from sqlalchemy.orm import Session
+
+from models import NVR, Machine, Secao
 from services import pabx as servico_pabx
 from services.camera_offline import segundos_offline
 from services.dashboards.status_equipamentos import (
@@ -23,17 +30,31 @@ from services.dashboards.status_equipamentos import (
     _texto,
     data_status,
 )
-from services.dashboards.contexto import segundos_desde
+from services.dashboards.contexto import equipamentos_ativos, segundos_desde
+from services.gravacao_camera import rotulo_sem_gravacao, sem_gravacao_prolongada
 
 TIPOS_COM_CAMERAS = ("NVR", "DIGIFORT", "DEFENSE", "MIXED")
 TIPOS_COM_SECOES = TIPOS_COM_CAMERAS + ("OLT", "ANTENA", "PABX")
-LIMITE_OBJETOS_SECAO = 2000
-LIMITE_SECOES_EQUIPAMENTO = 200
+LIMITE_OBJETOS_SECAO = 5000
+LIMITE_SECOES_CLIENTE = 200
+# Setting que marca a cópia das seções por equipamento para o Cliente/Setor (main._migrar_secoes_para_clientes)
+SETTING_SECOES_POR_CLIENTE = "secoes_por_cliente"
+
+ObjetoDaSecao = Tuple[Machine, NVR, str]  # máquina, equipamento e chave do objeto nele
 
 ROTULO_TIPO = {
     "camera": "Câmeras", "onu": "ONUs", "antena": "Antenas", "ramal": "Ramais", "tronco": "Troncos",
     "central": "Centrais de alarme",
 }
+
+
+def referencia(equipamento_id, chave: str) -> str:
+    """Como a seção guarda um objeto: o equipamento e a chave dele."""
+    return f"{equipamento_id}/{chave}"
+
+
+def equipamento_da_referencia(ref: str) -> str:
+    return ref.split("/", 1)[0]
 
 
 def _norm(texto: Any) -> str:
@@ -75,7 +96,8 @@ def _cameras(e, agora) -> List[Dict[str, Any]]:
             seg, _ = segundos_offline(cam, agora)
             detalhe = None if seg is None else f"há {_duracao(seg)}"
         elif sem_gravacao:
-            estado, nivel, detalhe = "Sem gravação", "atencao", None
+            estado, detalhe = rotulo_sem_gravacao(cam), None
+            nivel = "critico" if sem_gravacao_prolongada(cam) else "atencao"
         else:
             estado, nivel, detalhe = "Online", "ok", None
         link = {"abrir": "galeria", "camera": nome}
@@ -221,22 +243,66 @@ def objetos_do_equipamento(e, agora) -> List[Dict[str, Any]]:
     return objetos
 
 
-def montar_secao(secao, e, maquina, agora, publico: bool, so_problemas: bool = False) -> Dict[str, Any]:
-    """Dados do componente "Seção": contagem por nível e por estado e a lista dos objetos dela (problemas primeiro).
+def objeto_sem_dados(chave: str) -> Dict[str, Any]:
+    """Objeto que está na seção e o equipamento não reporta mais (só a chave sobrou)."""
+    tipo = chave.split(":", 1)[0]
+    return _objeto(chave, tipo if tipo in ROTULO_TIPO else "camera", _nome_da_chave(chave), "Sem dados", "neutro")
+
+
+def secoes_das_maquinas(db: Session, maquinas: List[Machine]) -> List[Tuple[Secao, List[ObjetoDaSecao]]]:
+    """Seções dos Clientes/Setores destas máquinas (e as das máquinas sem Cliente), com os objetos que estão nelas.
+    Só entram objetos de equipamento ativo e de máquina que continua no Cliente da seção; a seção que tem objetos, mas
+    nenhum nestas máquinas, fica de fora. Quem chama passa só as máquinas que o usuário (ou o dashboard) pode ver."""
+    por_id = {str(e.id): (m, e) for m in maquinas for e in equipamentos_ativos(m)}
+    nomes = {m.customer_id: m.customer.name for m in maquinas if m.customer is not None}
+    contas_sem_cliente = {m.conta_id for m in maquinas if m.customer_id is None}
+    consulta = db.query(Secao).filter(or_(
+        Secao.customer_id.in_(list(nomes)),
+        and_(Secao.customer_id.is_(None), Secao.conta_id.in_(list(contas_sem_cliente))),
+    ))
+    saida = []
+    for s in consulta.order_by(Secao.ordem, Secao.nome).all():
+        objetos = []
+        for ref in s.objetos or []:
+            equipamento_id, _, chave = ref.partition("/")
+            m, e = por_id.get(equipamento_id, (None, None))
+            if m is not None and m.customer_id == s.customer_id:
+                objetos.append((m, e, chave))
+        if objetos or not s.objetos:
+            saida.append((s, objetos))
+    saida.sort(key=lambda par: nomes.get(par[0].customer_id, "").lower())
+    return saida
+
+
+def mover_secoes_da_maquina(db: Session, maquina: Machine, novo_cliente_id) -> None:
+    """Chamar ANTES de trocar a máquina de Cliente/Setor: as seções só com objetos dela vão junto. As que misturam
+    máquinas ficam no Cliente e deixam de mostrar os objetos dela. Não commita."""
+    ids = {str(e.id) for e in maquina.equipamentos}
+    for s in db.query(Secao).filter(Secao.conta_id == maquina.conta_id, Secao.customer_id == maquina.customer_id):
+        if s.objetos and all(equipamento_da_referencia(ref) in ids for ref in s.objetos):
+            s.customer_id = novo_cliente_id
+
+
+def montar_secao(secao: Secao, objetos: List[ObjetoDaSecao], agora, publico: bool, so_problemas: bool = False,
+                 lidos: Optional[Dict[Any, Dict[str, Dict[str, Any]]]] = None) -> Dict[str, Any]:
+    """Uma seção no componente "Seções": contagem por nível e por estado e a lista dos objetos (problemas primeiro).
     `so_problemas` deixa na lista só os em atenção ou com problema (a contagem continua de todos; `ocultos` diz
-    quantos ficaram de fora). Seção de ONUs traz `fora_do_ar` (tudo o que não está online, como conta a UNM2000).
-    No link público os objetos vão sem o link de detalhes."""
-    por_chave = {o["chave"]: o for o in objetos_do_equipamento(e, agora)}
+    quantos ficaram de fora). Seção só de ONUs traz `fora_do_ar` (as que não estão online, como conta a UNM2000).
+    `lidos` guarda os objetos de cada equipamento entre uma seção e outra. No link público os objetos vão sem o link
+    de detalhes."""
+    lidos = {} if lidos is None else lidos
     itens = []
-    for chave in secao.objetos or []:
-        o = por_chave.get(chave)
-        if o is None:
-            tipo = chave.split(":", 1)[0]
-            o = _objeto(chave, tipo if tipo in ROTULO_TIPO else "camera", _nome_da_chave(chave), "Sem dados", "neutro")
+    origens: Dict[Any, Dict[str, str]] = {}
+    for maquina, e, chave in objetos:
+        if e.id not in lidos:
+            lidos[e.id] = {o["chave"]: o for o in objetos_do_equipamento(e, agora)}
+        o = lidos[e.id].get(chave) or objeto_sem_dados(chave)
         item = {k: o.get(k) for k in ("tipo", "nome", "grupo", "estado", "nivel", "detalhe", "destaque")}
+        item["equipamento"] = e.name
         if not publico and o["link"]:
             item["link"] = {**o["link"], "maquina_id": str(maquina.id), "equipamento_id": str(e.id)}
         itens.append(item)
+        origens.setdefault(e.id, {"equipamento": e.name, "maquina": maquina.name})
     contagem = {"total": len(itens), "ok": 0, "atencao": 0, "critico": 0, "sem_dados": 0}
     for i in itens:
         contagem["sem_dados" if i["nivel"] == "neutro" else i["nivel"]] += 1
@@ -254,14 +320,14 @@ def montar_secao(secao, e, maquina, agora, publico: bool, so_problemas: bool = F
     por_estado = sorted(estados.values(), key=lambda x: (
         ORDEM_NIVEL.get(x["nivel"], 9) if x["nivel"] != "neutro" else 2.5, 1 if x.get("destaque") else 0,
         -x["total"], x["estado"]))
-    onus = [i for i in itens if i["tipo"] == "onu"]
-    fora_do_ar = sum(1 for i in onus if i["estado"] not in (*ESTADOS_ONU_NO_AR, "Sem dados")) if onus else None
+    # Só na seção que é toda de ONUs: numa mista, "fora do ar" ficaria menor que "Offline" (que conta câmeras também)
+    so_onus = bool(itens) and all(i["tipo"] == "onu" for i in itens)
+    fora_do_ar = sum(1 for i in itens if i["estado"] not in (*ESTADOS_ONU_NO_AR, "Sem dados")) if so_onus else None
     visiveis = [i for i in itens if i["nivel"] in ("critico", "atencao")] if so_problemas else itens
     return {
+        "id": str(secao.id),
         "secao": secao.nome,
-        "equipamento": e.name,
-        "equipamento_tipo": (e.tipo or "NVR").upper(),
-        "maquina": maquina.name,
+        "origens": list(origens.values()),
         **contagem,
         "por_estado": por_estado,
         "fora_do_ar": fora_do_ar,
