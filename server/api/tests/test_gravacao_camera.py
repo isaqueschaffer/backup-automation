@@ -92,12 +92,15 @@ def test_email_separa_os_dois_casos():
 
 
 def test_pdf_conta_e_gera_com_os_dois_casos():
-    from services.relatorio_pdf import _situacao_equipamento, gerar_pdf, resumo_equipamento
-    r = resumo_equipamento("DIGIFORT", {"cameras": TODAS})
-    assert r["sem_gravacao"] == 2 and r["sem_gravacao_prolongada"] == 1
-    texto = _situacao_equipamento("DIGIFORT", r)
-    assert "1 sem gravação hoje" in texto and "1 sem gravação há 5+ dias" in texto
-    assert gerar_pdf("DIGIFORT", "D", None, None, None, {"cameras": TODAS}).startswith(b"%PDF")
+    from services import situacao_atual
+    from services.relatorio_pdf import _texto_problemas, gerar_pdf
+    nvr = SimpleNamespace(id=uuid4(), name="D", tipo="NVR", gravacao_lida_em=None)
+    bloco = situacao_atual._cameras(nvr, TODAS, datetime.utcnow(), {})
+    totais = {s["chave"]: s["total"] for s in bloco["situacoes"]}
+    assert totais == {"OFFLINE": 1, "SEM_GRAVACAO_PROLONGADA": 1, "SEM_GRAVACAO": 1}
+    texto = _texto_problemas(bloco)
+    assert f"{ROTULO_SEM_GRAVACAO_HOJE}: 1" in texto and f"{ROTULO_SEM_GRAVACAO_PROLONGADA}: 1" in texto
+    assert gerar_pdf("NVR", "D", None, None, None, {"cameras": TODAS}, [bloco]).startswith(b"%PDF")
 
 
 def test_galeria_digifort_sem_pasta_nunca_e_prolongada():

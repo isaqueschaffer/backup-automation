@@ -301,6 +301,23 @@ def _chave_onu(onu: dict) -> str:
     return str(onu.get("indice") or "/".join(str(onu.get(c)) for c in ("slot", "pon", "onu")))
 
 
+def nome_da_olt(olt: dict, nvr: NVR) -> str:
+    return str(olt.get("nome") or olt.get("ip") or nvr.name)[:80]
+
+
+def item_da_onu(nome_olt: str, onu: dict) -> str:
+    """Chave da ONU nos eventos (`HistoricoEvento.item`); nas leituras por dia o `alvo` é "<equipamento>|<chave>"."""
+    return f"{nome_olt}|{_chave_onu(onu)}"[:180]
+
+
+def item_da_central(central: dict) -> str:
+    return str(central.get("id") if central.get("id") is not None else central.get("nome") or "")
+
+
+def item_da_particao(item_central: str, particao: dict) -> str:
+    return f"{item_central}:{particao.get('id') if particao.get('id') is not None else particao.get('nome')}"
+
+
 def _sinal(onu: dict) -> Optional[float]:
     for campo in ("sinal_olt_dbm", "sinal_onu_dbm"):
         if (valor := numero(onu.get(campo))) is not None:
@@ -348,7 +365,7 @@ def registrar_olt(db: Session, nvr: NVR, olts: Any, agora: datetime) -> None:
     for olt in olts or []:
         if not isinstance(olt, dict):
             continue
-        nome_olt = str(olt.get("nome") or olt.get("ip") or nvr.name)[:80]
+        nome_olt = nome_da_olt(olt, nvr)
         if olt.get("erro"):
             erros.append(f"{nome_olt}: {olt['erro']}")
             continue
@@ -360,7 +377,7 @@ def registrar_olt(db: Session, nvr: NVR, olts: Any, agora: datetime) -> None:
         totais = {"total": len(onus), "online": 0, "fora": 0, "sem_energia": 0, "fibra": 0, "offline": 0,
                   "sinal_ruim": 0}
         for onu in onus:
-            chave = (prefixo + _chave_onu(onu))[:180]
+            chave = item_da_onu(nome_olt, onu)
             nome = str(onu.get("nome") or onu.get("serial") or _chave_onu(onu))
             estado = onu.get("estado")
             dbm = _sinal(onu)
@@ -470,7 +487,7 @@ def registrar_alarmes(db: Session, nvr: NVR, status: Any, agora: datetime) -> No
     for central in status.get("alarmes") or []:
         if not isinstance(central, dict):
             continue
-        cid = str(central.get("id") if central.get("id") is not None else central.get("nome") or "")
+        cid = item_da_central(central)
         nome = str(central.get("nome") or "Central sem nome")
         conectada = central.get("status") == 1
         valores["centrais"] += 1
@@ -479,7 +496,7 @@ def registrar_alarmes(db: Session, nvr: NVR, status: Any, agora: datetime) -> No
         for p in central.get("particoes") or []:
             if not isinstance(p, dict):
                 continue
-            chave = f"{cid}:{p.get('id') if p.get('id') is not None else p.get('nome')}"
+            chave = item_da_particao(cid, p)
             rotulo = f"{nome} / {p.get('nome') or 'Partição'}"
             valores["particoes"] += 1
             valores["armadas"] += 1 if p.get("armada") else 0

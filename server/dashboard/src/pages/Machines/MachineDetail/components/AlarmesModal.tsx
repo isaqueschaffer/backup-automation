@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { Lock, LockOpen, RefreshCw } from "lucide-react";
 import api, { comandarCentralAlarme } from "../../../../api/client";
-import { AlarmCentral, AlarmeStatusResponse } from "../../../../api/types";
+import { AlarmCentral, AlarmeStatusResponse, AlarmPartition } from "../../../../api/types";
 import Modal from "../../../../components/Modal";
 import CampoBusca from "../../../../components/CampoBusca";
+import FiltroSituacao from "../../../../components/FiltroSituacao";
 import { casaBusca } from "../../../../utils/busca";
 import { useToast } from "../../../../components/Toast";
 import { useConfirm } from "../../../../components/ConfirmDialog";
@@ -11,6 +12,14 @@ import { useSomenteLeitura } from "../../../../contexts/AuthContext";
 import { fmtDate } from "../../../../utils/date";
 
 const RECARREGAR_APOS_COMANDO_MS = 12_000; // o agente reenvia o status ~8s depois do comando
+
+const DESCONECTADA = "DESCONECTADA";
+// Só valem com a central conectada: desconectada, o estado que ela informa das partições pode ser antigo
+const FILTROS_PARTICAO: { id: string; rotulo: string; casa: (p: AlarmPartition) => boolean }[] = [
+  { id: "DISPARO", rotulo: "Em disparo", casa: p => !!p.disparada },
+  { id: "DESARMADA", rotulo: "Partições desarmadas", casa: p => !p.armada },
+  { id: "ARMADA", rotulo: "Partições armadas", casa: p => !!p.armada },
+];
 
 export default function AlarmesModal({ machineId, nvrId, nvrName, onClose, buscaInicial }: {
   machineId: string;
@@ -48,6 +57,7 @@ export default function AlarmesModal({ machineId, nvrId, nvrName, onClose, busca
   const somenteLeitura = useSomenteLeitura("alarmes");
   const [enviando, setEnviando] = useState<string | null>(null);
   const [busca, setBusca] = useState(buscaInicial ?? "");
+  const [filtro, setFiltro] = useState("");
 
   const comandar = async (central: AlarmCentral, acao: "ARMAR" | "DESARMAR") => {
     const verbo = acao === "ARMAR" ? "Armar" : "Desarmar";
@@ -78,7 +88,16 @@ export default function AlarmesModal({ machineId, nvrId, nvrName, onClose, busca
   const centrais = dados?.alarmes || [];
   const incendio = dados?.incendio || [];
   // Pesquisa: central (nome/situação) mostra todas as partições; senão, só as partições que casam (nome, armada, disparo)
-  const centraisVisiveis = centrais
+  const conectadas = centrais.filter(c => c.status === 1);
+  const doFiltro = FILTROS_PARTICAO.find(f => f.id === filtro)?.casa;
+  const centraisDoFiltro = filtro === DESCONECTADA ? centrais.filter(c => c.status !== 1)
+    : doFiltro ? conectadas.map(c => ({ ...c, particoes: c.particoes.filter(doFiltro) })).filter(c => c.particoes.length > 0)
+    : centrais;
+  const opcoesFiltro = [
+    { id: DESCONECTADA, rotulo: "Desconectadas", n: [...centrais, ...incendio].filter(c => c.status !== 1).length },
+    ...FILTROS_PARTICAO.map(f => ({ id: f.id, rotulo: f.rotulo, n: conectadas.flatMap(c => c.particoes).filter(f.casa).length })),
+  ];
+  const centraisVisiveis = centraisDoFiltro
     .map(c => {
       if (casaBusca(busca, [c.nome, c.status])) return c;
       const particoes = c.particoes.filter(p => casaBusca(busca, [
@@ -87,7 +106,7 @@ export default function AlarmesModal({ machineId, nvrId, nvrName, onClose, busca
       return particoes.length ? { ...c, particoes } : null;
     })
     .filter((c): c is AlarmCentral => c !== null);
-  const incendioVisivel = incendio.filter(c => casaBusca(busca, [c.nome, c.modelo, c.status]));
+  const incendioVisivel = incendio.filter(c => (!filtro || (filtro === DESCONECTADA && c.status !== 1)) && casaBusca(busca, [c.nome, c.modelo, c.status]));
   const totalItens = centrais.length + incendio.length;
 
   const seloStatus = (status?: number | null) => (
@@ -123,10 +142,14 @@ export default function AlarmesModal({ machineId, nvrId, nvrName, onClose, busca
         <div className="empty-state">Nenhuma central de alarme ou de incêndio encontrada neste equipamento.</div>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          <CampoBusca valor={busca} onChange={setBusca} largura={320} achados={centraisVisiveis.length + incendioVisivel.length}
-            total={totalItens} placeholder="Pesquisar central, partição, desarmada, em disparo..." />
-          {busca && centraisVisiveis.length === 0 && incendioVisivel.length === 0 && (
-            <div className="empty-state">Nada encontrado nesta pesquisa.</div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <FiltroSituacao nome="Filtrar pela situação" todas="Todas as situações" valor={filtro} onChange={setFiltro}
+              opcoes={opcoesFiltro} largura={240} />
+            <CampoBusca valor={busca} onChange={setBusca} largura={320} achados={centraisVisiveis.length + incendioVisivel.length}
+              total={totalItens} placeholder="Pesquisar central, partição, desarmada, em disparo..." />
+          </div>
+          {(busca || filtro) && centraisVisiveis.length === 0 && incendioVisivel.length === 0 && (
+            <div className="empty-state">Nada encontrado com essa pesquisa ou filtro.</div>
           )}
           {centraisVisiveis.map((central, i) => (
             <div key={`${central.nome}-${i}`} className="table-wrap">

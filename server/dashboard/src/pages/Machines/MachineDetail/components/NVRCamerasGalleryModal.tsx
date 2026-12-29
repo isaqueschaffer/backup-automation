@@ -34,7 +34,7 @@ const MAX_UPLOAD_BYTES = 20 * 1024 * 1024; // arquivo original
 const MAX_LADO = 3840; // reduz imagens maiores que 4K
 
 type Tipo = "ref" | "noite";
-type Filtro = "todas" | "sem_ref" | "sem_noite" | "verificacao";
+type Filtro = "todas" | "offline" | "sem_gravacao" | "sem_gravacao_prolongada" | "sem_ref" | "sem_noite" | "verificacao";
 const TIPO_LABEL: Record<Tipo, string> = { ref: "referência", noite: "imagem da noite" };
 
 // Converte qualquer imagem (PNG, JPG, WEBP...) em JPEG base64 (sem o prefixo data:),
@@ -797,8 +797,16 @@ ${AVISO_FORA_DA_NOITE}` : ""}`
   const faltaRef = cameras.filter(c => !temImagem(c, "ref")).length;
   const faltaNoite = cameras.filter(c => !temImagem(c, "noite")).length;
   const alertasVerif = cameras.filter(comAlerta).length;
-  const doFiltro = cameras.filter(c => filtro === "todas"
-    || (filtro === "sem_ref" ? !temImagem(c, "ref") : filtro === "verificacao" ? comAlerta(c) : !temImagem(c, "noite")));
+  const casaFiltro: Record<Filtro, (c: NvrCamera) => boolean> = {
+    todas: () => true,
+    offline: c => c.status_comunicacao === "OFFLINE",
+    sem_gravacao: c => c.status_comunicacao === "ONLINE" && situacaoGravacao(c).gravacao === "SEM_GRAVACAO",
+    sem_gravacao_prolongada: c => c.status_comunicacao === "ONLINE" && situacaoGravacao(c).gravacao === "SEM_GRAVACAO_PROLONGADA",
+    sem_ref: c => !temImagem(c, "ref"),
+    sem_noite: c => !temImagem(c, "noite"),
+    verificacao: comAlerta,
+  };
+  const doFiltro = cameras.filter(casaFiltro[filtro]);
   // Pesquisa: nome, canal, IP, modelo, pasta de gravação e estado (online/offline, com/sem imagem)
   const visiveis = doFiltro.filter(c => casaBusca(busca, [
     nomeCam(c), `canal ${c.canal}`, c.canal_rtsp ? `canal ${c.canal_rtsp}` : null, c.ip, c.modelo, c.pasta_gravacao,
@@ -869,6 +877,10 @@ ${AVISO_FORA_DA_NOITE}` : ""}`
 
   const filtros: { id: Filtro; label: string; n: number }[] = [
     { id: "todas", label: "Todas", n: cameras.length },
+    { id: "offline", label: "Offline", n: cameras.filter(casaFiltro.offline).length },
+    ...([["sem_gravacao", "Sem gravação hoje"], ["sem_gravacao_prolongada", "Sem gravação há 5+ dias"]] as [Filtro, string][])
+      .map(([id, label]) => ({ id, label, n: cameras.filter(casaFiltro[id]).length }))
+      .filter(f => f.n > 0 || f.id === filtro),
     { id: "sem_ref", label: "Sem referência", n: faltaRef },
     { id: "sem_noite", label: "Sem noite", n: faltaNoite },
     ...(verificacao || alertasVerif ? [{ id: "verificacao" as Filtro, label: "Alerta na verificação", n: alertasVerif }] : []),
@@ -987,7 +999,7 @@ ${AVISO_FORA_DA_NOITE}` : ""}`
                       <button key={f.id} onClick={() => setFiltro(f.id)} style={{
                         fontSize: 11, fontWeight: 600, padding: "4px 8px", borderRadius: 999, cursor: "pointer",
                         border: `1px solid ${filtro === f.id ? "var(--primary)" : "var(--border)"}`,
-                        background: filtro === f.id ? "var(--primary-light)" : "transparent",
+                        background: filtro === f.id ? "var(--accent-soft)" : "transparent",
                         color: filtro === f.id ? "var(--primary-dark)" : "var(--text-muted)",
                       }}>{f.label} ({f.n})</button>
                     ))}

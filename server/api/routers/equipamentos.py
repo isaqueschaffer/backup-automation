@@ -30,7 +30,7 @@ from schemas import (
     NVRPlanilhaEntrada, NVRPlanilhaResposta, ConexaoTesteResponse, ComandoAlarmeRequest, ComandoAlarmeResultado,
     LeituraCamerasResponse, PosicaoDisco, PabxAvisos, ProvisionarOnuRequest, RenomearOnuRequest, ProvisionarOnuResultado,
 )
-from services import aviso_ping, discos_gravador, historico, provisionamento_onu, relatorio_pdf
+from services import aviso_ping, discos_gravador, historico, provisionamento_onu, relatorio_pdf, situacao_atual
 from services import analise_imagem
 from services.agent_logs import registrar_alteracao
 from services.agenda import TIPOS_SEM_BACKUP, agenda_de_dict, agenda_do_equipamento, descrever_agenda, faz_backup
@@ -1091,22 +1091,29 @@ def baixar_relatorio_pdf(
     db: Session = Depends(get_db),
     ctx: Contexto = Depends(get_contexto),
 ):
-    """PDF do equipamento com a ÚLTIMA leitura guardada (sem pedir leitura nova ao agente): ONUs online/offline da
-    OLT, câmeras (nome, IP, online/offline) de NVR/DIGIFORT/DEFENSE e ramais/troncos do PABX."""
+    """PDF do equipamento com a ÚLTIMA leitura guardada (sem pedir leitura nova ao agente). Começa pelo que está com
+    problema e há quanto tempo (ex.: ONUs offline, sem energia, com fibra desconectada, sinal crítico ou em atenção);
+    depois, a lista completa: ONUs da OLT, câmeras de NVR/DIGIFORT/DEFENSE (e as centrais de alarme do DEFENSE),
+    ramais/troncos do PABX ou antenas."""
     maquina, nvr = _obter_equipamento(db, ctx, machine_id, id)
     tipo = (nvr.tipo or "").upper()
     if tipo not in relatorio_pdf.TIPOS_COM_PDF:
         raise HTTPException(status_code=400, detail="Este tipo de equipamento não tem relatório em PDF.")
+    cameras = None
     if tipo == "OLT":
         dados = nvr.olt_status or {}
     elif tipo == "PABX":
         dados = nvr.pabx_status or {}
+    elif tipo == "ANTENA":
+        dados = nvr.antena_status or {}
     else:
-        cameras = get_nvr_cameras(machine_id, id, incluir_imagens=False, db=db, ctx=ctx)
-        dados = {"cameras": [dict(c) for c in cameras],
+        cameras = [dict(c) for c in get_nvr_cameras(machine_id, id, incluir_imagens=False, db=db, ctx=ctx)]
+        dados = {"cameras": cameras, "alarmes": nvr.last_alarm_status,
                  "leitura": nvr.gravacao_lida_em.strftime("%Y-%m-%dT%H:%M:%S") if nvr.gravacao_lida_em else None}
     cliente = maquina.customer.name if maquina.customer else None
-    conteudo = relatorio_pdf.gerar_pdf(tipo, nvr.name, cliente, maquina.name, nvr.ip, dados)
+    agora = datetime.utcnow()
+    situacao = situacao_atual.do_equipamento(db, nvr, agora, cameras)
+    conteudo = relatorio_pdf.gerar_pdf(tipo, nvr.name, cliente, maquina.name, nvr.ip, dados, situacao, agora)
     nome = relatorio_pdf.nome_do_arquivo(tipo, nvr.name)
     return Response(content=conteudo, media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="{nome}"'})

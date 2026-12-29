@@ -9,6 +9,37 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-29] — Relatórios começam pela situação atual (com há quanto tempo) e filtros por situação nas telas
+
+**Pedido:** na tela das ONUs, filtrar também por sinal crítico e em atenção; nos relatórios, começar com quantas ONUs estão
+offline, sem energia, desconectadas, com sinal crítico etc. e há quantos dias, deixando o histórico para o final. O mesmo
+para os outros equipamentos.
+
+**Mudança:**
+- **Três PDFs** (período, Cliente/Setor e equipamento) começam pela situação atual: totais por situação e a lista dos itens
+  com "há quanto tempo" e "desde", do mais antigo para o mais recente. Vale para ONUs, câmeras, HDs do gravador, ramais e
+  troncos, antenas e centrais de alarme. O relatório de período (também o anexo do e-mail das 7h) traz o histórico só no
+  final, em página nova, e lista até 300 itens por situação. Os outros dois não têm histórico.
+- **De onde vem o tempo** (`services/situacao_atual.py`): `offline_desde` de câmera, antena, ramal e tronco; ocorrência em
+  aberto no histórico para ONU, HD, central e partição (trocar de "sem energia" para "offline" não zera a contagem); dias
+  seguidos com média ruim para o sinal da ONU (até 90 dias); mapa de 15 dias para câmera sem gravação. "mais de N dias" =
+  já estava assim na primeira leitura guardada; "—" = sem registro de quando começou.
+- **Filtros nas telas**, com a contagem em cada opção: ONUs por sinal ("Crítico e em atenção", "Sinal crítico", "Sinal em
+  atenção"), junto com o de estado e a pesquisa; PABX, antenas e alarmes por situação; câmeras por "Offline", "Sem gravação
+  hoje" e "Sem gravação há 5+ dias". "Sinal ruim" passou a se chamar "Sinal crítico".
+- O card das antenas ganhou o botão de PDF.
+- **Corrigido:** o PDF do equipamento e o do Cliente/Setor sempre contavam zero câmeras "Sem gravação há 5+ dias" (o mapa
+  vem dentro de `gravacao` na lista da Galeria). O botão do filtro ativo na Galeria estava ilegível (verde sobre verde).
+- Fica de fora o HikCentral, que não guarda desde quando cada item está com problema.
+
+**Arquivos:** `server/api/services/{situacao_atual (novo),historico,relatorio_pdf,relatorio_periodo}.py`,
+`routers/{customers,equipamentos}.py`, `tests/{test_situacao_atual (novo),test_relatorio_pdf,test_relatorio_periodo,test_gravacao_camera}.py`;
+`server/dashboard/src/components/FiltroSituacao.tsx` (novo), `pages/Machines/MachineDetail/components/{OltStatusModal,PabxModal,AntenasModal,AlarmesModal,NVRCamerasGalleryModal,EqCard}.tsx`,
+`pages/Machines/MachineDetail/historico/formatos.ts`, `pages/Customers/components/RelatorioPeriodoModal.tsx`,
+`pages/Overview/BotaoRelatorio.tsx`; `PROJECT_SPEC.md`. **Breaking change:** nenhum. **Ramo:** `helena`.
+
+---
+
 ### [2026-12-28] — Permissão por usuário para editar as seções
 
 **Pedido:** deixar um usuário (inclusive com "Só a Visão Geral") mexer nas seções sem poder mexer nas máquinas.

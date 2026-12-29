@@ -78,8 +78,9 @@ export default function RelatorioPeriodoModal({ customers, onClose }: { customer
   return (
     <Modal title="Relatório" width={640} onClose={() => { if (!gerando) onClose(); }}>
       <p className="text-sm text-muted" style={{ marginTop: 0, marginBottom: 14 }}>
-        PDF com o histórico das máquinas escolhidas: disponibilidade do agente, ocorrências (câmeras, ONUs,
-        alarmes...) e o resumo de cada equipamento e do servidor, separado por {singularMin}.
+        PDF das máquinas escolhidas, separado por {singularMin}. Começa pela situação atual: o que está com problema
+        (ONUs, câmeras, ramais, antenas, alarmes) e há quanto tempo. No final vem o histórico do período:
+        disponibilidade do agente, ocorrências e o resumo de cada equipamento e do servidor.
       </p>
 
       <div className="form-group">
