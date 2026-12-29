@@ -20,6 +20,7 @@ antes de mexer em modelos, rotas ou consultas.
 | Backup (um envio de uma máquina) | `Backup` | `backups` | `/api/v1/backups` | `/backups` |
 | Rodada de backup do Cliente (junta as máquinas da fila) | `CustomerBackupRun` | `customer_backup_runs` | dentro de `/clients` | detalhe do Cliente |
 | Histórico (medições e períodos fora do normal) | `HistoricoLeitura`, `HistoricoEvento` | `historico_leituras`, `historico_eventos` | `.../machines/{id}/historico` | aba Histórico da máquina |
+| Situação atual (o que está com problema agora e há quanto tempo) | `services/situacao_atual.py` | (calculada: última leitura + `historico_eventos`/`historico_leituras`) | PDFs do equipamento, do Cliente/Setor e de período | começo dos relatórios em PDF |
 | Usuário do painel | `Usuario` | `usuarios` | `/api/v1/conta/usuarios` | `/minha-conta`, Configurações |
 
 Pegadinhas que já causaram erro:

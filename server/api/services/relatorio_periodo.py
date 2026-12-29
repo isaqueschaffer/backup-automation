@@ -1,8 +1,9 @@
 """Relatório de período (PDF, gerado na hora), feito com o histórico (services/historico.py). Substituiu em 17/12/2026
 o relatório mensal da tela do Cliente: agora a pessoa escolhe, na aba Clientes/Setores, quais Clientes e máquinas
 entram e o período (24 h, 7, 30 ou 90 dias, 1 ano ou datas, como no Histórico da máquina). Um PDF só, com uma parte
-por Cliente/Setor. Por máquina: disponibilidade do agente, ocorrências do período e o resumo de cada equipamento (o
-que mais tempo ficou com problema) e da saúde do servidor. O escopo (conta e máquinas que o usuário vê) é conferido
+por Cliente/Setor. Por máquina: a situação atual (o que está com problema agora e há quanto tempo, no começo do PDF)
+e, no final, o histórico: disponibilidade do agente, ocorrências do período e o resumo de cada equipamento (o que mais
+tempo ficou com problema) e da saúde do servidor. O escopo (conta e máquinas que o usuário vê) é conferido
 no router."""
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -11,7 +12,7 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from models import HistoricoLeitura, Machine
-from services import historico
+from services import historico, situacao_atual
 from services import historico_consulta as hc
 from services.agenda import OFFSET_UTC_PADRAO_MIN
 
@@ -71,6 +72,7 @@ def dados_da_maquina(db: Session, machine: Machine, periodo: Dict[str, Any], ago
                              "tempo_problema_s": sum(p["tempo_s"] for p in piores)})
     return {
         "nome": machine.name,
+        "situacao": situacao_atual.da_maquina(db, machine, agora),
         "disponibilidade": disponibilidade,
         "ocorrencias": eventos,
         "equipamentos": equipamentos,

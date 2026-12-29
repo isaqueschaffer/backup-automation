@@ -4,6 +4,7 @@ import api from "../../../../api/client";
 import { ConexaoTeste, OltStatus, OltStatusResponse } from "../../../../api/types";
 import Modal from "../../../../components/Modal";
 import CampoBusca from "../../../../components/CampoBusca";
+import FiltroSituacao from "../../../../components/FiltroSituacao";
 import { casaBusca } from "../../../../utils/busca";
 import { usePodeTestar } from "../../../../contexts/AuthContext";
 import StatusBadge from "../../../../components/StatusBadge";
@@ -34,6 +35,13 @@ const ROTULO_ESTADO: Record<(typeof ESTADOS)[number], string> = {
   ONLINE: "Online", OFFLINE: "Offline", SEM_ENERGIA: "Sem energia", FALHA: "Fibra desconectada",
 };
 
+// Qualidade do sinal óptico (o agente classifica: crítico a partir de -27 dBm, em atenção de -25,5 a -27)
+const FILTROS_SINAL: { id: string; rotulo: string; qualidades: string[] }[] = [
+  { id: "PROBLEMA", rotulo: "Crítico e em atenção", qualidades: ["RUIM", "ATENCAO"] },
+  { id: "RUIM", rotulo: "Sinal crítico", qualidades: ["RUIM"] },
+  { id: "ATENCAO", rotulo: "Sinal em atenção", qualidades: ["ATENCAO"] },
+];
+
 function Tile({ titulo, valor, cor }: { titulo: string; valor: number | string; cor?: string }) {
   return (
     <div style={{ border: "1px solid var(--border)", borderRadius: "var(--radius-sm)", padding: "8px 14px", minWidth: 96 }}>
@@ -45,6 +53,7 @@ function Tile({ titulo, valor, cor }: { titulo: string; valor: number | string; 
 
 function OltPainel({ olt, licenca, buscaInicial }: { olt: OltStatus; licenca?: OltStatusResponse["licenca"]; buscaInicial?: string }) {
   const [filtro, setFiltro] = useState<string>("");
+  const [filtroSinal, setFiltroSinal] = useState<string>("");
   const [busca, setBusca] = useState(buscaInicial ?? "");
 
   if (olt.erro) {
@@ -52,16 +61,20 @@ function OltPainel({ olt, licenca, buscaInicial }: { olt: OltStatus; licenca?: O
   }
   const t = olt.totais;
   const quente = olt.temperatura != null && olt.temperatura >= TEMPERATURA_ALERTA;
-  const doEstado = (olt.onus || []).filter(o => !filtro || o.estado === filtro);
+  const todas = olt.onus || [];
+  const qualidades = FILTROS_SINAL.find(f => f.id === filtroSinal)?.qualidades;
+  // Os dois filtros somam: estado e sinal
+  const doFiltro = todas.filter(o => (!filtro || o.estado === filtro) && (!qualidades || qualidades.includes(o.qualidade || "")));
   // Pesquisa: nome, serial, MAC, índice/slot/PON, modelo, estado e qualidade do sinal
-  const onus = doEstado.filter(o => casaBusca(busca, [
+  const onus = doFiltro.filter(o => casaBusca(busca, [
     o.nome, o.serial, o.mac, o.indice, `${o.slot}/${o.pon}`, o.slot != null ? `slot ${o.slot}` : null,
     o.pon != null ? `pon ${o.pon}` : null, o.onu != null ? `onu ${o.onu}` : null, o.tipo, o.estado,
-    ROTULO_ESTADO[o.estado as (typeof ESTADOS)[number]], o.qualidade, o.qualidade === "RUIM" ? "sinal ruim" : null,
+    ROTULO_ESTADO[o.estado as (typeof ESTADOS)[number]], o.qualidade, o.qualidade === "RUIM" ? "sinal critico ruim" : null,
     o.qualidade === "ATENCAO" ? "sinal atencao" : null, o.nome ? null : "sem nome",
   ]));
   const temSerial = (olt.onus || []).some(o => o.tipo || o.serial);
   const temMac = (olt.onus || []).some(o => o.mac);
+  const temQualidade = todas.some(o => o.qualidade);
   const temOptico = (olt.onus || []).some(o => o.sinal_olt_dbm != null || o.sinal_onu_dbm != null);
   const ehHuawei = (olt.fabricante || "").toUpperCase() === "HUAWEI";
 
@@ -76,7 +89,7 @@ function OltPainel({ olt, licenca, buscaInicial }: { olt: OltStatus; licenca?: O
           {t && <Tile titulo="Offline" valor={t.offline} cor={t.offline ? "var(--err)" : undefined} />}
           {t && <Tile titulo="Sem energia" valor={t.sem_energia} cor={t.sem_energia ? "var(--warn)" : undefined} />}
           {t && t.falha > 0 && <Tile titulo="Fibra desconectada" valor={t.falha} cor="var(--warn)" />}
-          {t && <Tile titulo="Sinal ruim" valor={t.sinal_ruim ?? "—"} cor={t.sinal_ruim ? "var(--err)" : undefined} />}
+          {t && <Tile titulo="Sinal crítico" valor={t.sinal_ruim ?? "—"} cor={t.sinal_ruim ? "var(--err)" : undefined} />}
           {licenca && (
             <Tile titulo="Licença UNM2000"
               valor={licenca.dias_restantes >= 0 ? `${licenca.dias_restantes} dias` : "vencida"}
@@ -103,7 +116,7 @@ function OltPainel({ olt, licenca, buscaInicial }: { olt: OltStatus; licenca?: O
       {(olt.por_pon || []).length > 0 && (
         <div className="table-wrap">
           <table className="tabela-cartoes">
-            <thead><tr><th>Slot / PON</th><th>TX da porta</th><th>Temp. GBIC</th><th>Total</th><th>Online</th><th>Offline</th><th>Sem energia</th><th>Sinal ruim</th></tr></thead>
+            <thead><tr><th>Slot / PON</th><th>TX da porta</th><th>Temp. GBIC</th><th>Total</th><th>Online</th><th>Offline</th><th>Sem energia</th><th>Sinal crítico</th></tr></thead>
             <tbody>
               {olt.por_pon!.map(p => (
                 <tr key={`${p.slot}-${p.pon}`}>
@@ -144,14 +157,16 @@ function OltPainel({ olt, licenca, buscaInicial }: { olt: OltStatus; licenca?: O
 
       <div>
         <div style={{ display: "flex", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
-          <select className="form-input" style={{ width: 160 }} value={filtro} onChange={e => setFiltro(e.target.value)}>
-            <option value="">Todos os estados</option>
-            {ESTADOS.map(e => <option key={e} value={e}>{ROTULO_ESTADO[e]}</option>)}
-          </select>
+          <FiltroSituacao nome="Filtrar pelo estado" todas="Todos os estados" valor={filtro} onChange={setFiltro}
+            opcoes={ESTADOS.map(e => ({ id: e, rotulo: ROTULO_ESTADO[e], n: todas.filter(o => o.estado === e).length }))} />
+          {temQualidade && (
+            <FiltroSituacao nome="Filtrar pelo sinal" todas="Todos os sinais" valor={filtroSinal} onChange={setFiltroSinal}
+              opcoes={FILTROS_SINAL.map(f => ({ id: f.id, rotulo: f.rotulo, n: todas.filter(o => f.qualidades.includes(o.qualidade || "")).length }))} />
+          )}
           <CampoBusca valor={busca} onChange={setBusca} largura={300}
-            placeholder={temMac ? "Pesquisar nome, MAC, slot/PON, modelo, estado..." : "Pesquisar nome, serial, slot/PON, modelo, sinal ruim..."} />
+            placeholder={temMac ? "Pesquisar nome, MAC, slot/PON, modelo, estado..." : "Pesquisar nome, serial, slot/PON, modelo, sinal crítico..."} />
           <span style={{ fontSize: 12, color: "var(--text-muted)", alignSelf: "center" }}>
-            {onus.length === doEstado.length ? `${onus.length} ONU(s)` : `${onus.length} de ${doEstado.length} ONU(s)`}
+            {onus.length === doFiltro.length ? `${onus.length} ONU(s)` : `${onus.length} de ${doFiltro.length} ONU(s)`}
           </span>
         </div>
         <div className="table-wrap">
@@ -209,6 +224,9 @@ function OltPainel({ olt, licenca, buscaInicial }: { olt: OltStatus; licenca?: O
             )}
           </table>
         </div>
+        {onus.length === 0 && todas.length > 0 && (
+          <div style={{ fontSize: 13, color: "var(--text-muted)", marginTop: 6 }}>Nenhuma ONU com esses filtros.</div>
+        )}
         {onus.length > MAX_LINHAS_ONUS && (
           <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 6 }}>
             Mostrando {MAX_LINHAS_ONUS} de {onus.length}. Use o filtro ou a busca para ver as demais.

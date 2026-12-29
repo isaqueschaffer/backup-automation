@@ -127,6 +127,36 @@ def test_pdf_de_periodo_gera_um_pdf_valido(db):
     assert relatorio_pdf.gerar_pdf_periodo(rotulos, dia, AGORA).startswith(b"%PDF")
 
 
+def test_historico_so_aparece_no_final(db, monkeypatch):
+    """Primeiro a situação atual de todos os Clientes; disponibilidade e ocorrências só depois."""
+    _, _, _, m, m2, m3, nvr = _cenario(db)
+    nvr.last_recording_status = [{"canal": 7, "nome": "Câmera Piscina", "status_comunicacao": "OFFLINE",
+                                  "offline_desde": "2026-12-05T15:00:00"}]
+    db.commit()
+    textos = []
+
+    def ler(f):
+        if hasattr(f, "_cellvalues"):
+            for linha in f._cellvalues:
+                for celula in linha:
+                    ler(celula)
+        elif isinstance(f, (list, tuple)):
+            for x in f:
+                ler(x)
+        elif hasattr(f, "text"):
+            textos.append(f.text)
+
+    original = relatorio_pdf._construir
+    monkeypatch.setattr(relatorio_pdf, "_construir", lambda blocos, *a: (ler(blocos), original(blocos, *a))[1])
+    dados = relatorio_periodo.montar(db, [("Alfa", [m3]), ("Navarro", [m, m2])], NOVEMBRO, AGORA)
+    relatorio_pdf.gerar_pdf_periodo({"grupo_singular": "Cliente", "grupo_plural": "Clientes"}, dados, AGORA)
+    fim_da_situacao = textos.index("Histórico do período")
+    assert textos.index("Situação atual dos equipamentos") < textos.index("Câmera Piscina") < fim_da_situacao
+    assert "<b>12 dias</b>" in textos[:fim_da_situacao]
+    for historico_ in ("Disponibilidade das máquinas (agente online)", "Ocorrências no período (2)"):
+        assert textos.index(historico_) > fim_da_situacao
+
+
 def _rota(db, ctx, **kw):
     from routers.customers import baixar_relatorio_periodo
     args = {"clientes": [], "maquinas": [], "periodo": "7d", "de": date(2026, 11, 1), "ate": date(2026, 11, 30)}

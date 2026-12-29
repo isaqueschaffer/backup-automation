@@ -122,7 +122,7 @@ export default function EqCard({ eq, destacado = false, machineId, sobDemandaCli
   const mId = eq.machine_id || machineId;
   const temBackup = Boolean(eq.backup_guardado || eq.ultimo_backup_em);
 
-  const temPdf = ["OLT", "NVR", "DIGIFORT", "DEFENSE", "PABX"].includes(eq.tipo);
+  const temPdf = ["OLT", "NVR", "DIGIFORT", "DEFENSE", "PABX", "ANTENA"].includes(eq.tipo);
   const [gerandoPdf, setGerandoPdf] = useState(false);
 
   // PDF com a última leitura guardada (o servidor não pede leitura nova ao agente)
@@ -259,7 +259,7 @@ export default function EqCard({ eq, destacado = false, machineId, sobDemandaCli
         )}
         {temPdf && (
           <button type="button" className="btn btn-secondary btn-sm" onClick={baixarPdf} disabled={gerandoPdf || !mId}
-            title="PDF com a última leitura guardada deste equipamento"
+            title="PDF com a última leitura guardada deste equipamento: o que está com problema, há quanto tempo, e a lista completa"
             style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <FileText size={13} /> {gerandoPdf ? "Gerando..." : "PDF"}
           </button>

@@ -4,6 +4,7 @@ import api from "../../../../api/client";
 import { AntenaCadastro, AntenaDescoberta, AntenaStatus, AntenaStatusResponse, NVR, SituacaoAntena } from "../../../../api/types";
 import Modal from "../../../../components/Modal";
 import CampoBusca from "../../../../components/CampoBusca";
+import FiltroSituacao from "../../../../components/FiltroSituacao";
 import { casaBusca } from "../../../../utils/busca";
 import { useToast } from "../../../../components/Toast";
 import { useConfirm } from "../../../../components/ConfirmDialog";
@@ -30,6 +31,9 @@ const SITUACAO: Record<SituacaoAntena | "AGUARDANDO", { rotulo: string; cor: str
   ERRO: { rotulo: "Erro no cadastro", cor: "var(--err)" },
   AGUARDANDO: { rotulo: "Aguardando coleta", cor: "var(--text-muted)" },
 };
+
+// Sempre no filtro; as outras situações só aparecem nele quando há alguma antena nelas
+const SITUACOES_FIXAS = ["ONLINE", "OFFLINE", "SEM_REGISTRO"];
 
 const FONTES: Record<string, string> = { vizinho: "vizinho", arp: "ARP", dhcp: "DHCP", bridge: "bridge" };
 
@@ -88,6 +92,7 @@ export default function AntenasModal({ machineId, eq, onAlterado, onClose, busca
   const [mac, setMac] = useState("");
   const [marca, setMarca] = useState("");
   const [busca, setBusca] = useState(buscaInicial ?? "");
+  const [filtro, setFiltro] = useState("");
 
   const carregar = useCallback(async () => {
     setCarregando(true);
@@ -163,7 +168,11 @@ export default function AntenasModal({ machineId, eq, onAlterado, onClose, busca
   const descobertas: AntenaDescoberta[] = (dados?.descobertas || []).filter(d => !cadastradas.some(c => macProximos(normalizarMac(c.mac), d.mac)));
   const online = linhas.filter(l => l.st?.status === "ONLINE").length;
   // Pesquisa: nome, hostname, marca, IP, MAC (com ou sem separador), interface e situação
-  const linhasVisiveis = linhas.filter(({ cad, st }) => casaBusca(busca, [
+  const situacaoDe = (st?: AntenaStatus) => (st ? st.status : "AGUARDANDO");
+  const opcoesFiltro = (Object.keys(SITUACAO) as (keyof typeof SITUACAO)[])
+    .map(id => ({ id, rotulo: SITUACAO[id].rotulo, n: linhas.filter(l => situacaoDe(l.st) === id).length }))
+    .filter(o => o.n > 0 || o.id === filtro || SITUACOES_FIXAS.includes(o.id));
+  const linhasVisiveis = linhas.filter(({ cad, st }) => (!filtro || situacaoDe(st) === filtro) && casaBusca(busca, [
     cad.nome, cad.mac, cad.marca, st?.hostname, st?.ip, st?.mac_visto, st?.interface, st?.marca, st?.status,
     st?.status === "ONLINE" ? "online" : st ? "offline" : "sem leitura",
   ]));
@@ -198,14 +207,18 @@ export default function AntenasModal({ machineId, eq, onAlterado, onClose, busca
       )}
 
       {(linhas.length > 0 || descobertas.length > 0) && (
-        <div style={{ marginBottom: 12 }}>
+        <div style={{ marginBottom: 12, display: "flex", gap: 8, flexWrap: "wrap" }}>
+          {linhas.length > 0 && (
+            <FiltroSituacao nome="Filtrar as antenas cadastradas pela situação" todas="Todas as situações" valor={filtro}
+              onChange={setFiltro} opcoes={opcoesFiltro} />
+          )}
           <CampoBusca valor={busca} onChange={setBusca} largura={320} achados={linhasVisiveis.length + descobertasVisiveis.length}
             total={linhas.length + descobertas.length} placeholder="Pesquisar antena, IP, MAC, marca, offline..." />
         </div>
       )}
       <div style={{ fontWeight: 600, marginBottom: 6 }}>Antenas cadastradas</div>
       {linhas.length > 0 && linhasVisiveis.length === 0 ? (
-        <div style={{ fontSize: 13, color: "var(--text-muted)", marginBottom: 16 }}>Nenhuma antena cadastrada encontrada nesta pesquisa.</div>
+        <div style={{ fontSize: 13, color: "var(--text-muted)", marginBottom: 16 }}>Nenhuma antena cadastrada com essa pesquisa ou filtro.</div>
       ) : linhas.length === 0 ? (
         <div className="empty-state" style={{ marginBottom: 16 }}>
           Nenhuma antena cadastrada. Adicione pela busca automática ou pelo MAC, abaixo.

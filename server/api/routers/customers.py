@@ -210,8 +210,9 @@ def baixar_relatorio_periodo(
 ):
     """Relatório de período em PDF, gerado na hora a partir do histórico (desde 17/12/2026; substituiu o relatório
     mensal da tela do Cliente). Entram os Clientes/Setores escolhidos (todas as máquinas que o usuário vê neles) e as
-    máquinas avulsas; um PDF só, com uma parte por Cliente/Setor: disponibilidade de cada máquina, ocorrências do
-    período, equipamentos com problema (piores itens) e CPU/RAM/disco do servidor. Período como no Histórico da
+    máquinas avulsas; um PDF só, separado por Cliente/Setor. Começa pela situação atual (desde 29/12/2026): quantas
+    ONUs, câmeras, ramais, antenas e centrais estão com problema, quais e há quanto tempo. O histórico vem no final:
+    disponibilidade de cada máquina, ocorrências do período, piores itens e CPU/RAM/disco do servidor. Período como no Histórico da
     máquina. Qualquer papel; Cliente ou máquina de fora do escopo = 404. Divide com o relatório geral o limite de 2
     relatórios ao mesmo tempo (429). Grupo de operação `relatorios` bloqueado para a conta = 403 (desde 23/12/2026;
     conferido aqui dentro para valer também pelo MCP)."""
@@ -554,12 +555,11 @@ _vagas_relatorio = threading.BoundedSemaphore(RELATORIOS_SIMULTANEOS)
 
 @router.get("/{customer_id}/relatorio-pdf", response_class=Response)
 def baixar_relatorio_cliente_pdf(customer_id: UUID, db: Session = Depends(get_db), ctx: Contexto = Depends(get_contexto)):
-    """Relatório geral do Cliente/Setor em PDF, para qualquer usuário que veja o Cliente: resumo (máquinas online,
-    câmeras, ONUs e ramais online e o que está com problema) e depois o detalhe de cada gravador, OLT e PABX, igual
-    ao PDF de cada equipamento. Usa a última leitura guardada. Quem só vê algumas máquinas recebe só as dele."""
+    """Relatório geral do Cliente/Setor em PDF, para qualquer usuário que veja o Cliente: primeiro a situação atual
+    (máquinas, câmeras, ONUs, ramais, antenas e centrais online, o que está com problema e há quanto tempo) e depois
+    a lista completa de cada gravador, OLT, PABX e grupo de antenas. Usa a última leitura guardada. Quem só vê algumas máquinas recebe só as dele."""
     from routers.equipamentos import get_nvr_cameras  # import local: equipamentos já importa deste pacote
-    from services import relatorio_pdf
-    from services.agenda import maquina_online
+    from services import relatorio_pdf, situacao_atual
 
     customer = _get_customer_or_404(customer_id, db, ctx)
     if not _vagas_relatorio.acquire(blocking=False):
@@ -568,7 +568,7 @@ def baixar_relatorio_cliente_pdf(customer_id: UUID, db: Session = Depends(get_db
         agora = datetime.utcnow()
         maquinas = []
         for m in sorted(maquinas_visiveis(ctx, customer.machines), key=lambda m: (m.name or "").lower()):
-            equipamentos = []
+            equipamentos, galerias = [], {}
             for nvr in sorted(m.equipamentos or [], key=lambda n: ((n.tipo or ""), (n.name or "").lower())):
                 if not nvr.active:
                     continue
@@ -577,15 +577,17 @@ def baixar_relatorio_cliente_pdf(customer_id: UUID, db: Session = Depends(get_db
                     dados = nvr.olt_status or {}
                 elif tipo == "PABX":
                     dados = nvr.pabx_status or {}
+                elif tipo == "ANTENA":
+                    dados = nvr.antena_status or {}
                 elif tipo in relatorio_pdf.TIPOS_COM_PDF:
-                    cameras = get_nvr_cameras(m.id, nvr.id, incluir_imagens=False, db=db, ctx=ctx)
-                    dados = {"cameras": [dict(c) for c in cameras],
+                    galerias[nvr.id] = [dict(c) for c in get_nvr_cameras(m.id, nvr.id, incluir_imagens=False, db=db, ctx=ctx)]
+                    dados = {"cameras": galerias[nvr.id], "alarmes": nvr.last_alarm_status,
                              "leitura": nvr.gravacao_lida_em.strftime("%Y-%m-%dT%H:%M:%S") if nvr.gravacao_lida_em else None}
                 else:
                     dados = {}
                 equipamentos.append({"tipo": tipo, "nome": nvr.name, "ip": nvr.ip, "dados": dados})
             maquinas.append({
-                "nome": m.name, "online": maquina_online(m, agora),
+                "situacao": situacao_atual.da_maquina(db, m, agora, galerias),
                 "ultimo_contato": m.last_seen.strftime("%Y-%m-%dT%H:%M:%S") if m.last_seen else None,
                 "equipamentos": equipamentos,
             })

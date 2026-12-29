@@ -3,6 +3,7 @@ import { Bell, BellOff, RefreshCw } from "lucide-react";
 import api from "../../../../api/client";
 import { ConexaoTeste, PabxLinha, PabxStatusResponse, SituacaoPabx } from "../../../../api/types";
 import CampoBusca from "../../../../components/CampoBusca";
+import FiltroSituacao from "../../../../components/FiltroSituacao";
 import Modal from "../../../../components/Modal";
 import { useToast } from "../../../../components/Toast";
 import { usePodeTestar, useSomenteLeitura } from "../../../../contexts/AuthContext";
@@ -23,6 +24,13 @@ const SITUACAO: Record<SituacaoPabx, { rotulo: string; cor: string }> = {
   OFFLINE: { rotulo: "Offline", cor: "var(--err)" },
   SEM_MONITORAMENTO: { rotulo: "Sem monitoramento", cor: "var(--text-muted)" },
 };
+
+const FILTROS: { id: string; rotulo: string; casa: (i: PabxLinha) => boolean }[] = [
+  { id: "OFFLINE", rotulo: "Offline", casa: i => i.status === "OFFLINE" },
+  { id: "ONLINE", rotulo: "Online", casa: i => i.status === "ONLINE" },
+  { id: "LENTO", rotulo: "Online, lento", casa: i => i.status === "ONLINE" && !!i.lento },
+  { id: "SEM_MONITORAMENTO", rotulo: "Sem monitoramento", casa: i => i.status === "SEM_MONITORAMENTO" },
+];
 
 const ESTADO_MEMBRO: Record<string, string> = {
   "Not in use": "livre",
@@ -110,6 +118,7 @@ export default function PabxModal({ machineId, nvrId, nvrName, onAlterado, onClo
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState("");
   const [busca, setBusca] = useState(buscaInicial ?? "");
+  const [filtro, setFiltro] = useState("");
   const base = `/machines/${machineId}/equipamentos/${nvrId}`;
 
   const carregar = useCallback(async () => {
@@ -183,8 +192,11 @@ export default function PabxModal({ machineId, nvrId, nvrName, onAlterado, onClo
   const filas = dados?.filas || [];
   const comoTronco = new Set(troncos.filter(t => t.ramal).map(t => t.peer));
   const offlinePrimeiro = <T extends PabxLinha>(a: T, b: T) => Number(b.status === "OFFLINE") - Number(a.status === "OFFLINE");
+  const doFiltro = FILTROS.find(f => f.id === filtro)?.casa;
+  // Tronco desativado na rota não tem situação: some quando há filtro
+  const linhas: PabxLinha[] = [...ramais, ...troncos.filter(t => !t.desativado)];
   const casa = (item: PabxLinha, extras: (string | null | undefined)[]) =>
-    casaBusca(busca, [...extras, item.nome, item.ip, item.status === "OFFLINE" ? "offline" : "online"]);
+    (!doFiltro || (doFiltro(item) && !("desativado" in item && item.desativado))) && casaBusca(busca, [...extras, item.nome, item.ip, item.status === "OFFLINE" ? "offline" : "online"]);
   const ramaisVisiveis = ramais.filter(r => casa(r, [r.numero, r.aparelho])).sort(offlinePrimeiro);
   const troncosVisiveis = troncos.filter(t => casa(t, [t.peer])).sort(offlinePrimeiro);
   const online = ramais.filter(r => r.status !== "OFFLINE").length;
@@ -276,14 +288,16 @@ export default function PabxModal({ machineId, nvrId, nvrName, onAlterado, onClo
               detalhe={saude.backups_no_pabx != null ? `${saude.backups_no_pabx} arquivo(s) na tela do Issabel` : null} />
           </div>
 
-          <div style={{ marginTop: 14 }}>
+          <div style={{ marginTop: 14, display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <FiltroSituacao nome="Filtrar pela situação" todas="Todas as situações" valor={filtro} onChange={setFiltro}
+              opcoes={FILTROS.map(f => ({ id: f.id, rotulo: f.rotulo, n: linhas.filter(f.casa).length }))} />
             <CampoBusca valor={busca} onChange={setBusca} largura={320} achados={ramaisVisiveis.length + troncosVisiveis.length}
               total={ramais.length + troncos.length} placeholder="Ramal, nome, IP, offline..." />
           </div>
 
           <div style={titulo}>Troncos (linhas)</div>
           {troncosVisiveis.length === 0 ? (
-            <div style={apagado}>{troncos.length ? "Nenhum tronco encontrado nesta pesquisa." : "Nenhum tronco encontrado no PABX."}</div>
+            <div style={apagado}>{troncos.length ? "Nenhum tronco com essa pesquisa ou filtro." : "Nenhum tronco encontrado no PABX."}</div>
           ) : (
             <div className="table-wrap">
               <table className="tabela-cartoes">
@@ -323,7 +337,7 @@ export default function PabxModal({ machineId, nvrId, nvrName, onAlterado, onClo
 
           <div style={titulo}>Ramais</div>
           {ramaisVisiveis.length === 0 ? (
-            <div style={apagado}>{ramais.length ? "Nenhum ramal encontrado nesta pesquisa." : "Nenhum ramal encontrado no PABX."}</div>
+            <div style={apagado}>{ramais.length ? "Nenhum ramal com essa pesquisa ou filtro." : "Nenhum ramal encontrado no PABX."}</div>
           ) : (
             <div className="table-wrap">
               <table className="tabela-cartoes">

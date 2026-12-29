@@ -33,7 +33,7 @@ export default function BotaoRelatorio() {
   return (
     <>
       <button type="button" className="btn btn-secondary" onClick={abrir} disabled={carregando}
-        title="Relatório em PDF com o histórico dos clientes e máquinas que você escolher, no período escolhido">
+        title="Relatório em PDF com a situação atual e o histórico dos clientes e máquinas que você escolher">
         {carregando ? <span className="spinner spinner-sm" /> : <FileBarChart size={15} />} Relatório
       </button>
       {clientes && (
