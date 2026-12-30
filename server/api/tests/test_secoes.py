@@ -417,6 +417,18 @@ def test_bloqueio_de_inicio_vale_uma_vez_e_poupa_a_plataforma(monkeypatch):
         assert s.query(Conta).filter(Conta.nome == "Outra").one().operacoes_bloqueadas == []
 
 
+def test_onu_da_secao_mostra_o_sinal_medido_na_onu(db):
+    conta, cliente, maquina = _maquina(db)
+    olt = _eq(db, maquina, "OLT", olt_status={"olts": [{"nome": "OLT-1", "onus": [
+        {"slot": 1, "pon": 1, "onu": 1, "nome": "A", "estado": "ONLINE", "sinal_olt_dbm": -29, "sinal_onu_dbm": -26.1},
+        {"slot": 1, "pon": 1, "onu": 2, "nome": "B", "estado": "ONLINE", "sinal_olt_dbm": -28.2},
+    ]}]})
+    _nova(db, conta, cliente, "Bloco", [f"{olt.id}/onu:OLT-1|1/1/{n}" for n in (1, 2)])
+    [dados] = construir_secao(carregar_contexto(db, cliente, "7d"), ConfigSecao())["secoes"]
+    assert {o["nome"]: (o["estado"], o["detalhe"]) for o in dados["objetos"]} == {
+        "A": ("Sinal em atenção", "1/1/1 · -26.1 dBm"), "B": ("Sinal crítico", "1/1/2 · -28.2 dBm (na OLT)")}
+
+
 def test_onus_fora_do_ar_antes_das_com_sinal_critico(db):
     """Na seção, as ONUs fora do ar vêm antes das online com sinal crítico, que têm estado e destaque próprios
     (roxo na tela) e não contam como fora do ar (22/12/2026)."""

@@ -19,11 +19,17 @@ function fmtDbm(v: number): string {
   return `${v.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 2 })} dBm`;
 }
 
+// O sinal é o medido na ONU; quando ela não informou o dela, vem o da OLT, dito no texto
+function fmtSinal(o: OnuPublica): string {
+  if (o.sinal_dbm == null) return "—";
+  return o.sinal_na_olt ? `${fmtDbm(o.sinal_dbm)} (na OLT)` : fmtDbm(o.sinal_dbm);
+}
+
 // Texto da direita da linha da ONU: o estado quando está fora, o sinal quando está online
 function situacaoOnu(o: OnuPublica): string {
   if (o.estado !== "ONLINE") return TEXTO_ESTADO[o.estado];
   if (o.sinal_dbm == null) return "sem leitura de sinal";
-  return `${fmtDbm(o.sinal_dbm)} · ${TEXTO_QUALIDADE[o.qualidade ?? "bom"]}`;
+  return `${fmtSinal(o)} · ${TEXTO_QUALIDADE[o.qualidade ?? "bom"]}`;
 }
 
 function LinhaOnu({ o }: { o: OnuPublica }) {
@@ -133,7 +139,7 @@ function OnusDaOlt({
                     <th style={{ padding: "2px 6px 2px 0", fontWeight: 500 }}>Posição</th>
                     <th style={{ padding: "2px 6px", fontWeight: 500 }}>Nome</th>
                     <th style={{ padding: "2px 6px", fontWeight: 500 }}>Situação</th>
-                    <th style={{ padding: "2px 0 2px 6px", fontWeight: 500, textAlign: "right" }}>Sinal</th>
+                    <th style={{ padding: "2px 0 2px 6px", fontWeight: 500, textAlign: "right" }}>Sinal na ONU</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -148,7 +154,7 @@ function OnusDaOlt({
                         </span>
                       </td>
                       <td style={{ padding: "2px 0 2px 6px", textAlign: "right", whiteSpace: "nowrap", color: "var(--text-primary)" }}>
-                        {o.sinal_dbm != null ? fmtDbm(o.sinal_dbm) : "—"}
+                        {fmtSinal(o)}
                       </td>
                     </tr>
                   ))}
@@ -265,8 +271,13 @@ export default function StatusOltWidget({ dados }: Props) {
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 12, padding: "4px 0" }}>
                       <Pizza titulo="Situação das ONUs" fatias={fatiasSituacao(t)} />
                       {o.qualidade && o.qualidade.bom + o.qualidade.atencao + o.qualidade.ruim + o.qualidade.sem_leitura > 0 && (
-                        <Pizza titulo="Sinal das ONUs online (dBm)" fatias={fatiasQualidade(o.qualidade)} />
+                        <Pizza titulo="Sinal na ONU, das online (dBm)" fatias={fatiasQualidade(o.qualidade)} />
                       )}
+                    </div>
+                  )}
+                  {!o.falha_leitura && !!o.onus_sinal_na_olt && (
+                    <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                      {o.onus_sinal_na_olt} ONU(s) não informaram o próprio sinal: nelas vale o medido na OLT.
                     </div>
                   )}
                   {!o.falha_leitura && o.onus && o.onus.length > 0 && (

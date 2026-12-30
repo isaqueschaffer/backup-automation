@@ -646,7 +646,7 @@ def construir_status_olt(ctx: ContextoDados, config: ConfigStatusOlt) -> Dict[st
     total = {k: 0 for k in CHAVES_CONTAGEM_ONU}
     itens = []
     for m, e in equipamentos_do_tipo(ctx, "OLT", config.equipamentos):
-        olts = olt_publico(e.olt_status, e.name, modo)
+        olts = olt_publico(e.olt_status, e.name, modo, ruim_pela_onu=True)
         if not config.mostrar_pons:
             for o in olts:
                 o["pons"] = []
@@ -924,7 +924,7 @@ registrar(TipoWidget(
 registrar(TipoWidget(
     tipo="status_olt",
     rotulo="OLTs e ONUs",
-    descricao="ONUs online e fora do ar, qualidade do sinal, lista de ONUs com nome e sinal, PONs com problema e licença da UNM2000",
+    descricao="ONUs online e fora do ar, qualidade do sinal medido na ONU, lista de ONUs com nome e sinal, PONs com problema e licença da UNM2000",
     config_model=ConfigStatusOlt,
     largura_padrao=12,
     altura_padrao=14,

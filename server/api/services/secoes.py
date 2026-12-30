@@ -126,7 +126,9 @@ def _onus(e) -> List[Dict[str, Any]]:
         _, onus = _onus_publicas(olt.get("onus"))
         for o in onus:
             nome = o["nome"] or f"ONU {o['posicao']}"
-            detalhe = f"{o['posicao']}" + (f" · {o['sinal_dbm']} dBm" if o["sinal_dbm"] is not None else "")
+            detalhe = f"{o['posicao']}"
+            if o["sinal_dbm"] is not None:
+                detalhe += f" · {o['sinal_dbm']} dBm" + (" (na OLT)" if o["sinal_na_olt"] else "")
             estado, destaque = ROTULO_ESTADO_ONU.get(o["estado"], o["estado"]), None
             # Online, mas com o sinal fora do limite: não é "Online" na contagem nem vermelho como as fora do ar
             if o["estado"] == "ONLINE" and o.get("qualidade") == "ruim":
