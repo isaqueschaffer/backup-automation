@@ -6,10 +6,12 @@ O agente manda `status_gravacao` = SEM_GRAVACAO quando a câmera não gravou HOJ
 O código SEM_GRAVACAO continua valendo para os dois; `sem_gravacao` nas contagens é a soma e
 `sem_gravacao_prolongada`, a parte crítica dela.
 """
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 DIAS_SEM_GRAVACAO_PROLONGADA = 5
-MAPA_NAO_GRAVOU = "░"  # os outros: █ gravou, ▒ parcial, · sem histórico ou não lido, ? não verificado
+MAPA_GRAVOU = "█"
+MAPA_NAO_GRAVOU = "░"
+MAPA_NAO_VERIFICADO = "?"  # os outros: ▒ parcial, · sem histórico ou não lido
 
 ROTULO_SEM_GRAVACAO_HOJE = "Sem gravação hoje"
 ROTULO_SEM_GRAVACAO_PROLONGADA = f"Sem gravação há {DIAS_SEM_GRAVACAO_PROLONGADA}+ dias"
@@ -22,6 +24,36 @@ def sem_gravacao_prolongada(cam: Dict[str, Any]) -> bool:
         return False
     mapa = cam.get("mapa")
     return isinstance(mapa, str) and mapa.endswith(MAPA_NAO_GRAVOU * DIAS_SEM_GRAVACAO_PROLONGADA)
+
+
+def completar_gravacao(cam: Dict[str, Any], dias_com: set, dias_sem: set,
+                       dias_gravados: Optional[int] = None) -> Optional[Dict[str, Any]]:
+    """Câmera com os dias "não verificados" (`?`) preenchidos pela nova checagem do agente depois do backup; None se
+    nada mudou. Dias em "AAAA-MM-DD". Só mexe no que faltava: dia já verificado nunca é reescrito, então um resultado
+    atrasado não estraga uma leitura mais nova. O último dia do mapa define `status_gravacao`."""
+    mapa = cam.get("mapa")
+    faltam = sorted(set(cam.get("dias_nao_verificados") or []))
+    # Os `?` do mapa e `dias_nao_verificados` são a mesma lista, na mesma ordem (do mais antigo para o mais novo)
+    if not isinstance(mapa, str) or mapa.count(MAPA_NAO_VERIFICADO) != len(faltam):
+        return None
+    achados = {d: MAPA_GRAVOU if d in dias_com else MAPA_NAO_GRAVOU
+               for d in faltam if d in dias_com or d in dias_sem}
+    completa_total = dias_gravados is not None and cam.get("dias_gravados") is None
+    if not achados and not completa_total:
+        return None
+
+    nova = dict(cam)
+    if completa_total:
+        nova["dias_gravados"] = dias_gravados
+    if achados:
+        simbolos = iter([achados.get(d, MAPA_NAO_VERIFICADO) for d in faltam])
+        novo_mapa = "".join(next(simbolos) if c == MAPA_NAO_VERIFICADO else c for c in mapa)
+        com = set(cam.get("dias_com_gravacao") or []) | {d for d, s in achados.items() if s == MAPA_GRAVOU}
+        nova.update(mapa=novo_mapa, total_dias=len(com), dias_com_gravacao=sorted(com, reverse=True),
+                    dias_nao_verificados=[d for d in reversed(faltam) if d not in achados])
+        if mapa[-1] == MAPA_NAO_VERIFICADO and novo_mapa[-1] != MAPA_NAO_VERIFICADO:
+            nova["status_gravacao"] = "COM_GRAVACAO" if novo_mapa[-1] == MAPA_GRAVOU else "SEM_GRAVACAO"
+    return nova
 
 
 def rotulo_sem_gravacao(cam: Dict[str, Any]) -> str:

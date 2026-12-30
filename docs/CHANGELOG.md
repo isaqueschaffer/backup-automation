@@ -9,6 +9,53 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-30] — Backup PARCIAL sem câmeras não apaga mais a lista de câmeras do equipamento
+
+**Problema:** quando o NVR entrega a configuração e trava antes de listar as câmeras, o backup sai PARCIAL e o agente manda
+`cameras: []`. O servidor só preservava a lista conhecida no ERRO; no PARCIAL gravava a lista vazia, e as câmeras do NVR
+sumiam do painel até o próximo backup bom. Achado na leitura do código, ao tratar o NVR 03 da Horizontes; reproduzido em teste.
+
+**Mudança** (`receive_backup_report`, `server/api/routers/agent.py`): relatório sem câmeras e com status diferente de OK mantém
+a lista, com comunicação e gravação "não verificado", como já era no ERRO; mapa, imagem da noite, `offline_desde` e
+`gravacao_lida_em` não mudam. Vale também para Defense e Digifort (ex.: SEM_ARQUIVOS). Relatório OK sem câmeras continua
+esvaziando a lista. É só no servidor: serve para os agentes já instalados, sem versão nova.
+
+**Limites:** lista que já foi apagada volta no próximo backup que ler as câmeras, ou no "Atualizar" do painel. A nova checagem
+depois do backup (entrada abaixo) não cobre este caso: ela só refaz os dias que faltaram de câmeras que foram listadas.
+
+**Testes:** `server/api/tests/test_relatorio_sem_cameras.py` (6; 3 falhavam antes da correção). **Breaking change:** nenhum.
+**Ramo:** `helena`.
+
+---
+
+### [2026-12-30] — Depois do backup, o agente checa de novo só as câmeras com a gravação não verificada (agente 1.2.15)
+
+**Problema:** no NVR 03 da Horizontes (DS-7616NI-K2, 98% de RAM) o serviço web para de responder no meio da verificação de
+gravação do backup, e os canais do fim da fila ficam "não verificados" até o dia seguinte (5 câmeras em 28/12, 6 em 29/12,
+entre elas MURO EXTERNO 01). As duas repetições dentro do backup (60 s e 120 s) não bastavam para o NVR voltar e somaram 33
+min ao backup de 29/12.
+
+**Mudança (decidida com a usuária):**
+- **Agente** (`agent/src/application/reverificacao_gravacao.py`, Windows e Mikrotik): com o relatório e o ZIP já enviados (e-mail
+  incluso), as câmeras de NVR com dia não verificado são checadas de novo 15 min, 1 h e 3 h depois, até não faltar nenhuma.
+  Só os dias que faltaram, uma busca por vez com 1 s de pausa, primeiro hoje de todas as câmeras. Três buscas seguidas sem
+  resposta encerram a tentativa. Backup em andamento tem prioridade e não gasta a tentativa. A senha do NVR não fica guardada.
+- **Dentro do backup** fica 1 repetição em vez de 2 (`NOVAS_VERIFICACOES_BACKUP`). O "Atualizar" do painel continua com 2.
+- **Motorola:** consulta de gravação sem resposta passa a marcar os 15 dias como `?`; antes o mapa saía "não gravou".
+- **API** (`POST /agent/cameras/gravacao`): completa só os dias `?` das câmeras (`gravacao_camera.completar_gravacao`). Não
+  conta como backup, não reenvia e-mail e não muda `gravacao_lida_em`.
+
+**Limites:** o e-mail e o registro do backup em Backups continuam com a situação da hora do envio. As pendências ficam em
+memória (reiniciar o agente as descarta). NVR com ERRO no backup não entra.
+
+**Testes:** `agent/tests/test_reverificacao_gravacao.py` (20) e `server/api/tests/test_gravacao_reverificada.py` (5); teste de
+ponta a ponta com um NVR falso que trava no backup e na 1ª checagem (a 2ª completou as 14 câmeras). Não testado em NVR real.
+
+**Publicação:** a API vai ao ar **antes** da versão do agente (num servidor sem a rota o envio dá 404 e nada muda no painel).
+Versão 1.2.15 (updater.py, installer.iss e package.json). **Breaking change:** nenhum. **Ramo:** `helena`.
+
+---
+
 ### [2026-12-30] — Configuração do agente não carrega mais as fotos das câmeras (memória da API)
 
 **Problema:** o Dokploy, os bancos, a API e o painel reiniciavam todos juntos (28/12 às 09:18; 29/12 às 11:48 e 13:37;

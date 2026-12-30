@@ -13,8 +13,8 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 from src.core.config import load_conf, parse_config_extra, DIR_AGENT, equipamentos_do_config
 from src.application.api_client import fetch_server_config, post_report, upload_zip, enviar_backup_guardado
-from src.application import log_remoto
-from src.nvr.factory import verificar_gravacao_nvr, coletar_telemetria_nvr
+from src.application import log_remoto, reverificacao_gravacao
+from src.nvr.factory import NOVAS_VERIFICACOES_BACKUP, verificar_gravacao_nvr, coletar_telemetria_nvr
 from src.nvr.intelbras.backup import baixar_configuracao_intelbras
 from src.nvr.motorola.backup import baixar_configuracao_motorola
 try:
@@ -92,7 +92,7 @@ def processar_nvr(equipamento: dict, zip_password: str, pasta_data: Path, conf: 
     if not somente_verificar and marca_up not in ("MOTOROLA", "INTELBRAS"):
         config_hik = backup_hikvision.baixar_antes_da_gravacao(ip, user, pwd, zip_password)
 
-    retorno = verificar_gravacao_nvr(ip, user, pwd, marca)
+    retorno = verificar_gravacao_nvr(ip, user, pwd, marca, novas_verificacoes=NOVAS_VERIFICACOES_BACKUP)
     if isinstance(retorno, tuple) and len(retorno) == 2:
         cameras_status, tipo_nvr = retorno
     else:
@@ -123,7 +123,8 @@ def processar_nvr(equipamento: dict, zip_password: str, pasta_data: Path, conf: 
             f"refeito quando pedido no painel."
         )
         logging.info(f"  {motivo}")
-        return {"nome": nome, "status": "OK", "cameras": cameras_status, "telemetria": telemetria, "motivo": motivo}
+        return {"nome": nome, "status": "OK", "cameras": cameras_status, "telemetria": telemetria, "motivo": motivo,
+                "_tipo_nvr": tipo_nvr}
 
     status = "OK"
     motivo = ""
@@ -164,7 +165,9 @@ def processar_nvr(equipamento: dict, zip_password: str, pasta_data: Path, conf: 
         if gerar_planilha(ip, user, pwd, arq_planilha):
             planilha = arq_planilha  # o run_backup move para NVR/PLANILHA/ do pacote final
 
-    resultado = {"nome": nome, "status": status, "cameras": cameras_status, "telemetria": telemetria}
+    # _tipo_nvr: a nova checagem depois do backup usa a busca da mesma marca; não vai no relatório
+    resultado = {"nome": nome, "status": status, "cameras": cameras_status, "telemetria": telemetria,
+                 "_tipo_nvr": tipo_nvr}
     if motivo:
         resultado["motivo"] = motivo
     if planilha is not None:
@@ -578,4 +581,5 @@ def run_backup(trigger: str = "scheduled", somente=None, agendado_para=None):
         enviar_guardados(conf, equipamentos)
     except Exception:
         logging.error("  Falha ao enviar o backup completo guardado.", exc_info=True)
+    reverificacao_gravacao.agendar(conf, equipamentos, resultados)
     logging.info(f"\nBackup concluido em {(finished_at - started_at).total_seconds():.1f}s", extra={"enviar_servidor": True})
