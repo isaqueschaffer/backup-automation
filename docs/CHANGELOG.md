@@ -9,6 +9,31 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-30] — Dashboard de ONUs mostra o sinal medido na ONU, não o da OLT
+
+**Pedido do usuário:** o dashboard de ONUs (e o link compartilhado) deve mostrar o sinal na ONU e não na OLT.
+
+**Antes:** nas FiberHome o componente "OLTs e ONUs" mostrava `sinal_olt_dbm` (o que a OLT recebe da ONU), sem dizer isso na
+tela. VSOL e Huawei já mostravam o da ONU, a única medida que mandam.
+
+**Mudança** (`_onus_publicas` e `olt_publico`, `server/api/services/dashboards/status_equipamentos.py`): sinal, cor, gráfico de
+qualidade e contagem de "sinal ruim" (total e por PON) usam `sinal_onu_dbm`. Vale para "OLTs e ONUs" e para as ONUs do
+componente "Seção". A coluna passou a "Sinal na ONU". ONU que não informou o próprio sinal mostra o da OLT, com "(na OLT)" ao
+lado e um aviso com a quantidade. `0,0` e `-40,0` dBm não contam como sinal (vistos em ONUs online sem medida).
+
+**Não mudou:** avisos de sinal crítico, e-mail de saúde, histórico e consultas das IAs seguem a classificação do agente, que nas
+FiberHome usa o sinal na OLT. Uma ONU pode ter aviso de sinal crítico e aparecer boa no dashboard.
+
+**Limite (não corrigido):** a OLT da Chiquinho (firmware `V105R004`, controladora HSCA `RP1800-IB`) não manda o sinal de nenhuma
+ONU: a resposta de `show onu optical-info N` não é reconhecida pelo agente. As de Hot Beach Celebration e Hot Beach Resort têm o
+mesmo sintoma (firmware não conferido). Nelas o dashboard mostra o da OLT, marcado. Corrigir depende de ver a resposta real desse
+comando e de uma versão nova do agente.
+
+**Testes:** `test_dashboard_status_equipamentos.py` (5 novos, 1 ajustado) e `test_secoes.py` (1 novo). **Breaking change:** nenhum
+(campos novos `sinal_na_olt` e `onus_sinal_na_olt`). Só servidor e painel, sem versão nova do agente. **Ramo:** `helena`.
+
+---
+
 ### [2026-12-30] — Backup PARCIAL sem câmeras não apaga mais a lista de câmeras do equipamento
 
 **Problema:** quando o NVR entrega a configuração e trava antes de listar as câmeras, o backup sai PARCIAL e o agente manda

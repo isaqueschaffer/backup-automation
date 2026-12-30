@@ -10,6 +10,7 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from services.dashboards.layout import DashboardLayout, ids_referenciados
+from services.dashboards.status_equipamentos import olt_publico
 from services.dashboards.widgets import (
     ConfigAlarmesDefense,
     ConfigAntenas,
@@ -103,8 +104,8 @@ OLT_STATUS = {
          "onus": [
              {"indice": "1/3/1", "slot": 1, "pon": 3, "onu": 1, "nome": "João da Silva", "serial": "FHTT1234",
               "mac": "00:11:22:33:44:55", "tipo": "HG6145E", "estado": "OFFLINE"},
-             {"slot": 1, "pon": 3, "onu": 2, "nome": "Maria", "estado": "ONLINE", "sinal_olt_dbm": -21.4,
-              "sinal_onu_dbm": -30.0, "qualidade": "BOM"},
+             {"slot": 1, "pon": 3, "onu": 2, "nome": "Maria", "estado": "ONLINE", "sinal_olt_dbm": -30.0,
+              "sinal_onu_dbm": -21.4, "qualidade": "RUIM"},
              {"slot": 1, "pon": 3, "onu": 3, "estado": "ONLINE", "sinal_onu_dbm": -26.1},
              {"slot": 2, "pon": 1, "onu": 4, "nome": "Bar", "estado": "ONLINE", "sinal_olt_dbm": -28.0},
              {"slot": 2, "pon": 1, "onu": 5, "estado": "ONLINE"},
@@ -137,10 +138,70 @@ def test_olt_niveis_pons_licenca_e_sem_dado_de_assinante():
         ("1/3/1", "critico"), ("2/1/4", "critico"), ("1/3/3", "atencao"), ("1/3/2", "ok"), ("2/1/5", "ok")]
     joao = centro["onus"][0]
     assert joao["nome"] == "João da Silva" and joao["sinal_dbm"] is None and joao["estado"] == "OFFLINE"
-    assert centro["onus"][3]["sinal_dbm"] == -21.4  # o sinal lido na OLT tem preferência
+    assert centro["onus"][3]["sinal_dbm"] == -21.4  # o sinal medido na ONU, não o da OLT (-30,0)
+    assert [x["sinal_na_olt"] for x in centro["onus"]] == [False, True, False, False, False]
+    assert centro["onus_sinal_na_olt"] == 1
     texto = json.dumps(dados)
     for proibido in ("192.168", "FHTT", "00:11:22", "HG6145E", "segredo", "Telnet"):
         assert proibido not in texto
+
+
+def _olt_com(onus, **totais):
+    return {"atualizado_em": _t(3), "olts": [{
+        "nome": "OLT", "totais": {"total": len(onus), "online": len(onus), **totais},
+        "por_pon": [{"slot": 1, "pon": 1, "total": len(onus), "online": len(onus), **totais}], "onus": onus}]}
+
+
+def _onu(n, **campos):
+    return {"slot": 1, "pon": 1, "onu": n, "estado": "ONLINE", **campos}
+
+
+def _olt_do_widget(status):
+    eq = _eq("OLT", "OLT", olt_status=status)
+    return construir_status_olt(_ctx([eq]), ConfigStatusOlt())["equipamentos"][0]["olts"][0]
+
+
+def test_olt_sinal_e_o_medido_na_onu_e_a_contagem_acompanha():
+    # FiberHome: o agente classifica pelo sinal na OLT (as duas primeiras "ruim"); o dashboard, pelo sinal na ONU
+    status = _olt_com([_onu(1, sinal_olt_dbm=-29.5, sinal_onu_dbm=-23.6, qualidade="RUIM"),
+                       _onu(2, sinal_olt_dbm=-28.0, sinal_onu_dbm=-25.8, qualidade="RUIM"),
+                       _onu(3, sinal_olt_dbm=-24.2, sinal_onu_dbm=-27.9, qualidade="BOM")], sinal_ruim=2)
+    olt = _olt_do_widget(status)
+    assert [(x["onu"], x["sinal_dbm"], x["qualidade"]) for x in olt["onus"]] == [
+        (3, -27.9, "ruim"), (2, -25.8, "atencao"), (1, -23.6, "bom")]
+    assert olt["qualidade"] == {"bom": 1, "atencao": 1, "ruim": 1, "sem_leitura": 0}
+    assert olt["totais"]["sinal_ruim"] == 1 and olt["pons"][0]["sinal_ruim"] == 1
+    assert olt["onus_sinal_na_olt"] == 0
+
+
+def test_olt_so_com_sinal_ruim_na_olt_fica_ok_no_dashboard():
+    status = _olt_com([_onu(1, sinal_olt_dbm=-28.0, sinal_onu_dbm=-22.0, qualidade="RUIM")], sinal_ruim=1)
+    olt = _olt_do_widget(status)
+    assert olt["nivel"] == "ok" and olt["pons"] == [] and olt["totais"]["sinal_ruim"] == 0
+
+
+def test_olt_onu_sem_medida_propria_usa_a_da_olt_e_avisa():
+    # 0,0 e -40,0 são o que uma ONU sem medida manda (vistos em 30/12/2026), não um sinal
+    status = _olt_com([_onu(1, sinal_olt_dbm=-20.6), _onu(2, sinal_olt_dbm=-22.8, sinal_onu_dbm=0.0),
+                       _onu(3, sinal_olt_dbm=-23.7, sinal_onu_dbm=-40.0), _onu(4, sinal_onu_dbm=0.0), _onu(5)])
+    olt = _olt_do_widget(status)
+    assert [(x["onu"], x["sinal_dbm"], x["sinal_na_olt"], x["qualidade"]) for x in olt["onus"]] == [
+        (1, -20.6, True, "bom"), (2, -22.8, True, "bom"), (3, -23.7, True, "bom"),
+        (4, None, False, None), (5, None, False, None)]
+    assert olt["onus_sinal_na_olt"] == 3 and olt["qualidade"]["sem_leitura"] == 2
+
+
+def test_olt_sem_a_lista_de_onus_mantem_a_contagem_do_agente():
+    olt = _olt_do_widget({"atualizado_em": _t(3), "olts": [
+        {"nome": "OLT", "totais": {"total": 10, "online": 10, "sinal_ruim": 3}}]})
+    assert olt["totais"]["sinal_ruim"] == 3 and olt["nivel"] == "atencao"
+
+
+def test_olt_fora_do_dashboard_mantem_a_contagem_do_agente():
+    # E-mail de saúde e consultas das IAs continuam iguais aos avisos (classificação do agente)
+    status = _olt_com([_onu(1, sinal_olt_dbm=-28.0, sinal_onu_dbm=-22.0, qualidade="RUIM")], sinal_ruim=1)
+    olt = olt_publico(status, "OLT")[0]
+    assert olt["totais"]["sinal_ruim"] == 1 and olt["nivel"] == "atencao"
 
 
 def test_olt_lista_de_onus_conforme_a_config():

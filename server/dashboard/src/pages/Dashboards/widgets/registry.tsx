@@ -461,7 +461,7 @@ export const DEFINICOES: Record<string, DefinicaoWidget> = {
   status_olt: {
     tipo: "status_olt",
     rotulo: "OLTs e ONUs",
-    descricao: "ONUs online e fora do ar, qualidade do sinal, lista de ONUs com nome e sinal, PONs com problema e licença da UNM2000",
+    descricao: "ONUs online e fora do ar, qualidade do sinal medido na ONU, lista de ONUs com nome e sinal, PONs com problema e licença da UNM2000",
     icone: Network,
     larguraPadrao: 12,
     alturaPadrao: 14,

@@ -5,6 +5,7 @@ lista branca do que pode sair para o cliente (vale o link público): nada de IP,
 `config_extra`. O `nivel` de cada item ("critico" | "atencao" | "ok" | "neutro") define a cor no front.
 """
 import re
+from collections import Counter
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
@@ -27,6 +28,7 @@ LIMIAR_LICENCA_ATENCAO_DIAS = 10    # igual a LIMIAR_LICENCA_DIAS da notificaç�
 CHAVES_CONTAGEM_ONU = ("total", "online", "offline", "falha", "sem_energia", "sinal_ruim")
 LIMITE_SINAL_BOM_DBM = -25.5        # iguais aos do agente (agent/src/olt/unm_telnet.py qualidade_sinal)
 LIMITE_SINAL_CRITICO_DBM = -27.0
+SINAL_MINIMO_DBM = -40.0            # ONU sem medida manda 0,0 ou -40,0 (o piso do sensor): não é sinal
 LIMITE_ONUS_POR_OLT = 2048          # lista por OLT; as com problema vêm primeiro, então o corte nunca as esconde
 ESTADOS_ONU = ("ONLINE", "OFFLINE", "FALHA", "SEM_ENERGIA")
 
@@ -114,19 +116,33 @@ def _qualidade_sinal(dbm: Optional[float]) -> Optional[str]:
     return "ruim"
 
 
+def _dbm_valido(v: Any) -> Optional[float]:
+    dbm = numero(v)
+    return dbm if dbm is not None and SINAL_MINIMO_DBM < dbm < 0 else None
+
+
+def _sinal_da_onu(onu: Dict[str, Any]) -> tuple:
+    """(dBm, na_olt): o sinal que chega NA ONU. Só quando ela não informou um valor válido (ex.: OLT FiberHome com
+    firmware V105R004) sai o que a OLT recebe dela, com na_olt=True para a tela dizer que é outra medida."""
+    dbm = _dbm_valido(onu.get("sinal_onu_dbm"))
+    if dbm is not None:
+        return dbm, False
+    dbm = _dbm_valido(onu.get("sinal_olt_dbm"))
+    return dbm, dbm is not None
+
+
 def _onus_publicas(raw: Any) -> tuple:
     """(qualidade, onus) de uma OLT. Só posição, nome, estado e sinal: sem serial, MAC, IP nem tipo.
-    O sinal é o lido na OLT (UNM2000) ou na ONU (VSOL/Huawei), o mesmo que o agente usa para "sinal ruim"."""
+    O sinal e a qualidade são os medidos na ONU (`_sinal_da_onu`). O "sinal ruim" do agente (avisos, e-mail de saúde e
+    consultas) usa, nas FiberHome, o medido na OLT: os dois podem divergir."""
     qualidade = {"bom": 0, "atencao": 0, "ruim": 0, "sem_leitura": 0}
     onus = []
     for o in raw if isinstance(raw, list) else []:
         if not isinstance(o, dict):
             continue
         estado = o.get("estado") if o.get("estado") in ESTADOS_ONU else "DESCONHECIDO"
-        sinal = numero(o.get("sinal_olt_dbm"))
-        if sinal is None:
-            sinal = numero(o.get("sinal_onu_dbm"))
-        q = _qualidade_sinal(sinal) if estado == "ONLINE" else None
+        sinal, na_olt = _sinal_da_onu(o) if estado == "ONLINE" else (None, False)
+        q = _qualidade_sinal(sinal)
         if estado == "ONLINE":
             qualidade[q or "sem_leitura"] += 1
         if estado in ("OFFLINE", "FALHA", "SEM_ENERGIA") or q == "ruim":
@@ -141,7 +157,8 @@ def _onus_publicas(raw: Any) -> tuple:
             "slot": slot, "pon": pon, "onu": onu,
             "nome": _texto(o.get("nome"), 80),
             "estado": estado,
-            "sinal_dbm": round(sinal, 2) if sinal is not None and estado == "ONLINE" else None,
+            "sinal_dbm": round(sinal, 2) if sinal is not None else None,
+            "sinal_na_olt": na_olt,
             "qualidade": q,
             "nivel": nivel,
         })
@@ -154,9 +171,11 @@ def _contagem_onus(raw: Any) -> Dict[str, int]:
     return {k: _inteiro(raw.get(k)) for k in CHAVES_CONTAGEM_ONU}
 
 
-def olt_publico(raw: Any, nome_padrao: str, onus: str = "nenhuma") -> List[Dict[str, Any]]:
+def olt_publico(raw: Any, nome_padrao: str, onus: str = "nenhuma", ruim_pela_onu: bool = False) -> List[Dict[str, Any]]:
     """Uma entrada por OLT: contagens, qualidade do sinal e, conforme `onus` ("nenhuma", "problema" ou
-    "todas"), a lista de ONUs com posição, nome, estado e sinal (nunca serial, MAC nem IP)."""
+    "todas"), a lista de ONUs com posição, nome, estado e sinal (nunca serial, MAC nem IP).
+    `ruim_pela_onu`: conta o "sinal ruim" (total e por PON) pelo sinal medido na ONU, o mesmo da lista (dashboard);
+    sem ele vale a contagem do agente (e-mail de saúde e consultas, iguais aos avisos)."""
     if not isinstance(raw, dict):
         return []
     olts = []
@@ -164,7 +183,13 @@ def olt_publico(raw: Any, nome_padrao: str, onus: str = "nenhuma") -> List[Dict[
         if not isinstance(o, dict):
             continue
         falha = bool(o.get("erro"))
+        qualidade, lista = _onus_publicas(o.get("onus"))
         totais = _contagem_onus(o.get("totais"))
+        # Sem a lista de ONUs não há de onde contar: fica a contagem do agente
+        recontar = ruim_pela_onu and bool(lista)
+        ruins_por_pon = Counter((x["slot"], x["pon"]) for x in lista if x["qualidade"] == "ruim")
+        if recontar:
+            totais["sinal_ruim"] = qualidade["ruim"]
         fora = totais["offline"] + totais["falha"] + totais["sem_energia"]
         pct = round(fora * 100 / totais["total"], 1) if totais["total"] else 0.0
         pons = []
@@ -172,11 +197,13 @@ def olt_publico(raw: Any, nome_padrao: str, onus: str = "nenhuma") -> List[Dict[
             if not isinstance(p, dict):
                 continue
             c = _contagem_onus(p)
+            if recontar:
+                c["sinal_ruim"] = ruins_por_pon[(_inteiro(p.get("slot")), _inteiro(p.get("pon")))]
             if c["offline"] + c["falha"] + c["sem_energia"] + c["sinal_ruim"] == 0:
                 continue
             pons.append({"slot": _inteiro(p.get("slot")), "pon": _inteiro(p.get("pon")), **c})
         pons.sort(key=lambda p: (-(p["offline"] + p["falha"] + p["sem_energia"]), -p["sinal_ruim"], p["slot"], p["pon"]))
-        qualidade, lista = _onus_publicas(o.get("onus"))
+        sinal_na_olt = sum(x["sinal_na_olt"] for x in lista)
         if onus == "problema":
             lista = [x for x in lista if x["nivel"] != "ok"]
         elif onus != "todas":
@@ -198,6 +225,7 @@ def olt_publico(raw: Any, nome_padrao: str, onus: str = "nenhuma") -> List[Dict[
             "pons": pons[:64],
             "pons_com_problema": len(pons),
             "qualidade": qualidade,
+            "onus_sinal_na_olt": sinal_na_olt,
             "onus": lista[:LIMITE_ONUS_POR_OLT],
             "onus_total_lista": len(lista),
             "nivel": nivel,

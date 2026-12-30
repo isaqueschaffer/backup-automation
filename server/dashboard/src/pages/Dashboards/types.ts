@@ -436,7 +436,9 @@ export interface OnuPublica {
   onu: number;
   nome: string | null;
   estado: "ONLINE" | "OFFLINE" | "FALHA" | "SEM_ENERGIA" | "DESCONHECIDO";
+  /** Sinal que chega na ONU; com `sinal_na_olt`, o que a OLT recebe dela (a ONU não informou o seu) */
   sinal_dbm: number | null;
+  sinal_na_olt?: boolean;
   qualidade: "bom" | "atencao" | "ruim" | null;
   nivel: NivelStatus;
 }
@@ -459,6 +461,7 @@ export interface DadosStatusOlt {
       pons: ({ slot: number; pon: number } & ContagemOnus)[];
       pons_com_problema: number;
       qualidade?: QualidadeSinalOnus;
+      onus_sinal_na_olt?: number;
       onus?: OnuPublica[];
       onus_total_lista?: number;
       nivel: NivelStatus;
