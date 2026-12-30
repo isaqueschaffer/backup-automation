@@ -516,6 +516,20 @@ class LeituraCamerasEnvio(BaseModel):
     mensagem: Optional[str] = Field(None, max_length=1000)
 
 
+class CameraGravacaoReverificada(BaseModel):
+    """Só os dias que estavam "não verificados" e que o gravador respondeu agora."""
+    canal: Union[int, str]
+    dias_com_gravacao: List[date] = Field(default_factory=list, max_length=60)
+    dias_sem_gravacao: List[date] = Field(default_factory=list, max_length=60)
+    dias_gravados: Optional[int] = Field(None, ge=0)
+
+
+class GravacaoReverificada(BaseModel):
+    """Nova checagem da gravação feita pelo agente depois do backup, só das câmeras que ficaram sem verificar."""
+    equipamento_id: UUID
+    cameras: List[CameraGravacaoReverificada] = Field(..., max_length=2000)
+
+
 class EtapaConexao(BaseModel):
     id: str
     rotulo: str

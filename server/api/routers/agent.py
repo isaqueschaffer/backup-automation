@@ -25,6 +25,7 @@ from schemas import (
     ConexaoProgresso,
     ComandoAlarmeResultado,
     EventosSistemaReport,
+    GravacaoReverificada,
     LeituraCamerasEnvio,
     LogsAgenteReport,
     NVRCameraNightImage,
@@ -74,6 +75,7 @@ from services.camera_offline import (
 )
 from services.analise_imagem import HORA_PADRAO_DIA, analisar_camera
 from services import historico
+from services.gravacao_camera import completar_gravacao
 from services import aviso_ping, discos_gravador, eventos_sistema, hardware, leitura_cameras, teste_conexao
 from config import settings
 
@@ -655,6 +657,37 @@ def receive_leitura_cameras(
     return {"status": "ok"}
 
 
+@router.post("/cameras/gravacao")
+def receive_gravacao_reverificada(
+    body: GravacaoReverificada,
+    machine: Machine = Depends(get_current_machine),
+    db: Session = Depends(get_db),
+):
+    """Agente checou de novo, depois do backup, as câmeras cuja gravação o NVR não tinha respondido. Completa só os
+    dias que faltavam em `last_recording_status`: não conta como backup, não manda e-mail e não muda
+    `gravacao_lida_em` (é a data do mapa de 15 dias, que continua sendo o do backup)."""
+    _recusar_se_bloqueada(machine)
+    nvr = db.query(NVR).filter(NVR.id == body.equipamento_id, NVR.machine_id == machine.id).first()
+    if nvr is None or not isinstance(nvr.last_recording_status, list):
+        return {"status": "ignorado", "atualizadas": 0}
+
+    respostas = {_canal_chave(c.canal): c for c in body.cameras}
+    lista, atualizadas = [], 0
+    for st in nvr.last_recording_status:
+        resposta = respostas.get(_canal_chave(st.get("canal"))) if isinstance(st, dict) else None
+        nova = completar_gravacao(
+            st, {d.isoformat() for d in resposta.dias_com_gravacao}, {d.isoformat() for d in resposta.dias_sem_gravacao},
+            resposta.dias_gravados) if resposta is not None else None
+        lista.append(nova or st)
+        atualizadas += nova is not None
+    if atualizadas:
+        nvr.last_recording_status = lista
+        historico.com_seguranca(db, "nova checagem da gravação", lambda: historico.registrar_cameras(
+            db, nvr, lista, datetime.utcnow(), gravacao_verificada=True))  # REGRA-001
+        db.commit()
+    return {"status": "ok", "atualizadas": atualizadas}
+
+
 def _aplicar_leitura(db: Session, nvr: NVR, cameras: list, etapa: str, agora: datetime) -> None:
     """Etapa "lista": atualiza nomes e online/offline sem apagar a gravação já conhecida (câmera nova entra sem ela).
     Etapa "final": substitui a lista, com a gravação verificada agora.
@@ -1007,9 +1040,10 @@ def receive_backup_report(
             # Base do "backup perdido" por equipamento (cada um com a sua agenda)
             nvr.ultimo_backup_em = server_finished_at
             anteriores_validas = isinstance(nvr.last_recording_status, list) and bool(nvr.last_recording_status)
-            if r.status == "ERRO" and not r.cameras and anteriores_validas:
-                # Equipamento com ERRO sem câmeras (inacessível/senha errada; agentes < 1.1.34 mandam []):
-                # não apaga a lista conhecida, só marca o estado de cada câmera como não verificado
+            if r.status != "OK" and not r.cameras and anteriores_validas:
+                # Sem câmeras num relatório que não é OK = não foram lidas (inacessível, senha errada, ou o NVR entregou
+                # a configuração e travou: PARCIAL). O agente manda [] também nesses casos: não apaga a lista
+                # conhecida, só marca o estado de cada câmera como não verificado
                 nvr.last_recording_status = _cameras_nao_verificadas(nvr.last_recording_status)
             elif r.cameras is not None:
                 vms = _eh_vms(nvr)

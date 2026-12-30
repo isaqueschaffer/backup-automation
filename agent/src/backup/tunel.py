@@ -427,6 +427,7 @@ def preparar_equipamentos(equipamentos: list, conf: dict, trigger: str, senha_zi
 def executar_backup_tunel(trigger: str = "scheduled", somente=None, agendado_para=None) -> None:
     """Backup completo em túnel: prepara, reporta, envia em fluxo e corrige o que falhou no caminho.
     `somente`: ids dos equipamentos (None = todos); `agendado_para`: horário da agenda atendido (vai no relatório)."""
+    from src.application import reverificacao_gravacao
     from src.application.api_client import fetch_server_config
     from src.core.config import load_conf
 
@@ -467,6 +468,7 @@ def executar_backup_tunel(trigger: str = "scheduled", somente=None, agendado_par
                 logging.warning(f"  [TUNEL] Limpeza pendente falhou: {e}")
         from src.backup import sftp_origem
         sftp_origem.fechar_todas()
+    reverificacao_gravacao.agendar(conf, equipamentos, resultados)
     logging.info(f"\nBackup em túnel concluído em {(datetime.utcnow() - started_at).total_seconds():.1f}s",
                  extra={"enviar_servidor": True})
 

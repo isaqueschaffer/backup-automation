@@ -414,6 +414,12 @@ def send_leitura_cameras(conf: dict, envio: dict) -> bool:
                         "Erro ao enviar a leitura das cameras")
 
 
+def send_gravacao_reverificada(conf: dict, equipamento_id: str, cameras: list) -> bool:
+    """Dias de gravação que faltavam no relatório e foram checados depois do backup. Repetir não duplica nada."""
+    return _enviar_json(conf, "/api/v1/agent/cameras/gravacao", {"equipamento_id": equipamento_id, "cameras": cameras},
+                        60, "Erro ao enviar a nova checagem da gravacao")
+
+
 def upload_night_image(conf: dict, payload: dict) -> bool:
     try:
         r = _post(conf, "/api/v1/agent/nvr-cameras/night-image", json=payload, timeout=60)

@@ -187,9 +187,10 @@ reinício direto e encerra o processo na hora.
 
 1. `buscar_cameras` identifica a marca. Com `marca` no `config_extra` (HIKVISION, INTELBRAS, MOTOROLA) usa a marca
    informada; sem ela, tenta Hikvision (ISAPI), depois Intelbras (CGI Dahua), depois Motorola.
-2. `verificar_gravacao_nvr` confere, por câmera, se há gravação nos últimos 15 dias (mapa `█░`) e calcula quantos
+2. `verificar_gravacao_nvr` confere, por câmera, se há gravação nos últimos 15 dias (mapa `█░`; `?` = o NVR não respondeu à busca daquele dia) e calcula quantos
    dias o NVR guarda (busca binária, limite de 730 dias). Marca `online`, `status_comunicacao` e `status_gravacao`
-   (`COM_GRAVACAO`, `SEM_GRAVACAO`, `NAO_VERIFICADO`). Hikvision usa 10 threads, Intelbras 5.
+   (`COM_GRAVACAO`, `SEM_GRAVACAO`, `NAO_VERIFICADO`). Hikvision usa 4 threads, Intelbras 5. As buscas que falham são
+   refeitas uma vez, depois de 60 s, uma por vez; o que sobrar fica para a nova checagem depois do backup (abaixo).
 3. Telemetria do NVR: Hikvision por ISAPI, Intelbras por SNMP (porta 161; comunidade em `snmp_community`), Motorola
    por HTTP/XML.
 4. Configuração:
@@ -203,6 +204,14 @@ reinício direto e encerra o processo na hora.
    Falha da planilha nunca altera o status do backup.
 
 Se o NVR não responde e a marca não foi identificada, o resultado é `ERRO` (acesso ou login).
+
+**Nova checagem depois do backup** (desde 1.2.15; `src/application/reverificacao_gravacao.py`, Windows e Mikrotik): com o relatório e o
+ZIP já enviados, as câmeras de NVR com algum dia `?` são checadas de novo 15 min, 1 h e 3 h depois do fim do backup, até
+não faltar nenhuma. Busca só os dias que faltaram, uma por vez (1 s de pausa), primeiro hoje de todas as câmeras e depois
+os dias mais antigos; 3 buscas seguidas sem resposta encerram a tentativa. Não roda junto com um backup (espera ele
+terminar) e relê a configuração do servidor antes de cada tentativa. O resultado vai para `POST /agent/cameras/gravacao`,
+sem contar como backup e sem e-mail. As pendências ficam em memória: reiniciar o agente as descarta. NVR que nem
+respondeu ao backup (status ERRO) não entra.
 
 ## 6. Monitores locais (Digifort e Defense)
 

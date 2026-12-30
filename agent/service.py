@@ -39,6 +39,7 @@ def _pyinstaller_hidden_imports():
     import src.mikrotik.antenas  # noqa: F401
     import src.application.teste_conexao  # noqa: F401
     import src.application.leitura_cameras  # noqa: F401
+    import src.application.reverificacao_gravacao  # noqa: F401
     import src.olt.unm_telnet  # noqa: F401
     import src.olt.unm_nomes  # noqa: F401
     import src.application.log_remoto  # noqa: F401

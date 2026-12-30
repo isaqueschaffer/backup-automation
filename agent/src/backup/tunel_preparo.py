@@ -37,7 +37,7 @@ def preparar_nvr(eq: dict, senha_zip: Optional[str]) -> dict:
     """Mesmo fluxo do agente Windows (`processar_nvr`), em memória: status das câmeras, telemetria, config
     (Intelbras CGI / Hikvision ISAPI .bin + .xls; Motorola exportConfig + porta de serviço ou WebSocket) e planilha."""
     from src.application.backup_job import PLANILHAS_NVR
-    from src.nvr.factory import coletar_telemetria_nvr, verificar_gravacao_nvr
+    from src.nvr.factory import NOVAS_VERIFICACOES_BACKUP, coletar_telemetria_nvr, verificar_gravacao_nvr
     from src.nvr.hikvision import backup as backup_hikvision
     from src.nvr.intelbras.backup import baixar_configuracao_intelbras_memoria
 
@@ -71,7 +71,7 @@ def preparar_nvr(eq: dict, senha_zip: Optional[str]) -> dict:
             logging.error(f"  [NVR] {nome}: {e}")
             return {"nome": nome, "status": "ERRO", "cameras": None, "motivo": str(e)}
 
-    retorno = verificar_gravacao_nvr(ip, user, pwd, marca)
+    retorno = verificar_gravacao_nvr(ip, user, pwd, marca, novas_verificacoes=NOVAS_VERIFICACOES_BACKUP)
     if isinstance(retorno, tuple) and len(retorno) == 2:
         cameras_status, tipo_nvr = retorno
     else:
@@ -97,7 +97,8 @@ def preparar_nvr(eq: dict, senha_zip: Optional[str]) -> dict:
             f"refeito quando pedido no painel."
         )
         logging.info(f"  {motivo}")
-        return {"nome": nome, "status": "OK", "cameras": cameras_status, "telemetria": telemetria, "motivo": motivo}
+        return {"nome": nome, "status": "OK", "cameras": cameras_status, "telemetria": telemetria, "motivo": motivo,
+                "_tipo_nvr": tipo_nvr}
 
     arquivos = []
     status = "OK"
@@ -138,7 +139,7 @@ def preparar_nvr(eq: dict, senha_zip: Optional[str]) -> dict:
         nivel = logging.WARNING if status != "OK" else logging.INFO
         logging.log(nivel, f"  {nome} {status}: {motivo or 'sem detalhe'}", extra={"enviar_servidor": True})
 
-    res = {"nome": nome, "cameras": cameras_status, "telemetria": telemetria}
+    res = {"nome": nome, "cameras": cameras_status, "telemetria": telemetria, "_tipo_nvr": tipo_nvr}
     if motivo:
         res["motivo"] = motivo
     if arquivos:

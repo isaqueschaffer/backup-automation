@@ -25,9 +25,12 @@ DIAS_MAX_RETENCAO = 730  # limite da busca da gravacao mais antiga (Hikvision/In
 WORKERS_GRAVACAO_HIKVISION = 4
 WORKERS_GRAVACAO_INTELBRAS = 5
 # Pausa antes de refazer as buscas que falharam (dá tempo de o serviço web do NVR voltar). A rodada N espera N x a
-# pausa; depois de NOVAS_VERIFICACOES rodadas o que ainda falhar fica como "não verificado" (nunca "sem gravação").
+# pausa; depois da última rodada o que ainda falhar fica como "não verificado" (nunca "sem gravação").
+# No backup é uma rodada só (30/12/2026: no NVR 03 da Horizontes as duas somavam 33 min ao backup sem resolver); o
+# que sobrar é checado depois do backup, com o NVR descansado (src/application/reverificacao_gravacao.py).
 PAUSA_NOVA_VERIFICACAO_S = 60
 NOVAS_VERIFICACOES = 2
+NOVAS_VERIFICACOES_BACKUP = 1
 # Numa nova verificação, quantos canais seguidos sem nenhuma resposta indicam que o NVR parou de vez (encerra a rodada)
 CANAIS_SEGUIDOS_SEM_RESPOSTA = 2
 # Dia do mapa de 15 dias cuja busca o NVR não respondeu
@@ -228,9 +231,15 @@ def _pendente(estado):
     return bool(estado["falhou"]) or estado["dias_gravados"] is None
 
 
-def _verificar_hikvision_intelbras(nvr_ip, usuario, senha, cameras, tipo, hoje):
-    fn_tem_gravacao = tem_gravacao_no_dia_intelbras if tipo == "INTELBRAS" else tem_gravacao_no_dia
-    fn_tem_entre = tem_gravacao_entre_intelbras if tipo == "INTELBRAS" else tem_gravacao_entre
+def funcoes_de_busca(tipo):
+    """(tem gravação no dia, tem gravação entre duas datas) da marca; as duas devolvem True/False ou None (falhou)."""
+    if tipo == "INTELBRAS":
+        return tem_gravacao_no_dia_intelbras, tem_gravacao_entre_intelbras
+    return tem_gravacao_no_dia, tem_gravacao_entre
+
+
+def _verificar_hikvision_intelbras(nvr_ip, usuario, senha, cameras, tipo, hoje, novas_verificacoes=NOVAS_VERIFICACOES):
+    fn_tem_gravacao, fn_tem_entre = funcoes_de_busca(tipo)
     workers = WORKERS_GRAVACAO_INTELBRAS if tipo == "INTELBRAS" else WORKERS_GRAVACAO_HIKVISION
     canais = list(cameras.items())
     todos_os_dias = [hoje - timedelta(days=i) for i in range(DIAS_VERIFICAR)]
@@ -245,14 +254,14 @@ def _verificar_hikvision_intelbras(nvr_ip, usuario, senha, cameras, tipo, hoje):
     # Busca que falhou (qualquer um dos 15 dias, ou os dias gravados) = o NVR não respondeu: o NVR mais fraco trava o
     # serviço web no meio da verificação (NVR 03 da Horizontes, 23-27/11/2026). Depois de uma pausa, refaz só as
     # buscas que falharam, uma por vez; o que continuar sem resposta fica como "não verificado".
-    for rodada in range(1, NOVAS_VERIFICACOES + 1):
+    for rodada in range(1, novas_verificacoes + 1):
         pendentes = [i for i, e in enumerate(estados) if _pendente(e)]
         if not pendentes:
             break
         pausa = PAUSA_NOVA_VERIFICACAO_S * rodada
         dias_pendentes = sum(len(estados[i]["falhou"]) for i in pendentes)
         logging.warning(f"  {len(pendentes)} câmera(s) de {nvr_ip} com {dias_pendentes} dia(s) sem a gravação verificada "
-                        f"(o NVR pode ter parado de responder); nova verificação {rodada}/{NOVAS_VERIFICACOES} em "
+                        f"(o NVR pode ter parado de responder); nova verificação {rodada}/{novas_verificacoes} em "
                         f"{pausa} s, uma busca por vez.")
         time.sleep(pausa)
         sem_resposta_seguidos = 0
@@ -288,7 +297,7 @@ def _verificar_hikvision_intelbras(nvr_ip, usuario, senha, cameras, tipo, hoje):
     return [_montar_resultado(canal_id, camera, hoje, estados[i]) for i, (canal_id, camera) in enumerate(canais)]
 
 
-def verificar_gravacao_nvr(nvr_ip, usuario, senha, marca=None):
+def verificar_gravacao_nvr(nvr_ip, usuario, senha, marca=None, novas_verificacoes=NOVAS_VERIFICACOES):
     logging.info(f"  Verificando gravação para {nvr_ip}...")
     try:
         cameras, tipo, sessao = buscar_cameras(nvr_ip, usuario, senha, marca)
@@ -313,7 +322,9 @@ def verificar_gravacao_nvr(nvr_ip, usuario, senha, marca=None):
                 for dt in datas_gravadas:
                     if (hoje - timedelta(days=DIAS_VERIFICAR - 1)) <= dt <= hoje:
                         dias_com_gravacao.append(dt)
-                        
+                # Consulta sem resposta: os 15 dias ficam "?" (antes saíam ░, "não gravou")
+                nao_verificados = [] if query_sucesso else [hoje - timedelta(days=i) for i in range(DIAS_VERIFICAR)]
+
                 if camera["online"] is True:
                     status_comunicacao = "ONLINE"
                 elif camera["online"] is False:
@@ -337,14 +348,15 @@ def verificar_gravacao_nvr(nvr_ip, usuario, senha, marca=None):
                     "status_comunicacao": status_comunicacao,
                     "status_gravacao": status_gravacao,
                     "total_dias": len(dias_com_gravacao),
-                    "mapa": gerar_mapa_dias(dias_com_gravacao),
+                    "mapa": gerar_mapa_dias(dias_com_gravacao, nao_verificados),
                     "dias_com_gravacao": [d.strftime("%Y-%m-%d") for d in dias_com_gravacao],
+                    "dias_nao_verificados": [d.strftime("%Y-%m-%d") for d in nao_verificados],
                     "dias_gravados": dias_gravados
                 })
             return resultados, tipo
 
         # Demais Marcas (Hikvision e Intelbras)
-        resultados = _verificar_hikvision_intelbras(nvr_ip, usuario, senha, cameras, tipo, hoje)
+        resultados = _verificar_hikvision_intelbras(nvr_ip, usuario, senha, cameras, tipo, hoje, novas_verificacoes)
         return resultados, tipo
     except Exception as e:
         logging.error(f"  Erro ao verificar gravação no NVR {nvr_ip}: {e}")
