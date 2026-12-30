@@ -76,6 +76,8 @@ SENHA_CAMERA_PADRAO = "navarro@123"  # senha das câmeras da Galeria cadastradas
 _MSG_RTSP_EM_ANDAMENTO = "Já existe um teste RTSP em andamento para esta máquina. Aguarde a conclusão e tente novamente."
 _MSG_ALARME_EM_ANDAMENTO = "Já existe um comando de alarme em andamento nesta máquina. Aguarde."
 _MSG_PLANILHA_SO_VMS = "Planilha só é suportada para DIGIFORT e DEFENSE."
+# Consulta de câmeras que só usa nome, IP e canal: não traz as fotos do banco (centenas de kB por câmera)
+_SEM_FOTOS = (defer(NVRCamera.perfect_image_base64), defer(NVRCamera.night_image_base64))
 
 router = APIRouter(prefix="/api/v1/machines/{machine_id}/equipamentos", tags=["Equipamentos"])
 
@@ -449,7 +451,7 @@ def _preparar_teste_rtsp(db: Session, ctx: Contexto, machine_id: UUID, equipamen
         cam_db = db.query(NVRCamera).filter(NVRCamera.nvr_id == equipamento_id, NVRCamera.canal == canal).first()
         if not cam_db or not cam_db.ip:
             # Câmera detectada pelo agente e ainda sem IP na Galeria: usa o IP do relatório
-            todas = db.query(NVRCamera).filter(NVRCamera.nvr_id == equipamento_id).all()
+            todas = db.query(NVRCamera).options(*_SEM_FOTOS).filter(NVRCamera.nvr_id == equipamento_id).all()
             st_cam = next((st for _, st, _c, ch in parear_cameras(todas, eq.last_recording_status or [])
                            if ch == canal and st is not None), None)
             ip_recup = ip_valido(st_cam.get("ip")) if st_cam else ""
@@ -480,7 +482,7 @@ def _preparar_teste_rtsp(db: Session, ctx: Contexto, machine_id: UUID, equipamen
             else:
                 return RTSPTestResponse(success=False, error_message="Câmera sem endereço IP configurado na galeria. Importe o CSV ou configure o IP da câmera.")
 
-        todas = db.query(NVRCamera).filter(NVRCamera.nvr_id == equipamento_id).all()
+        todas = db.query(NVRCamera).options(*_SEM_FOTOS).filter(NVRCamera.nvr_id == equipamento_id).all()
         if bloqueada_por_ip_compartilhado(cam_db, todas):
             return RTSPTestResponse(
                 success=False,
@@ -587,7 +589,7 @@ def _marcar_imagem_noite(db: Session, nvr: NVR, canal: int, info: dict, nome: Op
     Em DIGIFORT/DEFENSE o canal é o da Galeria: a entrada do relatório vem do pareamento por nome/IP."""
     relatorio = list(nvr.last_recording_status or [])
     if _eh_vms(nvr):
-        cameras_db = db.query(NVRCamera).filter(NVRCamera.nvr_id == nvr.id).all()
+        cameras_db = db.query(NVRCamera).options(*_SEM_FOTOS).filter(NVRCamera.nvr_id == nvr.id).all()
         alvo = next((i for i, _st, _c, ch in parear_cameras(cameras_db, relatorio) if i is not None and ch == canal), None)
         if alvo is not None:
             relatorio[alvo] = {**relatorio[alvo], "imagem_noite": info}

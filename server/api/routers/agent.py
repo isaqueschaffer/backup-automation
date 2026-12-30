@@ -69,7 +69,9 @@ from services.backup_runs import attach_report_to_run, finish_queue_run
 from services.contas import maquina_bloqueada
 from services.segredos_config import config_extra_para_agente
 from services.padroes_unm2000 import com_padroes
-from services.camera_offline import aplicar_presenca, atualizar_presenca
+from services.camera_offline import (
+    aplicar_presenca, atualizar_presenca, cameras_sem_fotos, ids_com_foto_de_referencia,
+)
 from services.analise_imagem import HORA_PADRAO_DIA, analisar_camera
 from services import historico
 from services import aviso_ping, discos_gravador, eventos_sistema, hardware, leitura_cameras, teste_conexao
@@ -124,7 +126,7 @@ def _build_cameras_config(machine: Machine, nvr: NVR):
     DIGIFORT/DEFENSE para o agente capturar a imagem da noite no backup. None para outros tipos."""
     if not _eh_vms(nvr):
         return None
-    cams_db = sorted(nvr.cameras_status or [], key=lambda c: c.canal)
+    cams_db = sorted(cameras_sem_fotos(nvr), key=lambda c: c.canal)
     compartilhados = ips_compartilhados(cams_db)
     out = []
     for c in cams_db:
@@ -172,10 +174,12 @@ def _analise_imagem_para_agente(nvr: NVR):
     datas das imagens que o servidor já tem, para o agente não capturar de novo depois de reiniciar."""
     if not getattr(nvr, "analise_imagem_ativa", False) or (nvr.tipo or "NVR").upper() not in TIPOS_ANALISE_IMAGEM:
         return None
+    cameras = cameras_sem_fotos(nvr)
+    com_referencia = ids_com_foto_de_referencia(nvr, cameras)
     out = []
-    for c in sorted(nvr.cameras_status or [], key=lambda c: c.canal):
+    for c in sorted(cameras, key=lambda c: c.canal):
         noite = c.referencia_noite_date is not None
-        dia = c.perfect_image_base64 is not None
+        dia = c.id in com_referencia
         if not (noite or dia):
             continue
         out.append({
@@ -681,11 +685,11 @@ def _aplicar_leitura(db: Session, nvr: NVR, cameras: list, etapa: str, agora: da
     novas = aplicar_presenca(anteriores, novas, agora, por_nome=vms)
     nvr.last_recording_status = novas
     if vms:
-        aprender_canais_rtsp(list(nvr.cameras_status), novas)
+        aprender_canais_rtsp(cameras_sem_fotos(nvr), novas)
     if etapa == "final":
         nvr.gravacao_lida_em = agora
         if vms:
-            aprender_pastas(list(nvr.cameras_status), novas)
+            aprender_pastas(cameras_sem_fotos(nvr), novas)
     historico.com_seguranca(db, "leitura das câmeras", lambda: historico.registrar_cameras(
         db, nvr, novas, agora, gravacao_verificada=etapa == "final"))
 
@@ -747,7 +751,7 @@ def receive_night_image(
     if vms:
         # O canal do agente (ordem do export local) não é o da Galeria: pareia por nome/IP.
         # Sem par, a câmera nova ganha um canal livre.
-        cameras_db = list(nvr.cameras_status)
+        cameras_db = cameras_sem_fotos(nvr)
         entrada = [{"canal": canal, "nome": body.nome, "ip": body.ip}]
         _, _, camera, canal = parear_cameras(cameras_db, entrada)[0]
 
@@ -1016,8 +1020,8 @@ def receive_backup_report(
                 if r.status != "ERRO" or novas:
                     nvr.gravacao_lida_em = server_finished_at
                 if vms:
-                    aprender_pastas(list(nvr.cameras_status), novas)
-                    aprender_canais_rtsp(list(nvr.cameras_status), novas)
+                    aprender_pastas(cameras_sem_fotos(nvr), novas)
+                    aprender_canais_rtsp(cameras_sem_fotos(nvr), novas)
                 historico.com_seguranca(db, "câmeras do backup", lambda: historico.registrar_cameras(
                     db, nvr, novas, server_finished_at, gravacao_verificada=True))
                 if isinstance(r_dict.get("cameras"), list):

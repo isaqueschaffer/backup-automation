@@ -220,3 +220,41 @@ def opcoes_cameras_sem_fotos() -> tuple:
     return (
         selectinload(NVR.cameras_status).defer(NVRCamera.perfect_image_base64).defer(NVRCamera.night_image_base64),
     )
+
+
+def cameras_sem_fotos(nvr) -> list:
+    """As câmeras de um equipamento SEM trazer as fotos do banco, no lugar de `nvr.cameras_status` (que traz a de
+    referência e a da noite de todas: 98 MB numa máquina de produção em 30/12/2026, a cada GET /agent/config).
+    Deixa a lista em `nvr.cameras_status`, então quem ler a relação depois também não busca as fotos; ler a foto de
+    uma câmera busca só a dela. Objeto fora de uma sessão, ou relação já carregada: devolve o que ele já tem."""
+    from sqlalchemy import inspect
+    from sqlalchemy.orm import defer
+    from sqlalchemy.orm.attributes import set_committed_value
+
+    from models import NVRCamera
+
+    estado = inspect(nvr, raiseerr=False)
+    if estado is None or not estado.persistent or "cameras_status" not in estado.unloaded:
+        return list(getattr(nvr, "cameras_status", None) or [])
+    cameras = (
+        estado.session.query(NVRCamera)
+        .options(defer(NVRCamera.perfect_image_base64), defer(NVRCamera.night_image_base64))
+        .filter(NVRCamera.nvr_id == nvr.id)
+        .all()
+    )
+    set_committed_value(nvr, "cameras_status", cameras)
+    return list(cameras)
+
+
+def ids_com_foto_de_referencia(nvr, cameras: list) -> set:
+    """Ids das câmeras que têm a foto de referência do dia. Quem responde é o banco, sem carregar as fotos."""
+    from sqlalchemy import inspect
+
+    from models import NVRCamera
+
+    estado = inspect(nvr, raiseerr=False)
+    if estado is None or not estado.persistent:
+        return {c.id for c in cameras if c.perfect_image_base64 is not None}
+    consulta = estado.session.query(NVRCamera.id).filter(
+        NVRCamera.nvr_id == nvr.id, NVRCamera.perfect_image_base64.isnot(None))
+    return {i for (i,) in consulta.all()}
