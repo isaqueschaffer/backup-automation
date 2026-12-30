@@ -9,6 +9,31 @@ nova entrada que cite a antiga.
 
 ---
 
+### [2026-12-30] — Configuração do agente não carrega mais as fotos das câmeras (memória da API)
+
+**Problema:** o Dokploy, os bancos, a API e o painel reiniciavam todos juntos (28/12 às 09:18; 29/12 às 11:48 e 13:37;
+30/12 às 08:46). A VM usa memória dinâmica do Hyper-V: quando o servidor Windows precisa, tira memória dela (chegou a
+4,6 GB), o swap enche, o Docker para de responder e o swarm recria todos os serviços. A API era quem mais ocupava memória
+(1,1 a 1,8 GB, pico de 2,2 GB): cada `GET /agent/config` (cerca de 43 por minuto) lia do banco as fotos de referência e da
+noite de todas as câmeras das máquinas com Digifort, Defense ou verificação de imagens (98 MB na maior), só para
+descartá-las: a resposta não leva foto.
+
+**Mudança:**
+- `cameras_sem_fotos` (`services/camera_offline.py`) traz as câmeras do equipamento sem as fotos, e
+  `ids_com_foto_de_referencia` pergunta ao banco quais têm a de referência. Usadas na configuração do agente e nas rotas
+  dele que pareiam câmeras por nome/IP (leitura das câmeras, imagem da noite, relatório do backup).
+- A captura pelo painel em Digifort/Defense também não carrega mais as fotos das outras câmeras do equipamento.
+- Nada muda para o agente nem no painel. Comparação do código antigo com o novo em 61 máquinas simuladas: respostas
+  idênticas; numa com 201 câmeras, o pico de memória por pedido caiu de 77,9 MB para 0,7 MB.
+
+**Continua pendente (infraestrutura):** a memória dinâmica da VM. Fixar 6 GB não funcionou (o servidor, com 16 GB
+divididos com a UNM2000, não tinha memória para ligar a VM); a solução definitiva é aumentar a memória do servidor.
+
+**Arquivos:** `server/api/services/camera_offline.py`, `server/api/routers/{agent,equipamentos}.py`,
+`server/api/tests/test_config_agente_sem_fotos.py` (novo). **Breaking change:** nenhum. **Ramo:** `helena`.
+
+---
+
 ### [2026-12-29] — Relatórios começam pela situação atual (com há quanto tempo) e filtros por situação nas telas
 
 **Pedido:** na tela das ONUs, filtrar também por sinal crítico e em atenção; nos relatórios, começar com quantas ONUs estão
